@@ -23,6 +23,7 @@ import com.streamcraft.core.runtime.transform.transforms.FieldMapperTransformFac
 import com.streamcraft.core.runtime.transform.transforms.JsonPathTransformFactory;
 import com.streamcraft.core.runtime.transform.transforms.RegexExtractTransformFactory;
 import com.streamcraft.core.runtime.transform.transforms.RegexReplaceTransformFactory;
+import com.streamcraft.core.runtime.transform.transforms.StringProcessTransformFactory;
 import com.streamcraft.core.runtime.transform.transforms.PutTransformFactory;
 import com.streamcraft.core.runtime.transform.transforms.RenameTransformFactory;
 import com.streamcraft.core.runtime.transform.transforms.RouteTransformFactory;
@@ -66,6 +67,7 @@ public class TransformOperatorFactory {
         factories.put(PipelineOperator.JSON_PATH, new JsonPathTransformFactory());
         factories.put(PipelineOperator.REGEX_EXTRACT, new RegexExtractTransformFactory());
         factories.put(PipelineOperator.REGEX_REPLACE, new RegexReplaceTransformFactory());
+        factories.put(PipelineOperator.STRING_PROCESS, new StringProcessTransformFactory());
         factories.put(PipelineOperator.PUT, new PutTransformFactory());
         factories.put(PipelineOperator.PRUNE, new PruneTransformFactory());
         factories.put(PipelineOperator.RENAME, new RenameTransformFactory());

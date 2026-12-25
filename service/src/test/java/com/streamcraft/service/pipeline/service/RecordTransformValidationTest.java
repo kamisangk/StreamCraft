@@ -26,6 +26,9 @@ class RecordTransformValidationTest {
                         """),
                 Arguments.of("REGEX_REPLACE", """
                         {"sourceField":"message","targetField":"clean","pattern":"[0-9]+","replacement":"#","replaceAll":true}
+                        """),
+                Arguments.of("STRING_PROCESS", """
+                        {"sourceField":"name","targetField":"clean","operation":"TRIM","start":0,"length":8,"pad":"0","fields":["surname"],"separator":" "}
                         """));
     }
 

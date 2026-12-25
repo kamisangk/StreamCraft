@@ -30,6 +30,7 @@ import com.streamcraft.shared.transforms.FieldMapperConfig;
 import com.streamcraft.shared.transforms.JsonPathConfig;
 import com.streamcraft.shared.transforms.RegexExtractConfig;
 import com.streamcraft.shared.transforms.RegexReplaceConfig;
+import com.streamcraft.shared.transforms.StringProcessConfig;
 import java.util.Set;
 import java.util.Locale;
 
@@ -73,6 +74,7 @@ public final class PipelineNodeConfigValidationSupport {
             case "JSON_PATH" -> validateRecordTransform(operator, config, error, JsonPathConfig::parse);
             case "REGEX_EXTRACT" -> validateRecordTransform(operator, config, error, RegexExtractConfig::parse);
             case "REGEX_REPLACE" -> validateRecordTransform(operator, config, error, RegexReplaceConfig::parse);
+            case "STRING_PROCESS" -> validateRecordTransform(operator, config, error, StringProcessConfig::parse);
             case "DESERIALIZE" -> validateDeserialize(safeConfig, error);
             case "SERIALIZE" -> validateSerialize(safeConfig, error);
             case "FILTER" -> SafeExpressionSupport.validate(

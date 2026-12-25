@@ -21,6 +21,7 @@ public enum PipelineOperator {
     JSON_PATH,
     REGEX_EXTRACT,
     REGEX_REPLACE,
+    STRING_PROCESS,
     PUT,
     PRUNE,
     RENAME,

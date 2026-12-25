@@ -250,6 +250,22 @@ const OPERATOR_CATALOG = {
             { key: "replacement" }, { key: "replaceAll", type: "checkbox" }
         ]
     },
+    stringProcess: {
+        type: "TRANSFORMER",
+        operator: "STRING_PROCESS",
+        defaultName: t("studio.operator.stringProcess", "String processing"),
+        runnableInRuntime: true,
+        defaultConfig: {"sourceField": "name", "targetField": "clean", "operation": "TRIM", "start": 0, "length": 8, "pad": "0", "fields": ["surname"], "separator": " "},
+        controls: [
+            { key: "sourceField" }, { key: "targetField" },
+            { key: "operation", options: ["TRIM", "UPPER", "LOWER", "SUBSTRING", "LPAD", "RPAD", "CONCAT"] },
+            { key: "start", type: "number", operations: ["SUBSTRING"] },
+            { key: "length", type: "number", operations: ["SUBSTRING", "LPAD", "RPAD"] },
+            { key: "pad", operations: ["LPAD", "RPAD"] },
+            { key: "fields", type: "list", operations: ["CONCAT"] },
+            { key: "separator", operations: ["CONCAT"] }
+        ]
+    },
     put: {
         type: "TRANSFORMER",
         operator: "PUT",
@@ -2474,13 +2490,15 @@ function renderRecordTransform(node, controls) {
         if (options) {
             for (const option of options) input.add(new Option(option, option));
         } else {
-            input.type = type;
+            input.type = type === "list" ? "text" : type;
         }
         input.className = type === "checkbox" ? "ml-2" : "sc-input mt-1";
         if (type === "checkbox") input.checked = record[key] === true;
+        else if (type === "list") input.value = (record[key] ?? []).join(", ");
         else input.value = record[key] ?? "";
         input.addEventListener(options || type === "checkbox" ? "change" : "input", () => {
             if (type === "number") record[key] = input.value === "" ? null : input.valueAsNumber;
+            else if (type === "list") record[key] = input.value.split(",").map(item => item.trim()).filter(Boolean);
             else record[key] = type === "checkbox" ? input.checked : input.value;
             changed(Boolean(options));
         });
@@ -2488,6 +2506,7 @@ function renderRecordTransform(node, controls) {
         parent.append(label);
     }
     for (const control of controls) {
+        if (control.operations && !control.operations.includes(node.config.operation)) continue;
         const { key, columns } = control;
         if (!columns) {
             field(panel, node.config, control);
