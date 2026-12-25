@@ -29,6 +29,7 @@ window.StreamCraftPipelinePortContract = (() => {
         "REGEX_EXTRACT",
         "REGEX_REPLACE",
         "STRING_PROCESS",
+        "SPLIT",
         "PUT",
         "PRUNE",
         "RENAME",

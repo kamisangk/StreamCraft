@@ -266,6 +266,17 @@ const OPERATOR_CATALOG = {
             { key: "separator", operations: ["CONCAT"] }
         ]
     },
+    split: {
+        type: "TRANSFORMER",
+        operator: "SPLIT",
+        defaultName: t("studio.operator.split", "Split text"),
+        runnableInRuntime: true,
+        defaultConfig: {"sourceField": "message", "delimiter": ",", "targetField": "parts"},
+        controls: [
+            { key: "sourceField" }, { key: "delimiter" },
+            { key: "targetField" }, { key: "targetFields", type: "list" }
+        ]
+    },
     put: {
         type: "TRANSFORMER",
         operator: "PUT",
@@ -2507,6 +2518,29 @@ function renderRecordTransform(node, controls) {
     }
     for (const control of controls) {
         if (control.operations && !control.operations.includes(node.config.operation)) continue;
+        if (node.operator === "SPLIT" && control.key === "targetField") {
+            const label = document.createElement("label");
+            label.className = "block sc-form-label";
+            label.textContent = labelFor("splitOutput");
+            const mode = document.createElement("select");
+            mode.className = "sc-input mt-1";
+            mode.add(new Option(labelFor("array"), "array"));
+            mode.add(new Option(labelFor("named"), "named"));
+            mode.value = Array.isArray(node.config.targetFields) ? "named" : "array";
+            mode.addEventListener("change", () => {
+                if (mode.value === "named") {
+                    node.config.targetFields = [node.config.targetField];
+                    delete node.config.targetField;
+                } else {
+                    node.config.targetField = node.config.targetFields[0] || "parts";
+                    delete node.config.targetFields;
+                }
+                changed(true);
+            });
+            label.append(mode);
+            panel.append(label);
+        }
+        if (node.operator === "SPLIT" && !(control.key in node.config)) continue;
         const { key, columns } = control;
         if (!columns) {
             field(panel, node.config, control);
@@ -4756,6 +4790,9 @@ function normalizeNode(node) {
             y: Number(node.ui?.y ?? 120)
         }
     };
+    if (node.operator === "SPLIT" && Array.isArray(node.config?.targetFields)) {
+        delete normalizedNode.config.targetField;
+    }
     const clampedPosition = clampCanvasNodePosition(
         normalizedNode,
         Number(node.ui?.x ?? 120),

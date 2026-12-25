@@ -141,6 +141,7 @@ be an integer column in the query result. With `readMode: INCREMENTAL`, use
 | `REGEX_EXTRACT` | Extract `group` values from the first `pattern` match into `targetField` entries. Unmatched records pass through. `id=42 → id="42"` |
 | `REGEX_REPLACE` | Replace a Java `pattern` with `replacement` in `sourceField`. Set `replaceAll` to false for the first match only. `id=42 → id=#` |
 | `STRING_PROCESS` | Apply `operation` to `sourceField` and write `targetField`. Supports TRIM, UPPER, LOWER, SUBSTRING (zero-based `start`, `length`), LPAD/RPAD (`pad`, `length`) and CONCAT (`fields`, `separator`). `" Ada " → "Ada"` |
+| `SPLIT` | Split `sourceField` on a literal `delimiter` into one array (`targetField`) or named `targetFields`. Trailing empty parts are retained. `"x,y," → ["x","y",""]` |
 | `PUT` / `PRUNE` / `RENAME` | Add, remove, and rename fields |
 | `DESERIALIZE` / `SERIALIZE` | Parse and serialize record payloads |
 | `FILTER` / `ROUTE` / `CASE_WHEN` | Filter records, split branches, and derive conditional values |

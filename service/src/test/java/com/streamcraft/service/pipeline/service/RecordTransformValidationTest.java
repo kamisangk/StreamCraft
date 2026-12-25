@@ -29,6 +29,9 @@ class RecordTransformValidationTest {
                         """),
                 Arguments.of("STRING_PROCESS", """
                         {"sourceField":"name","targetField":"clean","operation":"TRIM","start":0,"length":8,"pad":"0","fields":["surname"],"separator":" "}
+                        """),
+                Arguments.of("SPLIT", """
+                        {"sourceField":"message","delimiter":",","targetField":"parts"}
                         """));
     }
 
