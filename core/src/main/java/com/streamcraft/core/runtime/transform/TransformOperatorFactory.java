@@ -25,6 +25,7 @@ import com.streamcraft.core.runtime.transform.transforms.RegexExtractTransformFa
 import com.streamcraft.core.runtime.transform.transforms.RegexReplaceTransformFactory;
 import com.streamcraft.core.runtime.transform.transforms.StringProcessTransformFactory;
 import com.streamcraft.core.runtime.transform.transforms.SplitTransformFactory;
+import com.streamcraft.core.runtime.transform.transforms.FillNullTransformFactory;
 import com.streamcraft.core.runtime.transform.transforms.PutTransformFactory;
 import com.streamcraft.core.runtime.transform.transforms.RenameTransformFactory;
 import com.streamcraft.core.runtime.transform.transforms.RouteTransformFactory;
@@ -70,6 +71,7 @@ public class TransformOperatorFactory {
         factories.put(PipelineOperator.REGEX_REPLACE, new RegexReplaceTransformFactory());
         factories.put(PipelineOperator.STRING_PROCESS, new StringProcessTransformFactory());
         factories.put(PipelineOperator.SPLIT, new SplitTransformFactory());
+        factories.put(PipelineOperator.FILL_NULL, new FillNullTransformFactory());
         factories.put(PipelineOperator.PUT, new PutTransformFactory());
         factories.put(PipelineOperator.PRUNE, new PruneTransformFactory());
         factories.put(PipelineOperator.RENAME, new RenameTransformFactory());

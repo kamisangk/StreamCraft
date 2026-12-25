@@ -277,6 +277,17 @@ const OPERATOR_CATALOG = {
             { key: "targetField" }, { key: "targetFields", type: "list" }
         ]
     },
+    fillNull: {
+        type: "TRANSFORMER",
+        operator: "FILL_NULL",
+        defaultName: t("studio.operator.fillNull", "Fill nulls"),
+        runnableInRuntime: true,
+        defaultConfig: {"rules": [{"field": "name", "value": "unknown"}], "fillMissing": true, "fillEmptyString": false},
+        controls: [
+            { key: "rules", columns: [{ key: "field" }, { key: "value", type: "json" }] },
+            { key: "fillMissing", type: "checkbox" }, { key: "fillEmptyString", type: "checkbox" }
+        ]
+    },
     put: {
         type: "TRANSFORMER",
         operator: "PUT",
@@ -2501,15 +2512,21 @@ function renderRecordTransform(node, controls) {
         if (options) {
             for (const option of options) input.add(new Option(option, option));
         } else {
-            input.type = type === "list" ? "text" : type;
+            input.type = ["list", "json"].includes(type) ? "text" : type;
         }
         input.className = type === "checkbox" ? "ml-2" : "sc-input mt-1";
         if (type === "checkbox") input.checked = record[key] === true;
+        else if (type === "json") input.value = JSON.stringify(record[key]);
         else if (type === "list") input.value = (record[key] ?? []).join(", ");
         else input.value = record[key] ?? "";
         input.addEventListener(options || type === "checkbox" ? "change" : "input", () => {
             if (type === "number") record[key] = input.value === "" ? null : input.valueAsNumber;
             else if (type === "list") record[key] = input.value.split(",").map(item => item.trim()).filter(Boolean);
+            else if (type === "json") {
+                record[key] = parseJsonValue(input.value, null);
+                input.setCustomValidity(record[key] == null ? labelFor("invalidJson") : "");
+                input.classList.toggle("border-red-500", record[key] == null);
+            }
             else record[key] = type === "checkbox" ? input.checked : input.value;
             changed(Boolean(options));
         });

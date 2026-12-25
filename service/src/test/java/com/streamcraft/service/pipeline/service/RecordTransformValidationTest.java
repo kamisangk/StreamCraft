@@ -32,6 +32,9 @@ class RecordTransformValidationTest {
                         """),
                 Arguments.of("SPLIT", """
                         {"sourceField":"message","delimiter":",","targetField":"parts"}
+                        """),
+                Arguments.of("FILL_NULL", """
+                        {"rules":[{"field":"name","value":"unknown"}],"fillMissing":true,"fillEmptyString":false}
                         """));
     }
 

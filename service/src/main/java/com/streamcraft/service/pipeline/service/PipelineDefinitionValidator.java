@@ -220,6 +220,7 @@ public class PipelineDefinitionValidator {
                         || "REGEX_REPLACE".equals(operator)
                         || "STRING_PROCESS".equals(operator)
                         || "SPLIT".equals(operator)
+                        || "FILL_NULL".equals(operator)
                         || "MASK_HASH".equals(operator)
                         || "CASE_WHEN".equals(operator)
                         || "ROUTE".equals(operator)) {

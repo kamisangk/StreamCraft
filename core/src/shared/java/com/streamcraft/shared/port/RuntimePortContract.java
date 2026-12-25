@@ -48,6 +48,7 @@ public final class RuntimePortContract {
             "REGEX_REPLACE",
             "STRING_PROCESS",
             "SPLIT",
+            "FILL_NULL",
             "PUT",
             "PRUNE",
             "RENAME",
