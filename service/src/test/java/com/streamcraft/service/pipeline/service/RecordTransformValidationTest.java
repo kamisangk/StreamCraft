@@ -20,6 +20,9 @@ class RecordTransformValidationTest {
                         """),
                 Arguments.of("JSON_PATH", """
                         {"sourceField":"payload","mappings":[{"path":"$.order.id","targetField":"order_id"}],"ignoreMissingPath":true}
+                        """),
+                Arguments.of("REGEX_EXTRACT", """
+                        {"sourceField":"message","pattern":"id=([0-9]+)","mappings":[{"group":1,"targetField":"id"}]}
                         """));
     }
 

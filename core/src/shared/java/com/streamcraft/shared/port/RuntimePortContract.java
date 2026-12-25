@@ -44,6 +44,7 @@ public final class RuntimePortContract {
     private static final Set<String> SINGLE_RECORD_TRANSFORM_OPERATORS = Set.of(
             "FIELD_MAPPER",
             "JSON_PATH",
+            "REGEX_EXTRACT",
             "PUT",
             "PRUNE",
             "RENAME",

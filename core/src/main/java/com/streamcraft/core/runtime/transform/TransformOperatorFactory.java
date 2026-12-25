@@ -21,6 +21,7 @@ import com.streamcraft.core.runtime.transform.transforms.FlattenTransformFactory
 import com.streamcraft.core.runtime.transform.transforms.PruneTransformFactory;
 import com.streamcraft.core.runtime.transform.transforms.FieldMapperTransformFactory;
 import com.streamcraft.core.runtime.transform.transforms.JsonPathTransformFactory;
+import com.streamcraft.core.runtime.transform.transforms.RegexExtractTransformFactory;
 import com.streamcraft.core.runtime.transform.transforms.PutTransformFactory;
 import com.streamcraft.core.runtime.transform.transforms.RenameTransformFactory;
 import com.streamcraft.core.runtime.transform.transforms.RouteTransformFactory;
@@ -62,6 +63,7 @@ public class TransformOperatorFactory {
         Map<PipelineOperator, TransformFactory> factories = new EnumMap<>(PipelineOperator.class);
         factories.put(PipelineOperator.FIELD_MAPPER, new FieldMapperTransformFactory());
         factories.put(PipelineOperator.JSON_PATH, new JsonPathTransformFactory());
+        factories.put(PipelineOperator.REGEX_EXTRACT, new RegexExtractTransformFactory());
         factories.put(PipelineOperator.PUT, new PutTransformFactory());
         factories.put(PipelineOperator.PRUNE, new PruneTransformFactory());
         factories.put(PipelineOperator.RENAME, new RenameTransformFactory());

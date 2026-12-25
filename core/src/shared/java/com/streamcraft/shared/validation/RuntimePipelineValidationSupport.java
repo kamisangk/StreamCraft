@@ -35,6 +35,7 @@ public final class RuntimePipelineValidationSupport {
     private static final Set<String> SUPPORTED_TRANSFORM_OPERATORS = Set.of(
             "FIELD_MAPPER",
             "JSON_PATH",
+            "REGEX_EXTRACT",
             "PUT",
             "PRUNE",
             "RENAME",

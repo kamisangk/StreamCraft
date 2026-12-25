@@ -228,6 +228,17 @@ const OPERATOR_CATALOG = {
             { key: "ignoreMissingPath", type: "checkbox" }
         ]
     },
+    regexExtract: {
+        type: "TRANSFORMER",
+        operator: "REGEX_EXTRACT",
+        defaultName: t("studio.operator.regexExtract", "Regex extraction"),
+        runnableInRuntime: true,
+        defaultConfig: {"sourceField": "message", "pattern": "id=([0-9]+)", "mappings": [{"group": 1, "targetField": "id"}]},
+        controls: [
+            { key: "sourceField" }, { key: "pattern" },
+            { key: "mappings", columns: [{ key: "group", type: "number", initial: 1 }, { key: "targetField" }] }
+        ]
+    },
     put: {
         type: "TRANSFORMER",
         operator: "PUT",
@@ -2458,7 +2469,8 @@ function renderRecordTransform(node, controls) {
         if (type === "checkbox") input.checked = record[key] === true;
         else input.value = record[key] ?? "";
         input.addEventListener(options || type === "checkbox" ? "change" : "input", () => {
-            record[key] = type === "checkbox" ? input.checked : input.value;
+            if (type === "number") record[key] = input.value === "" ? null : input.valueAsNumber;
+            else record[key] = type === "checkbox" ? input.checked : input.value;
             changed(Boolean(options));
         });
         label.append(input);

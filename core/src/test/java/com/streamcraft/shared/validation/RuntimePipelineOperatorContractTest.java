@@ -13,6 +13,7 @@ class RuntimePipelineOperatorContractTest {
                 Set.of(
                         "FIELD_MAPPER",
                         "JSON_PATH",
+                        "REGEX_EXTRACT",
                         "PUT",
                         "PRUNE",
                         "RENAME",

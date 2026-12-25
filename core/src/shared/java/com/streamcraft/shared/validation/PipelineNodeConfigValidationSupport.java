@@ -28,6 +28,7 @@ import com.streamcraft.shared.streamjoin.StreamJoinConfigParser;
 import com.streamcraft.shared.timederive.TimeDeriveConfigParser;
 import com.streamcraft.shared.transforms.FieldMapperConfig;
 import com.streamcraft.shared.transforms.JsonPathConfig;
+import com.streamcraft.shared.transforms.RegexExtractConfig;
 import java.util.Set;
 import java.util.Locale;
 
@@ -69,6 +70,7 @@ public final class PipelineNodeConfigValidationSupport {
         switch (operator) {
             case "FIELD_MAPPER" -> validateRecordTransform(operator, config, error, FieldMapperConfig::parse);
             case "JSON_PATH" -> validateRecordTransform(operator, config, error, JsonPathConfig::parse);
+            case "REGEX_EXTRACT" -> validateRecordTransform(operator, config, error, RegexExtractConfig::parse);
             case "DESERIALIZE" -> validateDeserialize(safeConfig, error);
             case "SERIALIZE" -> validateSerialize(safeConfig, error);
             case "FILTER" -> SafeExpressionSupport.validate(
