@@ -239,6 +239,17 @@ const OPERATOR_CATALOG = {
             { key: "mappings", columns: [{ key: "group", type: "number", initial: 1 }, { key: "targetField" }] }
         ]
     },
+    regexReplace: {
+        type: "TRANSFORMER",
+        operator: "REGEX_REPLACE",
+        defaultName: t("studio.operator.regexReplace", "Regex replacement"),
+        runnableInRuntime: true,
+        defaultConfig: {"sourceField": "message", "targetField": "clean", "pattern": "[0-9]+", "replacement": "#", "replaceAll": true},
+        controls: [
+            { key: "sourceField" }, { key: "targetField" }, { key: "pattern" },
+            { key: "replacement" }, { key: "replaceAll", type: "checkbox" }
+        ]
+    },
     put: {
         type: "TRANSFORMER",
         operator: "PUT",

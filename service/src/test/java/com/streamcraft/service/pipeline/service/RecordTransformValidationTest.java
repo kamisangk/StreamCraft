@@ -23,6 +23,9 @@ class RecordTransformValidationTest {
                         """),
                 Arguments.of("REGEX_EXTRACT", """
                         {"sourceField":"message","pattern":"id=([0-9]+)","mappings":[{"group":1,"targetField":"id"}]}
+                        """),
+                Arguments.of("REGEX_REPLACE", """
+                        {"sourceField":"message","targetField":"clean","pattern":"[0-9]+","replacement":"#","replaceAll":true}
                         """));
     }
 

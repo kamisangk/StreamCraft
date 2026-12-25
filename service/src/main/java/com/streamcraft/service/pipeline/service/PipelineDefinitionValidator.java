@@ -217,6 +217,7 @@ public class PipelineDefinitionValidator {
                         || "FIELD_MAPPER".equals(operator)
                         || "JSON_PATH".equals(operator)
                         || "REGEX_EXTRACT".equals(operator)
+                        || "REGEX_REPLACE".equals(operator)
                         || "MASK_HASH".equals(operator)
                         || "CASE_WHEN".equals(operator)
                         || "ROUTE".equals(operator)) {

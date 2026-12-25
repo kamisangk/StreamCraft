@@ -20,6 +20,7 @@ public enum PipelineOperator {
     FIELD_MAPPER,
     JSON_PATH,
     REGEX_EXTRACT,
+    REGEX_REPLACE,
     PUT,
     PRUNE,
     RENAME,

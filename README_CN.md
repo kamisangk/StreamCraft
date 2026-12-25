@@ -131,6 +131,7 @@ Connector/J，`fetchSize` 默认 1000。全量分片使用 `partitionNum`、
 | `FIELD_MAPPER` | 按 `mappings` 顺序从原始记录投影字段。`keepUnmappedFields` 保留未映射字段，`onMissingField` 支持 SET_NULL（默认）、SKIP 和 FAIL。 `user.id=7 → user_id=7` |
 | `JSON_PATH` | 读取 `sourceField` 中的 JSON 文本或对象，按 `mappings` 将 `path` 提取到 `targetField`。路径缺失默认写入 null，关闭 `ignoreMissingPath` 时抛错。 `$.order.id → order_id=7` |
 | `REGEX_EXTRACT` | 将 `pattern` 首次匹配的捕获组 `group` 写入 `targetField`，未匹配时保留原记录。 `id=42 → id="42"` |
+| `REGEX_REPLACE` | 以 `replacement` 替换 `sourceField` 中的 Java 正则匹配项，关闭 `replaceAll` 只替换首项。 `id=42 → id=#` |
 | `PUT` / `PRUNE` / `RENAME` | 新增、删除和重命名字段 |
 | `DESERIALIZE` / `SERIALIZE` | 解析和序列化记录内容 |
 | `FILTER` / `ROUTE` / `CASE_WHEN` | 过滤记录、条件分支和条件派生字段 |

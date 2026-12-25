@@ -14,6 +14,7 @@ class RuntimePipelineOperatorContractTest {
                         "FIELD_MAPPER",
                         "JSON_PATH",
                         "REGEX_EXTRACT",
+                        "REGEX_REPLACE",
                         "PUT",
                         "PRUNE",
                         "RENAME",
