@@ -288,6 +288,22 @@ const OPERATOR_CATALOG = {
             { key: "fillMissing", type: "checkbox" }, { key: "fillEmptyString", type: "checkbox" }
         ]
     },
+    jdbcLookup: {
+        type: "TRANSFORMER",
+        operator: "JDBC_LOOKUP",
+        defaultName: t("studio.operator.jdbcLookup", "JDBC lookup"),
+        runnableInRuntime: true,
+        defaultConfig: {"url": "jdbc:mysql://localhost:3306/shop", "driver": "", "username": "", "password": "", "tablePath": "customers", "keyMappings": [{"source": "user_id", "column": "id"}], "fields": [{"column": "name", "targetField": "user_name"}], "joinType": "LEFT", "cacheEnabled": true, "cacheMaxSize": 1000, "cacheTtlMs": 60000, "timeoutMs": 5000, "maxRetries": 0, "onError": "FAIL"},
+        controls: [
+            { key: "url" }, { key: "driver" }, { key: "username" }, { key: "password", type: "password" },
+            { key: "tablePath" }, { key: "joinType", options: ["LEFT", "INNER"] },
+            { key: "keyMappings", columns: [{ key: "source" }, { key: "column" }] },
+            { key: "fields", label: "lookupFields", columns: [{ key: "column" }, { key: "targetField" }] },
+            { key: "cacheEnabled", type: "checkbox" }, { key: "cacheMaxSize", type: "number" },
+            { key: "cacheTtlMs", type: "number" }, { key: "timeoutMs", type: "number" },
+            { key: "maxRetries", type: "number" }, { key: "onError", options: ["FAIL", "KEEP_ORIGINAL"] }
+        ]
+    },
     put: {
         type: "TRANSFORMER",
         operator: "PUT",
@@ -2565,7 +2581,7 @@ function renderRecordTransform(node, controls) {
         }
         const title = document.createElement("div");
         title.className = "sc-form-label";
-        title.textContent = labelFor(key);
+        title.textContent = labelFor(control.label ?? key);
         panel.append(title);
         const rows = node.config[key];
         rows.forEach((row, index) => {

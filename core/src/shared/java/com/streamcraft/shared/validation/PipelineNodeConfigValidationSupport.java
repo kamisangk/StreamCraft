@@ -33,6 +33,7 @@ import com.streamcraft.shared.transforms.RegexReplaceConfig;
 import com.streamcraft.shared.transforms.StringProcessConfig;
 import com.streamcraft.shared.transforms.SplitConfig;
 import com.streamcraft.shared.transforms.FillNullConfig;
+import com.streamcraft.shared.transforms.JdbcLookupConfig;
 import java.util.Set;
 import java.util.Locale;
 
@@ -79,6 +80,7 @@ public final class PipelineNodeConfigValidationSupport {
             case "STRING_PROCESS" -> validateRecordTransform(operator, config, error, StringProcessConfig::parse);
             case "SPLIT" -> validateRecordTransform(operator, config, error, SplitConfig::parse);
             case "FILL_NULL" -> validateRecordTransform(operator, config, error, FillNullConfig::parse);
+            case "JDBC_LOOKUP" -> validateRecordTransform(operator, config, error, JdbcLookupConfig::parse);
             case "DESERIALIZE" -> validateDeserialize(safeConfig, error);
             case "SERIALIZE" -> validateSerialize(safeConfig, error);
             case "FILTER" -> SafeExpressionSupport.validate(

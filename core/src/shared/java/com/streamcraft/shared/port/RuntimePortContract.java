@@ -49,6 +49,7 @@ public final class RuntimePortContract {
             "STRING_PROCESS",
             "SPLIT",
             "FILL_NULL",
+            "JDBC_LOOKUP",
             "PUT",
             "PRUNE",
             "RENAME",

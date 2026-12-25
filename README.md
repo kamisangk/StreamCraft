@@ -143,6 +143,7 @@ be an integer column in the query result. With `readMode: INCREMENTAL`, use
 | `STRING_PROCESS` | Apply `operation` to `sourceField` and write `targetField`. Supports TRIM, UPPER, LOWER, SUBSTRING (zero-based `start`, `length`), LPAD/RPAD (`pad`, `length`) and CONCAT (`fields`, `separator`). `" Ada " → "Ada"` |
 | `SPLIT` | Split `sourceField` on a literal `delimiter` into one array (`targetField`) or named `targetFields`. Trailing empty parts are retained. `"x,y," → ["x","y",""]` |
 | `FILL_NULL` | Fill nulls using typed `rules` (`field`, `value`). `fillMissing` defaults to true and `fillEmptyString` to false. `name=null → name="unknown"` |
+| `JDBC_LOOKUP` | Use `keyMappings` to look up one row of `tablePath` and map `fields`. LEFT keeps misses, INNER drops them. Preview passes samples through without connecting. `user_id=7 → user_name="Ada"` |
 | `PUT` / `PRUNE` / `RENAME` | Add, remove, and rename fields |
 | `DESERIALIZE` / `SERIALIZE` | Parse and serialize record payloads |
 | `FILTER` / `ROUTE` / `CASE_WHEN` | Filter records, split branches, and derive conditional values |

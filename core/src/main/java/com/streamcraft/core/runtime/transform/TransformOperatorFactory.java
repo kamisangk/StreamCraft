@@ -3,6 +3,7 @@ package com.streamcraft.core.runtime.transform;
 import com.streamcraft.core.model.DataEntity;
 import com.streamcraft.core.model.PipelineNode;
 import com.streamcraft.core.model.PipelineOperator;
+import com.streamcraft.core.runtime.ExecutionMode;
 import com.streamcraft.core.runtime.transform.transforms.AggregateTransformFactory;
 import com.streamcraft.core.runtime.transform.transforms.CaseWhenTransformFactory;
 import com.streamcraft.core.runtime.transform.transforms.CastTransformFactory;
@@ -26,6 +27,7 @@ import com.streamcraft.core.runtime.transform.transforms.RegexReplaceTransformFa
 import com.streamcraft.core.runtime.transform.transforms.StringProcessTransformFactory;
 import com.streamcraft.core.runtime.transform.transforms.SplitTransformFactory;
 import com.streamcraft.core.runtime.transform.transforms.FillNullTransformFactory;
+import com.streamcraft.core.runtime.transform.transforms.JdbcLookupTransformFactory;
 import com.streamcraft.core.runtime.transform.transforms.PutTransformFactory;
 import com.streamcraft.core.runtime.transform.transforms.RenameTransformFactory;
 import com.streamcraft.core.runtime.transform.transforms.RouteTransformFactory;
@@ -55,6 +57,14 @@ public class TransformOperatorFactory {
         return DEFAULT_FACTORIES.keySet();
     }
 
+    public TransformOutputs apply(
+            Map<String, DataStream<DataEntity>> inputsByPort, PipelineNode node, ExecutionMode mode) {
+        if (mode == ExecutionMode.PREVIEW && node.operator() == PipelineOperator.JDBC_LOOKUP) {
+            return new JdbcLookupTransformFactory(true).apply(inputsByPort, node);
+        }
+        return apply(inputsByPort, node);
+    }
+
     public TransformOutputs apply(Map<String, DataStream<DataEntity>> inputsByPort, PipelineNode node) {
         TransformFactory factory = factories.get(node.operator());
         if (factory == null) {
@@ -72,6 +82,7 @@ public class TransformOperatorFactory {
         factories.put(PipelineOperator.STRING_PROCESS, new StringProcessTransformFactory());
         factories.put(PipelineOperator.SPLIT, new SplitTransformFactory());
         factories.put(PipelineOperator.FILL_NULL, new FillNullTransformFactory());
+        factories.put(PipelineOperator.JDBC_LOOKUP, new JdbcLookupTransformFactory());
         factories.put(PipelineOperator.PUT, new PutTransformFactory());
         factories.put(PipelineOperator.PRUNE, new PruneTransformFactory());
         factories.put(PipelineOperator.RENAME, new RenameTransformFactory());

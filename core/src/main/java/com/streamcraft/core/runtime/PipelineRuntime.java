@@ -79,7 +79,8 @@ public class PipelineRuntime {
                 continue;
             }
             if (node.type() == PipelineNodeType.TRANSFORM) {
-                TransformOutputs outputs = transformFactory.apply(mergeInputsByPort(node, plan, streamsByOutputPort), node);
+                TransformOutputs outputs = transformFactory.apply(
+                        mergeInputsByPort(node, plan, streamsByOutputPort), node, executionMode);
                 outputs.streamsByPort().forEach((portId, stream) -> {
                     DataStream<DataEntity> outputWithMetrics = stream.map(new OutputMetricsCollector(node.id()))
                             .name("output-metrics-" + node.id() + "-" + portId);
