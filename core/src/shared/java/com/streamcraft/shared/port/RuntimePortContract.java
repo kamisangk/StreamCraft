@@ -43,6 +43,7 @@ public final class RuntimePortContract {
             "HDFS_FILE_SINK");
     private static final Set<String> SINGLE_RECORD_TRANSFORM_OPERATORS = Set.of(
             "FIELD_MAPPER",
+            "JSON_PATH",
             "PUT",
             "PRUNE",
             "RENAME",

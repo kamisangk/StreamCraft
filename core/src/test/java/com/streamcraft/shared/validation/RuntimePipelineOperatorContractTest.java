@@ -12,6 +12,7 @@ class RuntimePipelineOperatorContractTest {
         assertEquals(
                 Set.of(
                         "FIELD_MAPPER",
+                        "JSON_PATH",
                         "PUT",
                         "PRUNE",
                         "RENAME",

@@ -137,6 +137,7 @@ be an integer column in the query result. With `readMode: INCREMENTAL`, use
 | Operator | Purpose |
 |---|---|
 | `FIELD_MAPPER` | Project `mappings` in order from the original record. `keepUnmappedFields` preserves other fields. `onMissingField` accepts SET_NULL (default), SKIP or FAIL. `user.id=7 → user_id=7` |
+| `JSON_PATH` | Read JSON text or structured `sourceField` with `mappings` of `path` to `targetField`. Missing paths yield null unless `ignoreMissingPath` is false. `$.order.id → order_id=7` |
 | `PUT` / `PRUNE` / `RENAME` | Add, remove, and rename fields |
 | `DESERIALIZE` / `SERIALIZE` | Parse and serialize record payloads |
 | `FILTER` / `ROUTE` / `CASE_WHEN` | Filter records, split branches, and derive conditional values |

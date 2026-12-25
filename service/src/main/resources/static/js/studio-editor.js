@@ -216,6 +216,18 @@ const OPERATOR_CATALOG = {
             { key: "onMissingField", options: ["SET_NULL", "SKIP", "FAIL"] }
         ]
     },
+    jsonPath: {
+        type: "TRANSFORMER",
+        operator: "JSON_PATH",
+        defaultName: t("studio.operator.jsonPath", "JSON path extraction"),
+        runnableInRuntime: true,
+        defaultConfig: {"sourceField": "payload", "mappings": [{"path": "$.order.id", "targetField": "order_id"}], "ignoreMissingPath": true},
+        controls: [
+            { key: "sourceField" },
+            { key: "mappings", columns: [{ key: "path" }, { key: "targetField" }] },
+            { key: "ignoreMissingPath", type: "checkbox" }
+        ]
+    },
     put: {
         type: "TRANSFORMER",
         operator: "PUT",

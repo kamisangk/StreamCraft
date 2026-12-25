@@ -25,6 +25,7 @@ window.StreamCraftPipelinePortContract = (() => {
     ]);
     const singleRecordTransformOperators = new Set([
         "FIELD_MAPPER",
+        "JSON_PATH",
         "PUT",
         "PRUNE",
         "RENAME",

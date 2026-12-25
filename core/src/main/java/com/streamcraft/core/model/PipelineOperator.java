@@ -18,6 +18,7 @@ public enum PipelineOperator {
 
     // Transform operators
     FIELD_MAPPER,
+    JSON_PATH,
     PUT,
     PRUNE,
     RENAME,

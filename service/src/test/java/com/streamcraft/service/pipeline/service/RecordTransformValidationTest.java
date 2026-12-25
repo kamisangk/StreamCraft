@@ -17,6 +17,9 @@ class RecordTransformValidationTest {
                 // Operator and a valid configuration for all three entry points.
                 Arguments.of("FIELD_MAPPER", """
                         {"mappings":[{"source":"user.id","target":"user_id"}],"keepUnmappedFields":false,"onMissingField":"SET_NULL"}
+                        """),
+                Arguments.of("JSON_PATH", """
+                        {"sourceField":"payload","mappings":[{"path":"$.order.id","targetField":"order_id"}],"ignoreMissingPath":true}
                         """));
     }
 
