@@ -42,6 +42,7 @@ public final class RuntimePortContract {
             "INFLUXDB_SINK",
             "HDFS_FILE_SINK");
     private static final Set<String> SINGLE_RECORD_TRANSFORM_OPERATORS = Set.of(
+            "FIELD_MAPPER",
             "PUT",
             "PRUNE",
             "RENAME",

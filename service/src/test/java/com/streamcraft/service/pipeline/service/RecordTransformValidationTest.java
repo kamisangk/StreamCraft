@@ -1,0 +1,47 @@
+package com.streamcraft.service.pipeline.service;
+
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.stream.Stream;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+
+class RecordTransformValidationTest {
+    private final PipelineDefinitionValidator validator = new PipelineDefinitionValidator(new ObjectMapper());
+
+    static Stream<Arguments> configurations() {
+        return Stream.of(
+                // Operator and a valid configuration for all three entry points.
+                Arguments.of("FIELD_MAPPER", """
+                        {"mappings":[{"source":"user.id","target":"user_id"}],"keepUnmappedFields":false,"onMissingField":"SET_NULL"}
+                        """));
+    }
+
+    @ParameterizedTest
+    @MethodSource("configurations")
+    void validatesSettingsAndRecordPorts(String operator, String config) {
+        String pipeline = """
+                {"nodes":[
+                  {"id":"in","type":"SOURCE","operator":"MYSQL_SOURCE","config":{
+                    "url":"jdbc:mysql://localhost/shop","tablePath":"shop.input","sampleData":["{}"]}},
+                  {"id":"map","type":"TRANSFORM","operator":"%s","config":%s},
+                  {"id":"out","type":"SINK","operator":"MYSQL_SINK","config":{
+                    "url":"jdbc:mysql://localhost/shop","table":"orders","fields":["id"]}}
+                ],"edges":[{"id":"a","sourceNodeId":"in","sourcePortId":"records",
+                    "targetNodeId":"map","targetPortId":"records"},
+                    {"id":"b","sourceNodeId":"map","sourcePortId":"records",
+                    "targetNodeId":"out","targetPortId":"records"}]}
+                """;
+        String valid = pipeline.formatted(operator, config);
+        String invalid = pipeline.formatted(operator, "{}");
+        assertDoesNotThrow(() -> validator.validateForSave(valid));
+        assertDoesNotThrow(() -> validator.validateForRun(valid));
+        assertDoesNotThrow(() -> validator.validateForPreview(valid));
+        assertThrows(IllegalArgumentException.class, () -> validator.validateForSave(invalid));
+        assertThrows(IllegalArgumentException.class, () -> validator.validateForRun(invalid));
+        assertThrows(IllegalArgumentException.class, () -> validator.validateForPreview(invalid));
+    }
+}

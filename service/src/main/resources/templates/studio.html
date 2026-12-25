@@ -988,6 +988,8 @@
                 </div>
                 <div class="studio-operator-group" data-op-group="transform">
                     <div class="studio-operator-group-label" th:text="#{studio.palette.transform}">Transform</div>
+                    <button type="button" class="operator-palette-item studio-operator-item w-full text-left"
+                            draggable="true" data-operator-key="fieldMapper" th:text="#{studio.operator.fieldMapper}">Project and map fields</button>
                     <button type="button"
                             class="operator-palette-item studio-operator-item w-full text-left"
                             draggable="true"
@@ -1684,6 +1686,7 @@
                         </div>
 
                         <div id="transform-config-panel" class="property-panel space-y-4">
+                            <div id="record-transform-config" class="transform-specific-config hidden space-y-3"></div>
                             <div id="put-config" class="transform-specific-config hidden space-y-3">
                                 <div>
                                     <label for="put-field" class="sc-form-label" th:text="#{studio.field.inputField}">Input field</label>

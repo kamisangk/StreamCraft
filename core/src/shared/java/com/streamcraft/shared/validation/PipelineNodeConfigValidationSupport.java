@@ -26,6 +26,7 @@ import com.streamcraft.shared.pattern.GrokPatternSupport;
 import com.streamcraft.shared.route.RouteConfigParser;
 import com.streamcraft.shared.streamjoin.StreamJoinConfigParser;
 import com.streamcraft.shared.timederive.TimeDeriveConfigParser;
+import com.streamcraft.shared.transforms.FieldMapperConfig;
 import java.util.Set;
 import java.util.Locale;
 
@@ -48,12 +49,24 @@ public final class PipelineNodeConfigValidationSupport {
     private PipelineNodeConfigValidationSupport() {
     }
 
+    private static void validateRecordTransform(
+            String operator, JsonNode config, ValidationErrorFactory error,
+            java.util.function.Consumer<JsonNode> parse) {
+        try {
+            parse.accept(config);
+        } catch (IllegalArgumentException invalid) {
+            throw error.apply(new ValidationError("pipeline.validation.recordTransform.invalid",
+                    operator + ": " + invalid.getMessage(), operator, invalid.getMessage()));
+        }
+    }
+
     public static void validateTransformConfig(
             String operator,
             JsonNode config,
             ValidationErrorFactory error) {
         JsonNode safeConfig = config == null ? null : config;
         switch (operator) {
+            case "FIELD_MAPPER" -> validateRecordTransform(operator, config, error, FieldMapperConfig::parse);
             case "DESERIALIZE" -> validateDeserialize(safeConfig, error);
             case "SERIALIZE" -> validateSerialize(safeConfig, error);
             case "FILTER" -> SafeExpressionSupport.validate(

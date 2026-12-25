@@ -128,6 +128,7 @@ Connector/J，`fetchSize` 默认 1000。全量分片使用 `partitionNum`、
 
 | 算子 | 用途 |
 |---|---|
+| `FIELD_MAPPER` | 按 `mappings` 顺序从原始记录投影字段。`keepUnmappedFields` 保留未映射字段，`onMissingField` 支持 SET_NULL（默认）、SKIP 和 FAIL。 `user.id=7 → user_id=7` |
 | `PUT` / `PRUNE` / `RENAME` | 新增、删除和重命名字段 |
 | `DESERIALIZE` / `SERIALIZE` | 解析和序列化记录内容 |
 | `FILTER` / `ROUTE` / `CASE_WHEN` | 过滤记录、条件分支和条件派生字段 |

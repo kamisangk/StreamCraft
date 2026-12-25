@@ -17,6 +17,7 @@ public enum PipelineOperator {
     HDFS_FILE_SINK,
 
     // Transform operators
+    FIELD_MAPPER,
     PUT,
     PRUNE,
     RENAME,

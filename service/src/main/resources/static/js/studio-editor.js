@@ -204,6 +204,18 @@ const OPERATOR_CATALOG = {
             sampleData: [""]
         }
     },
+    fieldMapper: {
+        type: "TRANSFORMER",
+        operator: "FIELD_MAPPER",
+        defaultName: t("studio.operator.fieldMapper", "Project and map fields"),
+        runnableInRuntime: true,
+        defaultConfig: {"mappings": [{"source": "user.id", "target": "user_id"}], "keepUnmappedFields": false, "onMissingField": "SET_NULL"},
+        controls: [
+            { key: "mappings", columns: [{ key: "source" }, { key: "target" }] },
+            { key: "keepUnmappedFields", type: "checkbox" },
+            { key: "onMissingField", options: ["SET_NULL", "SKIP", "FAIL"] }
+        ]
+    },
     put: {
         type: "TRANSFORMER",
         operator: "PUT",
@@ -2394,6 +2406,80 @@ function readKafkaAuthConfig(authTypeSelectId, usernameInputId, passwordInputId,
     return { authType, username, password, scramMechanism };
 }
 
+// Controls edit the selected node directly, including ordered, repeatable mapping rows.
+function renderRecordTransform(node, controls) {
+    const panel = byId("record-transform-config");
+    if (!panel) return;
+    panel.replaceChildren();
+    panel.classList.remove("hidden");
+    const labelFor = key => t(`studio.record.${key}`, key);
+    function changed(redraw = false) {
+        markDirty();
+        renderHeader();
+        if (redraw) renderRecordTransform(node, controls);
+    }
+    function action(parent, key, callback, disabled = false) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "sc-btn sc-btn-secondary sc-btn-sm";
+        button.textContent = labelFor(key);
+        button.disabled = disabled;
+        button.addEventListener("click", () => {
+            callback();
+            changed(true);
+        });
+        parent.append(button);
+    }
+    function field(parent, record, control) {
+        const { key, type = "text", options } = control;
+        const label = document.createElement("label");
+        label.className = "block sc-form-label";
+        label.textContent = labelFor(key);
+        const input = document.createElement(options ? "select" : "input");
+        input.dataset.field = key;
+        if (options) {
+            for (const option of options) input.add(new Option(option, option));
+        } else {
+            input.type = type;
+        }
+        input.className = type === "checkbox" ? "ml-2" : "sc-input mt-1";
+        if (type === "checkbox") input.checked = record[key] === true;
+        else input.value = record[key] ?? "";
+        input.addEventListener(options || type === "checkbox" ? "change" : "input", () => {
+            record[key] = type === "checkbox" ? input.checked : input.value;
+            changed(Boolean(options));
+        });
+        label.append(input);
+        parent.append(label);
+    }
+    for (const control of controls) {
+        const { key, columns } = control;
+        if (!columns) {
+            field(panel, node.config, control);
+            continue;
+        }
+        const title = document.createElement("div");
+        title.className = "sc-form-label";
+        title.textContent = labelFor(key);
+        panel.append(title);
+        const rows = node.config[key];
+        rows.forEach((row, index) => {
+            const card = document.createElement("div");
+            card.className = "studio-repeatable-card space-y-2";
+            for (const column of columns) field(card, row, column);
+            const actions = document.createElement("div");
+            actions.className = "flex flex-wrap gap-2";
+            const move = offset => rows.splice(index + offset, 0, rows.splice(index, 1)[0]);
+            action(actions, "up", () => move(-1), index === 0);
+            action(actions, "down", () => move(1), index === rows.length - 1);
+            action(actions, "remove", () => rows.splice(index, 1), rows.length === 1);
+            card.append(actions);
+            panel.append(card);
+        });
+        action(panel, "add", () => rows.push(Object.fromEntries(columns.map(c => [c.key, c.initial ?? ""]))));
+    }
+}
+
 function syncSelectedNodeConfigFromInspector() {
     const selectedNode = findNodeById(state.selectedNodeId);
     if (!selectedNode) {
@@ -3103,6 +3189,10 @@ function fillInspectorFromSelectedNode() {
             element.classList.add("hidden");
         });
 
+        const schema = catalogEntryForOperator(selectedNode.operator);
+        if (schema?.controls) {
+            renderRecordTransform(selectedNode, schema.controls);
+        }
         switch (selectedNode.operator) {
             case "PUT":
                 byId("put-config")?.classList.remove("hidden");

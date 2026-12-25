@@ -33,6 +33,7 @@ public final class RuntimePipelineValidationSupport {
 
     private static final Set<String> SUPPORTED_RUNTIME_TYPES = Set.of(SOURCE_TYPE, TRANSFORM_TYPE, SINK_TYPE);
     private static final Set<String> SUPPORTED_TRANSFORM_OPERATORS = Set.of(
+            "FIELD_MAPPER",
             "PUT",
             "PRUNE",
             "RENAME",
