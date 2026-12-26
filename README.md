@@ -165,6 +165,7 @@ be an integer column in the query result. With `readMode: INCREMENTAL`, use
 |---|---|
 | `KAFKA_SINK` | Write records to Kafka |
 | `JDBC_SINK` | Write records to relational databases |
+| `REDIS_SINK` | Write `valueField` to a single Redis instance using `key` templates such as `user:${id}`. STRING uses SET or SETEX. HASH merges a non-empty map of scalar values with HSET. A positive `expireSeconds` adds a separate, non-atomic EXPIRE for HASH. Recovery can replay writes. |
 | `MYSQL_SINK` | Batch insert or upsert rows in an existing MySQL table |
 | `ELASTICSEARCH_SINK` | Write documents to Elasticsearch |
 | `INFLUXDB_SINK` | Write points to InfluxDB |

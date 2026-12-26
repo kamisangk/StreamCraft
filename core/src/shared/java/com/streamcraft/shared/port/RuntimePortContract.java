@@ -38,6 +38,7 @@ public final class RuntimePortContract {
     private static final Set<String> SINK_OPERATORS = Set.of(
             "KAFKA_SINK",
             "JDBC_SINK",
+            "REDIS_SINK",
             "MYSQL_SINK",
             "ELASTICSEARCH_SINK",
             "INFLUXDB_SINK",

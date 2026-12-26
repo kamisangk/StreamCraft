@@ -584,6 +584,27 @@ const OPERATOR_CATALOG = {
             flushIntervalMillis: 5000
         }
     },
+    redisSink: {
+        type: "SINK",
+        operator: "REDIS_SINK",
+        defaultName: t("studio.operator.redisSink", "Redis Sink"),
+        runnableInRuntime: true,
+        defaultConfig: {
+            "host": "localhost",
+            "port": 6379,
+            "username": "",
+            "password": "",
+            "database": 0,
+            "timeoutMs": 5000,
+            "dataType": "STRING",
+            "valueField": "value",
+            "key": "${key}",
+            "expireSeconds": 0
+        },
+        controls: [
+            ...REDIS_CONTROLS, { key: "key", label: "redisKey" }, { key: "expireSeconds", type: "number" }
+        ]
+    },
     mysqlSink: {
         type: "SINK",
         operator: "MYSQL_SINK",
@@ -2967,6 +2988,7 @@ function syncSelectedNodeConfigFromInspector() {
         }
         selectedNode.config.note = byId("transform-note")?.value?.trim?.() || "";
     } else if (selectedNode.type === "SINK") {
+        if (catalogEntryForOperator(selectedNode.operator)?.controls) return;
         if (selectedNode.operator === "MYSQL_SINK") {
             selectedNode.config.url = byId("jdbc-sink-url")?.value.trim() || "";
             selectedNode.config.username = byId("jdbc-sink-username")?.value.trim() || "";
@@ -3794,6 +3816,12 @@ function fillInspectorFromSelectedNode() {
         }
     } else if (selectedNode.type === "SINK") {
         updateSinkConfigSections(selectedNode.operator);
+        const sinkControls = catalogEntryForOperator(selectedNode.operator)?.controls;
+        byId("record-sink-config")?.classList.toggle("hidden", !sinkControls);
+        if (sinkControls) {
+            renderOperatorControls(selectedNode, sinkControls, "record-sink-config");
+            return;
+        }
         const mysqlSink = selectedNode.operator === "MYSQL_SINK";
         if (byId("sink-bootstrap-servers")) {
             byId("sink-bootstrap-servers").value = selectedNode.config.bootstrapServers || "";

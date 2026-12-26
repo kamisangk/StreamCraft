@@ -157,6 +157,7 @@ Connector/J，`fetchSize` 默认 1000。全量分片使用 `partitionNum`、
 |---|---|
 | `KAFKA_SINK` | 写入 Kafka |
 | `JDBC_SINK` | 写入关系型数据库 |
+| `REDIS_SINK` | 使用 `key` 模板（如 `user:${id}`）将 `valueField` 写入单机 Redis。STRING 使用 SET 或 SETEX。HASH 通过 HSET 合并非空映射，字段值须为标量。`expireSeconds` 大于 0 时，HASH 单独执行 EXPIRE，两步不具备原子性。恢复时可能重放写入。 |
 | `MYSQL_SINK` | 批量插入或更新已有 MySQL 表 |
 | `ELASTICSEARCH_SINK` | 写入 Elasticsearch 文档 |
 | `INFLUXDB_SINK` | 写入 InfluxDB 点数据 |

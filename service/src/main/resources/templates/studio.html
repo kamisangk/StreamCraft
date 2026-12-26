@@ -1108,6 +1108,8 @@
                             draggable="true"
                             data-operator-key="jdbcSink" th:text="#{studio.operator.jdbcSink}">JDBC Sink</button>
                     <button type="button" class="operator-palette-item studio-operator-item w-full text-left"
+                            draggable="true" data-operator-key="redisSink" th:text="#{studio.operator.redisSink}">Redis Sink</button>
+                    <button type="button" class="operator-palette-item studio-operator-item w-full text-left"
                             draggable="true" data-operator-key="mysqlSink"
                             th:text="#{studio.operator.mysqlSink}">MySQL Sink</button>
                     <button type="button"
@@ -3001,6 +3003,7 @@
                         </div>
 
                         <div id="sink-config-panel" class="property-panel space-y-4">
+                            <div id="record-sink-config" class="hidden space-y-3"></div>
                             <div id="kafka-sink-config-section" class="space-y-4">
                             <div>
                                 <label for="sink-bootstrap-servers" class="sc-form-label">Bootstrap Servers</label>

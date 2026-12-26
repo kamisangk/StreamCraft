@@ -19,6 +19,7 @@ public final class PipelineRuntimeDependencies {
     private final RedisSourceFactory redisSourceFactory;
     private final JdbcSourceFactory jdbcSourceFactory;
     private final KafkaSinkAttacher kafkaSinkFactory;
+    private final RedisSinkFactory redisSinkFactory;
     private final JdbcSinkFactory jdbcSinkFactory;
     private final ElasticsearchSinkFactory elasticsearchSinkFactory;
     private final InfluxDbSinkFactory influxDbSinkFactory;
@@ -34,6 +35,7 @@ public final class PipelineRuntimeDependencies {
         this.redisSourceFactory = require(builder.redisSourceFactory, "redisSourceFactory");
         this.jdbcSourceFactory = require(builder.jdbcSourceFactory, "jdbcSourceFactory");
         this.kafkaSinkFactory = require(builder.kafkaSinkFactory, "kafkaSinkFactory");
+        this.redisSinkFactory = require(builder.redisSinkFactory, "redisSinkFactory");
         this.jdbcSinkFactory = require(builder.jdbcSinkFactory, "jdbcSinkFactory");
         this.elasticsearchSinkFactory = require(builder.elasticsearchSinkFactory, "elasticsearchSinkFactory");
         this.influxDbSinkFactory = require(builder.influxDbSinkFactory, "influxDbSinkFactory");
@@ -95,6 +97,10 @@ public final class PipelineRuntimeDependencies {
         return kafkaSinkFactory;
     }
 
+    public RedisSinkFactory redisSinkFactory() {
+        return redisSinkFactory;
+    }
+
     public JdbcSinkFactory jdbcSinkFactory() {
         return jdbcSinkFactory;
     }
@@ -129,6 +135,7 @@ public final class PipelineRuntimeDependencies {
         private RedisSourceFactory redisSourceFactory = new RedisSourceFactory();
         private JdbcSourceFactory jdbcSourceFactory;
         private KafkaSinkAttacher kafkaSinkFactory;
+        private RedisSinkFactory redisSinkFactory = new RedisSinkFactory();
         private JdbcSinkFactory jdbcSinkFactory;
         private ElasticsearchSinkFactory elasticsearchSinkFactory;
         private InfluxDbSinkFactory influxDbSinkFactory;
@@ -172,6 +179,11 @@ public final class PipelineRuntimeDependencies {
 
         public Builder kafkaSinkFactory(KafkaSinkAttacher value) {
             this.kafkaSinkFactory = value;
+            return this;
+        }
+
+        public Builder redisSinkFactory(RedisSinkFactory value) {
+            this.redisSinkFactory = value;
             return this;
         }
 

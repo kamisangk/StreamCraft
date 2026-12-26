@@ -12,6 +12,7 @@ public enum PipelineOperator {
     HDFS_FILE_SOURCE,
     KAFKA_SINK,
     JDBC_SINK,
+    REDIS_SINK,
     MYSQL_SINK,
     ELASTICSEARCH_SINK,
     INFLUXDB_SINK,

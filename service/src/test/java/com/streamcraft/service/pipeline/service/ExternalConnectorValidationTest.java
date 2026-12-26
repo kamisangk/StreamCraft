@@ -35,4 +35,13 @@ class ExternalConnectorValidationTest {
                 {"url":"jdbc:mysql://localhost/shop","table":"orders","fields":["id"]}
                 """, true);
     }
+
+    @Test
+    void redisSinkValidatesRuntimeSettingsAndAllowsOfflinePreview() {
+        check("MYSQL_SOURCE", """
+                {"url":"jdbc:mysql://localhost/shop","tablePath":"orders"}
+                """, "REDIS_SINK", """
+                {"host":"localhost","dataType":"HASH","key":"user:${id}","expireSeconds":60}
+                """, false);
+    }
 }

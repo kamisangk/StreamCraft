@@ -27,6 +27,7 @@ import com.streamcraft.shared.route.RouteConfigParser;
 import com.streamcraft.shared.streamjoin.StreamJoinConfigParser;
 import com.streamcraft.shared.timederive.TimeDeriveConfigParser;
 import com.streamcraft.shared.redis.RedisSourceConfig;
+import com.streamcraft.shared.redis.RedisSinkConfig;
 import com.streamcraft.shared.transforms.MetadataConfig;
 import com.streamcraft.shared.transforms.FieldMapperConfig;
 import com.streamcraft.shared.transforms.JsonPathConfig;
@@ -165,6 +166,7 @@ public final class PipelineNodeConfigValidationSupport {
             ValidationErrorFactory error) {
         switch (operator) {
             case "KAFKA_SINK" -> validateKafkaSink(config, error);
+            case "REDIS_SINK" -> validateParsedConfig(operator, config, error, RedisSinkConfig::parse);
             case "MYSQL_SINK" -> MysqlConnectorConfig.parseSinkValidated(
                     config, issue -> error.apply(new ValidationError(
                             issue.messageKey(), issue.defaultMessage(), issue.args())));

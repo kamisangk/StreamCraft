@@ -30,6 +30,7 @@ public class PipelineRuntime {
     private final RedisSourceFactory redisSourceFactory;
     private final JdbcSourceFactory jdbcSourceFactory;
     private final KafkaSinkAttacher kafkaSinkFactory;
+    private final RedisSinkFactory redisSinkFactory;
     private final JdbcSinkFactory jdbcSinkFactory;
     private final ElasticsearchSinkFactory elasticsearchSinkFactory;
     private final InfluxDbSinkFactory influxDbSinkFactory;
@@ -60,6 +61,7 @@ public class PipelineRuntime {
         this.redisSourceFactory = dependencies.redisSourceFactory();
         this.jdbcSourceFactory = dependencies.jdbcSourceFactory();
         this.kafkaSinkFactory = dependencies.kafkaSinkFactory();
+        this.redisSinkFactory = dependencies.redisSinkFactory();
         this.jdbcSinkFactory = dependencies.jdbcSinkFactory();
         this.elasticsearchSinkFactory = dependencies.elasticsearchSinkFactory();
         this.influxDbSinkFactory = dependencies.influxDbSinkFactory();
@@ -104,6 +106,7 @@ public class PipelineRuntime {
 
         switch (sinkNode.operator()) {
             case KAFKA_SINK -> kafkaSinkFactory.attach(input, sinkNode, pipelineId, deploymentNamespace, checkpointingEnabled());
+            case REDIS_SINK -> redisSinkFactory.attach(input, sinkNode);
             case JDBC_SINK, MYSQL_SINK -> jdbcSinkFactory.attach(input, sinkNode);
             case ELASTICSEARCH_SINK -> elasticsearchSinkFactory.attach(input, sinkNode);
             case INFLUXDB_SINK -> influxDbSinkFactory.attach(input, sinkNode);
