@@ -26,6 +26,7 @@ import com.streamcraft.shared.pattern.GrokPatternSupport;
 import com.streamcraft.shared.route.RouteConfigParser;
 import com.streamcraft.shared.streamjoin.StreamJoinConfigParser;
 import com.streamcraft.shared.timederive.TimeDeriveConfigParser;
+import com.streamcraft.shared.redis.RedisSourceConfig;
 import com.streamcraft.shared.transforms.MetadataConfig;
 import com.streamcraft.shared.transforms.FieldMapperConfig;
 import com.streamcraft.shared.transforms.JsonPathConfig;
@@ -57,7 +58,7 @@ public final class PipelineNodeConfigValidationSupport {
     private PipelineNodeConfigValidationSupport() {
     }
 
-    private static void validateRecordTransform(
+    private static void validateParsedConfig(
             String operator, JsonNode config, ValidationErrorFactory error,
             java.util.function.Consumer<JsonNode> parse) {
         try {
@@ -74,15 +75,15 @@ public final class PipelineNodeConfigValidationSupport {
             ValidationErrorFactory error) {
         JsonNode safeConfig = config == null ? null : config;
         switch (operator) {
-            case "METADATA" -> validateRecordTransform(operator, config, error, MetadataConfig::parse);
-            case "FIELD_MAPPER" -> validateRecordTransform(operator, config, error, FieldMapperConfig::parse);
-            case "JSON_PATH" -> validateRecordTransform(operator, config, error, JsonPathConfig::parse);
-            case "REGEX_EXTRACT" -> validateRecordTransform(operator, config, error, RegexExtractConfig::parse);
-            case "REGEX_REPLACE" -> validateRecordTransform(operator, config, error, RegexReplaceConfig::parse);
-            case "STRING_PROCESS" -> validateRecordTransform(operator, config, error, StringProcessConfig::parse);
-            case "SPLIT" -> validateRecordTransform(operator, config, error, SplitConfig::parse);
-            case "FILL_NULL" -> validateRecordTransform(operator, config, error, FillNullConfig::parse);
-            case "JDBC_LOOKUP" -> validateRecordTransform(operator, config, error, JdbcLookupConfig::parse);
+            case "METADATA" -> validateParsedConfig(operator, config, error, MetadataConfig::parse);
+            case "FIELD_MAPPER" -> validateParsedConfig(operator, config, error, FieldMapperConfig::parse);
+            case "JSON_PATH" -> validateParsedConfig(operator, config, error, JsonPathConfig::parse);
+            case "REGEX_EXTRACT" -> validateParsedConfig(operator, config, error, RegexExtractConfig::parse);
+            case "REGEX_REPLACE" -> validateParsedConfig(operator, config, error, RegexReplaceConfig::parse);
+            case "STRING_PROCESS" -> validateParsedConfig(operator, config, error, StringProcessConfig::parse);
+            case "SPLIT" -> validateParsedConfig(operator, config, error, SplitConfig::parse);
+            case "FILL_NULL" -> validateParsedConfig(operator, config, error, FillNullConfig::parse);
+            case "JDBC_LOOKUP" -> validateParsedConfig(operator, config, error, JdbcLookupConfig::parse);
             case "DESERIALIZE" -> validateDeserialize(safeConfig, error);
             case "SERIALIZE" -> validateSerialize(safeConfig, error);
             case "FILTER" -> SafeExpressionSupport.validate(
@@ -127,6 +128,7 @@ public final class PipelineNodeConfigValidationSupport {
             ValidationErrorFactory error) {
         switch (operator) {
             case "KAFKA_SOURCE" -> validateKafkaSource(config, error);
+            case "REDIS_SOURCE" -> validateParsedConfig(operator, config, error, RedisSourceConfig::parse);
             case "MYSQL_SOURCE" -> MysqlConnectorConfig.parseSourceValidated(
                     config, issue -> error.apply(new ValidationError(
                             issue.messageKey(), issue.defaultMessage(), issue.args())));

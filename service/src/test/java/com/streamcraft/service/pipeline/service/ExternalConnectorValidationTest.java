@@ -1,0 +1,38 @@
+package com.streamcraft.service.pipeline.service;
+
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Test;
+
+class ExternalConnectorValidationTest {
+    private final PipelineDefinitionValidator validator = new PipelineDefinitionValidator(new ObjectMapper());
+
+    private void check(String source, String sourceConfig, String sink, String sinkConfig, boolean testingSource) {
+        String definition = """
+                {"nodes":[
+                  {"id":"in","type":"SOURCE","operator":"%s","config":%s},
+                  {"id":"out","type":"SINK","operator":"%s","config":%s}
+                ],"edges":[{"id":"edge","sourceNodeId":"in","sourcePortId":"records",
+                  "targetNodeId":"out","targetPortId":"records"}]}
+                """;
+        String valid = definition.formatted(source, sourceConfig, sink, sinkConfig);
+        assertDoesNotThrow(() -> validator.validateForSave(valid));
+        assertDoesNotThrow(() -> validator.validateForRun(valid));
+        String offline = definition.formatted(source, "{\"sampleData\":[\"{}\"]}", sink, "{}");
+        assertDoesNotThrow(() -> validator.validateForPreview(offline));
+        String invalid = definition.formatted(source, testingSource ? "{}" : sourceConfig,
+                sink, testingSource ? sinkConfig : "{}");
+        assertThrows(IllegalArgumentException.class, () -> validator.validateForRun(invalid));
+    }
+
+    @Test
+    void redisSourceValidatesRuntimeSettingsAndAllowsOfflinePreview() {
+        check("REDIS_SOURCE", """
+                {"host":"localhost","dataType":"HASH"}
+                """, "MYSQL_SINK", """
+                {"url":"jdbc:mysql://localhost/shop","table":"orders","fields":["id"]}
+                """, true);
+    }
+}

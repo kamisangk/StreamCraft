@@ -27,6 +27,7 @@ public class PipelineRuntime {
     private final ElasticsearchSourceFactory elasticsearchSourceFactory;
     private final InfluxDbSourceFactory influxDbSourceFactory;
     private final HdfsFileSourceFactory hdfsFileSourceFactory;
+    private final RedisSourceFactory redisSourceFactory;
     private final JdbcSourceFactory jdbcSourceFactory;
     private final KafkaSinkAttacher kafkaSinkFactory;
     private final JdbcSinkFactory jdbcSinkFactory;
@@ -56,6 +57,7 @@ public class PipelineRuntime {
         this.elasticsearchSourceFactory = dependencies.elasticsearchSourceFactory();
         this.influxDbSourceFactory = dependencies.influxDbSourceFactory();
         this.hdfsFileSourceFactory = dependencies.hdfsFileSourceFactory();
+        this.redisSourceFactory = dependencies.redisSourceFactory();
         this.jdbcSourceFactory = dependencies.jdbcSourceFactory();
         this.kafkaSinkFactory = dependencies.kafkaSinkFactory();
         this.jdbcSinkFactory = dependencies.jdbcSinkFactory();
@@ -126,6 +128,7 @@ public class PipelineRuntime {
         } else {
             sourceStream = switch (sourceNode.operator()) {
                 case KAFKA_SOURCE -> kafkaSourceFactory.create(env, sourceNode);
+                case REDIS_SOURCE -> redisSourceFactory.create(env, sourceNode);
                 case JDBC_SOURCE, MYSQL_SOURCE -> jdbcSourceFactory.create(env, sourceNode);
                 case ELASTICSEARCH_SOURCE -> elasticsearchSourceFactory.create(env, sourceNode);
                 case INFLUXDB_SOURCE -> influxDbSourceFactory.create(env, sourceNode);

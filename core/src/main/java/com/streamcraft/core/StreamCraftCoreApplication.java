@@ -13,6 +13,7 @@ import com.streamcraft.core.runtime.HdfsFileSourceFactory;
 import com.streamcraft.core.runtime.InfluxDbSinkFactory;
 import com.streamcraft.core.runtime.InfluxDbSourceFactory;
 import com.streamcraft.core.runtime.JdbcSinkFactory;
+import com.streamcraft.core.runtime.RedisSourceFactory;
 import com.streamcraft.core.runtime.JdbcSourceFactory;
 import com.streamcraft.core.runtime.KafkaSinkFactory;
 import com.streamcraft.core.runtime.KafkaSinkAttacher;
@@ -72,6 +73,7 @@ public class StreamCraftCoreApplication {
                 .elasticsearchSourceFactory(new ElasticsearchSourceFactory())
                 .influxDbSourceFactory(new InfluxDbSourceFactory())
                 .hdfsFileSourceFactory(new HdfsFileSourceFactory())
+                .redisSourceFactory(new RedisSourceFactory())
                 .jdbcSourceFactory(new JdbcSourceFactory())
                 .kafkaSinkFactory(sinkFactory)
                 .jdbcSinkFactory(new JdbcSinkFactory())

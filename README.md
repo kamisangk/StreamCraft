@@ -118,6 +118,7 @@ The root `pom.xml` builds the `core`, `service`, and `streamcraft-dist` modules;
 |---|---|
 | `KAFKA_SOURCE` | Consume Kafka records |
 | `JDBC_SOURCE` | Read relational data in full or incremental mode |
+| `REDIS_SOURCE` | Scan a single Redis instance using `host`, `port`, `database`, optional `username`/`password`, `keyPattern` and `scanCount`. Each row contains `key` and `valueField` (default `value`). Use a pattern matching one `dataType` (STRING or HASH). SCAN may repeat keys and reads a changing dataset. |
 | `MYSQL_SOURCE` | Read a MySQL table or SELECT query with optional numeric partitions or cursor polling |
 | `ELASTICSEARCH_SOURCE` | Read Elasticsearch documents in full or incremental mode |
 | `INFLUXDB_SOURCE` | Read InfluxDB time-series data |

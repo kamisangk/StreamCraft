@@ -16,6 +16,7 @@ public final class PipelineRuntimeDependencies {
     private final ElasticsearchSourceFactory elasticsearchSourceFactory;
     private final InfluxDbSourceFactory influxDbSourceFactory;
     private final HdfsFileSourceFactory hdfsFileSourceFactory;
+    private final RedisSourceFactory redisSourceFactory;
     private final JdbcSourceFactory jdbcSourceFactory;
     private final KafkaSinkAttacher kafkaSinkFactory;
     private final JdbcSinkFactory jdbcSinkFactory;
@@ -30,6 +31,7 @@ public final class PipelineRuntimeDependencies {
         this.elasticsearchSourceFactory = require(builder.elasticsearchSourceFactory, "elasticsearchSourceFactory");
         this.influxDbSourceFactory = require(builder.influxDbSourceFactory, "influxDbSourceFactory");
         this.hdfsFileSourceFactory = require(builder.hdfsFileSourceFactory, "hdfsFileSourceFactory");
+        this.redisSourceFactory = require(builder.redisSourceFactory, "redisSourceFactory");
         this.jdbcSourceFactory = require(builder.jdbcSourceFactory, "jdbcSourceFactory");
         this.kafkaSinkFactory = require(builder.kafkaSinkFactory, "kafkaSinkFactory");
         this.jdbcSinkFactory = require(builder.jdbcSinkFactory, "jdbcSinkFactory");
@@ -81,6 +83,10 @@ public final class PipelineRuntimeDependencies {
         return hdfsFileSourceFactory;
     }
 
+    public RedisSourceFactory redisSourceFactory() {
+        return redisSourceFactory;
+    }
+
     public JdbcSourceFactory jdbcSourceFactory() {
         return jdbcSourceFactory;
     }
@@ -120,6 +126,7 @@ public final class PipelineRuntimeDependencies {
         private ElasticsearchSourceFactory elasticsearchSourceFactory;
         private InfluxDbSourceFactory influxDbSourceFactory;
         private HdfsFileSourceFactory hdfsFileSourceFactory;
+        private RedisSourceFactory redisSourceFactory = new RedisSourceFactory();
         private JdbcSourceFactory jdbcSourceFactory;
         private KafkaSinkAttacher kafkaSinkFactory;
         private JdbcSinkFactory jdbcSinkFactory;
@@ -150,6 +157,11 @@ public final class PipelineRuntimeDependencies {
 
         public Builder hdfsFileSourceFactory(HdfsFileSourceFactory value) {
             this.hdfsFileSourceFactory = value;
+            return this;
+        }
+
+        public Builder redisSourceFactory(RedisSourceFactory value) {
+            this.redisSourceFactory = value;
             return this;
         }
 

@@ -971,6 +971,8 @@
                             draggable="true"
                             data-operator-key="jdbcSource" th:text="#{studio.operator.jdbcSource}">JDBC Source</button>
                     <button type="button" class="operator-palette-item studio-operator-item w-full text-left"
+                            draggable="true" data-operator-key="redisSource" th:text="#{studio.operator.redisSource}">Redis Source</button>
+                    <button type="button" class="operator-palette-item studio-operator-item w-full text-left"
                             draggable="true" data-operator-key="mysqlSource"
                             th:text="#{studio.operator.mysqlSource}">MySQL Source</button>
                     <button type="button"
@@ -1218,6 +1220,7 @@
 
                         <div id="source-config-panel" class="property-panel active space-y-4">
                             
+                            <div id="record-source-config" class="hidden space-y-3"></div>
                             <div id="kafka-config-section" class="space-y-4">
                                 <div>
                                     <label for="source-bootstrap-servers" class="sc-form-label">Bootstrap Servers</label>

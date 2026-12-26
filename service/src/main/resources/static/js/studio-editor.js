@@ -60,6 +60,13 @@ const HEADER_STATUS_META = {
     }
 };
 
+const REDIS_CONTROLS = [
+    { key: "host" }, { key: "port", type: "number" },
+    { key: "username" }, { key: "password", type: "password" },
+    { key: "database", type: "number" }, { key: "timeoutMs", label: "redisTimeout", type: "number" },
+    { key: "dataType", options: ["STRING", "HASH"] }, { key: "valueField" }
+];
+
 const OPERATOR_CATALOG = {
     kafkaSource: {
         type: "SOURCE",
@@ -104,6 +111,30 @@ const OPERATOR_CATALOG = {
             format: "JSON",
             sampleData: [""]
         }
+    },
+    redisSource: {
+        type: "SOURCE",
+        operator: "REDIS_SOURCE",
+        defaultName: t("studio.operator.redisSource", "Redis Source"),
+        runnableInRuntime: true,
+        defaultConfig: {
+            "host": "localhost",
+            "port": 6379,
+            "username": "",
+            "password": "",
+            "database": 0,
+            "timeoutMs": 5000,
+            "dataType": "STRING",
+            "valueField": "value",
+            "keyPattern": "*",
+            "scanCount": 100,
+            "sampleData": [
+                "{\"key\":\"user:7\",\"value\":\"Ada\"}"
+            ]
+        },
+        controls: [
+            ...REDIS_CONTROLS, { key: "keyPattern" }, { key: "scanCount", type: "number" }
+        ]
     },
     mysqlSource: {
         type: "SOURCE",
@@ -2515,8 +2546,8 @@ function readKafkaAuthConfig(authTypeSelectId, usernameInputId, passwordInputId,
 }
 
 // Controls edit the selected node directly, including ordered, repeatable mapping rows.
-function renderRecordTransform(node, controls) {
-    const panel = byId("record-transform-config");
+function renderOperatorControls(node, controls, panelId) {
+    const panel = byId(panelId);
     if (!panel) return;
     panel.replaceChildren();
     panel.classList.remove("hidden");
@@ -2524,7 +2555,7 @@ function renderRecordTransform(node, controls) {
     function changed(redraw = false) {
         markDirty();
         renderHeader();
-        if (redraw) renderRecordTransform(node, controls);
+        if (redraw) renderOperatorControls(node, controls, panelId);
     }
     function action(parent, key, callback, disabled = false) {
         const button = document.createElement("button");
@@ -2573,6 +2604,7 @@ function renderRecordTransform(node, controls) {
         parent.append(label);
     }
     for (const control of controls) {
+        if (control.visible && !control.visible(node.config)) continue;
         if (control.operations && !control.operations.includes(node.config.operation)) continue;
         if (node.operator === "SPLIT" && control.key === "targetField") {
             const label = document.createElement("label");
@@ -2636,6 +2668,7 @@ function syncSelectedNodeConfigFromInspector() {
 
     if (selectedNode.type === "SOURCE") {
         selectedNode.config.sampleData = collectSourceSampleInputs();
+        if (catalogEntryForOperator(selectedNode.operator)?.controls) return;
         if (selectedNode.operator === "JDBC_SOURCE" || selectedNode.operator === "MYSQL_SOURCE") {
             selectedNode.config.url = byId("jdbc-url")?.value?.trim?.() || "";
             if (selectedNode.operator === "JDBC_SOURCE") {
@@ -3060,6 +3093,12 @@ function fillInspectorFromSelectedNode() {
     if (selectedNode.type === "SOURCE") {
         renderSourceSampleInputs(selectedNode.config.sampleData || [""]);
         updateSourceConfigSections(selectedNode.operator);
+        const sourceControls = catalogEntryForOperator(selectedNode.operator)?.controls;
+        byId("record-source-config")?.classList.toggle("hidden", !sourceControls);
+        if (sourceControls) {
+            renderOperatorControls(selectedNode, sourceControls, "record-source-config");
+            return;
+        }
         if (byId("source-bootstrap-servers")) {
             byId("source-bootstrap-servers").value = selectedNode.config.bootstrapServers || "";
         }
@@ -3337,7 +3376,7 @@ function fillInspectorFromSelectedNode() {
 
         const schema = catalogEntryForOperator(selectedNode.operator);
         if (schema?.controls) {
-            renderRecordTransform(selectedNode, schema.controls);
+            renderOperatorControls(selectedNode, schema.controls, "record-transform-config");
         }
         switch (selectedNode.operator) {
             case "PUT":

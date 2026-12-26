@@ -1,0 +1,143 @@
+package com.streamcraft.core.runtime;
+
+import static com.streamcraft.core.runtime.RedisFixture.array;
+import static com.streamcraft.core.runtime.RedisFixture.bulk;
+import static org.junit.jupiter.api.Assertions.*;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.streamcraft.core.model.DataEntity;
+import com.streamcraft.core.model.PipelineNode;
+import com.streamcraft.shared.redis.RedisSourceConfig;
+import java.io.IOException;
+import java.lang.reflect.Proxy;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import org.apache.flink.api.connector.source.ReaderOutput;
+import org.apache.flink.api.connector.source.SplitEnumeratorContext;
+import org.apache.flink.core.io.InputStatus;
+import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
+import org.junit.jupiter.api.Test;
+
+class RedisSourceTest {
+
+    @Test
+    void validatesBeforeOpeningAndForcesSingleReader() {
+        var json = new ObjectMapper().createObjectNode().put("host", "localhost").put("password", "private");
+        var config = RedisSourceConfig.parse(json);
+        assertEquals(6379, config.redis().port());
+        assertEquals("*", config.keyPattern());
+        assertEquals(100, config.scanCount());
+        assertFalse(config.toString().contains("private"));
+        var env = StreamExecutionEnvironment.getExecutionEnvironment().setParallelism(4);
+        var node = new PipelineNode("id", "source", null, null, json);
+        assertEquals(1, new RedisSourceFactory().create(env, node).getParallelism());
+        for (var invalid : List.of(json.deepCopy().put("mode", "CLUSTER"), json.deepCopy().put("dataType", "LIST"),
+                json.deepCopy().put("port", 65536), json.deepCopy().put("database", -1),
+                json.deepCopy().put("timeoutMs", 0), json.deepCopy().put("scanCount", 0),
+                json.deepCopy().put("valueField", "key"), json.deepCopy().put("keyPattern", " "))) {
+            var error = assertThrows(IllegalArgumentException.class, () -> RedisSourceConfig.parse(invalid));
+            assertFalse(error.getMessage().contains("private"));
+        }
+    }
+
+    @Test
+    void resumesUnreadKeysAndCursorAcrossEmptyPagesAndExpiry() throws Exception {
+        try (var server = new RedisFixture(command -> switch (command.get(0)) {
+            case "AUTH", "SELECT" -> "+OK\r\n";
+            case "SCAN" -> switch (command.get(1)) {
+                case "0" -> "*2\r\n" + bulk("17") + array("u:1", "u:2");
+                case "17" -> "*2\r\n" + bulk("19") + array();
+                case "19" -> "*2\r\n" + bulk("0") + array("u:gone", "u:3");
+                default -> throw new AssertionError(command);
+            };
+            case "GET" -> bulk(command.get(1).equals("u:gone") ? null : "data");
+            default -> throw new AssertionError(command);
+        })) {
+            var config = RedisSourceConfig.parse(server.config().put("keyPattern", "u:*").put("scanCount", 2)
+                    .put("username", "user").put("password", "pass").put("database", 3));
+            var source = new RedisSource(config);
+            List<DataEntity> rows = new ArrayList<>();
+            var output = output(rows);
+            var codec = source.getSplitSerializer();
+            var split = RedisSource.Split.INITIAL;
+            for (int polls : List.of(1, 3, 1)) {
+                try (var reader = source.createReader(null)) {
+                    var waiting = reader.isAvailable();
+                    assertFalse(waiting.isDone());
+                    reader.addSplits(List.of(split));
+                    assertTrue(waiting.isDone());
+                    reader.notifyNoMoreSplits();
+                    for (int i = 0; i < polls; i++) {
+                        assertEquals(InputStatus.MORE_AVAILABLE, reader.pollNext(output));
+                    }
+                    var state = reader.snapshotState(1);
+                    if (rows.size() == 3) {
+                        assertTrue(state.isEmpty());
+                        assertEquals(InputStatus.END_OF_INPUT, reader.pollNext(output));
+                    } else {
+                        split = codec.deserialize(codec.getVersion(), codec.serialize(state.get(0)));
+                    }
+                }
+            }
+            assertEquals(List.of("u:1", "u:2", "u:3"), rows.stream().map(DataEntity::id).toList());
+            assertEquals(Map.of("key", "u:1", "value", "data"), rows.get(0).fields());
+            assertTrue(server.commands().contains(List.of("AUTH", "user", "pass")));
+            assertTrue(server.commands().contains(List.of("SELECT", "3")));
+            var scans = server.commands().stream().filter(cmd -> cmd.get(0).equals("SCAN")).toList();
+            assertEquals(List.of("0", "17", "19"), scans.stream().map(cmd -> cmd.get(1)).toList());
+            assertTrue(scans.get(0).containsAll(List.of("MATCH", "u:*", "COUNT", "2")));
+            assertThrows(IOException.class, () -> codec.deserialize(2, new byte[0]));
+        }
+    }
+
+    @Test
+    void readsHashAsMap() throws Exception {
+        try (var server = new RedisFixture(command -> switch (command.get(0)) {
+            case "SCAN" -> "*2\r\n" + bulk("0") + array("one");
+            case "HGETALL" -> array("name", "Zoë");
+            default -> throw new AssertionError(command);
+        }); var reader = new RedisSourceReader(RedisSourceConfig.parse(server.config().put("dataType", "HASH")
+                .put("valueField", "details")))) {
+            List<DataEntity> rows = new ArrayList<>();
+            reader.addSplits(List.of(RedisSource.Split.INITIAL));
+            reader.pollNext(output(rows));
+            assertEquals(Map.of("name", "Zoë"), rows.get(0).fields().get("details"));
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void enumeratorCheckpointsOnlyUnassignedWork() throws Exception {
+        var source = new RedisSource(RedisSourceConfig.parse(new ObjectMapper().createObjectNode().put("host", "localhost")));
+        List<Object> assignments = new ArrayList<>();
+        var context = (SplitEnumeratorContext<RedisSource.Split>) Proxy.newProxyInstance(getClass().getClassLoader(),
+                new Class<?>[]{SplitEnumeratorContext.class}, (proxy, method, args) -> {
+                    if (method.getName().equals("assignSplit")) {
+                        assignments.add(args[0]);
+                    }
+                    return null;
+                });
+        var enumerator = source.createEnumerator(context);
+        enumerator.addReader(0);
+        var restored = source.restoreEnumerator(context, enumerator.snapshotState(1));
+        restored.addReader(0);
+        assertEquals(List.of(RedisSource.Split.INITIAL), assignments);
+        var returned = new RedisSource.Split("7", List.of("u:8"));
+        restored.addSplitsBack(List.of(returned), 0);
+        assertEquals(returned, restored.snapshotState(2));
+        restored.addReader(0);
+        assertEquals(List.of(RedisSource.Split.INITIAL, returned), assignments);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static ReaderOutput<DataEntity> output(List<DataEntity> rows) {
+        return (ReaderOutput<DataEntity>) Proxy.newProxyInstance(ReaderOutput.class.getClassLoader(),
+                new Class<?>[]{ReaderOutput.class}, (proxy, method, args) -> {
+                    if (method.getName().equals("collect")) {
+                        rows.add((DataEntity) args[0]);
+                    }
+                    return null;
+                });
+    }
+}

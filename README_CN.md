@@ -112,6 +112,7 @@ StreamCraft/
 |---|---|
 | `KAFKA_SOURCE` | 消费 Kafka 记录 |
 | `JDBC_SOURCE` | 以全量或增量模式读取关系型数据库数据 |
+| `REDIS_SOURCE` | 按 `keyPattern` 和 `scanCount` 扫描单机 Redis，配置 `host`、`port`、`database` 及可选的 `username`、`password`。每条记录包含 `key` 和 `valueField`（默认 `value`）。匹配的键应属于同一 `dataType`（STRING 或 HASH）。SCAN 期间数据可变化，键可能重复。 |
 | `MYSQL_SOURCE` | 读取 MySQL 表或 SELECT 查询，支持数字范围分片和游标轮询 |
 | `ELASTICSEARCH_SOURCE` | 以全量或增量模式读取 Elasticsearch 文档 |
 | `INFLUXDB_SOURCE` | 读取 InfluxDB 时序数据 |
