@@ -53,4 +53,13 @@ class ExternalConnectorValidationTest {
                 {"url":"jdbc:mysql://localhost/shop","table":"orders","fields":["id"]}
                 """, true);
     }
+
+    @Test
+    void httpSinkValidatesRuntimeSettingsAndAllowsOfflinePreview() {
+        check("MYSQL_SOURCE", """
+                {"url":"jdbc:mysql://localhost/shop","tablePath":"orders"}
+                """, "HTTP_SINK", """
+                {"url":"https://example.com/records","method":"PATCH","bodyTemplate":{"order":"${id}"},"idempotencyKeyField":"id"}
+                """, false);
+    }
 }

@@ -21,6 +21,7 @@ window.StreamCraftPipelinePortContract = (() => {
         "KAFKA_SINK",
         "JDBC_SINK",
         "REDIS_SINK",
+        "HTTP_SINK",
         "MYSQL_SINK",
         "ELASTICSEARCH_SINK",
         "INFLUXDB_SINK",

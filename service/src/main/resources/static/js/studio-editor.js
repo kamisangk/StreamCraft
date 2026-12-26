@@ -680,6 +680,34 @@ const OPERATOR_CATALOG = {
             ...REDIS_CONTROLS, { key: "key", label: "redisKey" }, { key: "expireSeconds", type: "number" }
         ]
     },
+    httpSink: {
+        type: "SINK",
+        operator: "HTTP_SINK",
+        defaultName: t("studio.operator.httpSink", "HTTP Sink"),
+        runnableInRuntime: true,
+        defaultConfig: {
+            "url": "https://example.com/records",
+            "method": "POST",
+            "headers": {},
+            "queryParams": {},
+            "authType": "NONE",
+            "username": "",
+            "password": "",
+            "bearerToken": "",
+            "connectTimeoutMillis": 10000,
+            "requestTimeoutMillis": 30000,
+            "requestIntervalMillis": 0,
+            "maxRetries": 2,
+            "retryBackoffMillis": 500,
+            "bodyTemplate": "",
+            "idempotencyKeyField": ""
+        },
+        controls: [
+            { key: "url", label: "httpUrl" }, { key: "method", options: ["POST", "PUT", "PATCH"] },
+            ...HTTP_CONTROLS,
+            { key: "bodyTemplate", type: "jsonText" }, { key: "idempotencyKeyField" }
+        ]
+    },
     mysqlSink: {
         type: "SINK",
         operator: "MYSQL_SINK",

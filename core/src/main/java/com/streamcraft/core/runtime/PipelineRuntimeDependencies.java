@@ -21,6 +21,7 @@ public final class PipelineRuntimeDependencies {
     private final JdbcSourceFactory jdbcSourceFactory;
     private final KafkaSinkAttacher kafkaSinkFactory;
     private final RedisSinkFactory redisSinkFactory;
+    private final HttpSinkFactory httpSinkFactory;
     private final JdbcSinkFactory jdbcSinkFactory;
     private final ElasticsearchSinkFactory elasticsearchSinkFactory;
     private final InfluxDbSinkFactory influxDbSinkFactory;
@@ -38,6 +39,7 @@ public final class PipelineRuntimeDependencies {
         this.jdbcSourceFactory = require(builder.jdbcSourceFactory, "jdbcSourceFactory");
         this.kafkaSinkFactory = require(builder.kafkaSinkFactory, "kafkaSinkFactory");
         this.redisSinkFactory = require(builder.redisSinkFactory, "redisSinkFactory");
+        this.httpSinkFactory = require(builder.httpSinkFactory, "httpSinkFactory");
         this.jdbcSinkFactory = require(builder.jdbcSinkFactory, "jdbcSinkFactory");
         this.elasticsearchSinkFactory = require(builder.elasticsearchSinkFactory, "elasticsearchSinkFactory");
         this.influxDbSinkFactory = require(builder.influxDbSinkFactory, "influxDbSinkFactory");
@@ -107,6 +109,10 @@ public final class PipelineRuntimeDependencies {
         return redisSinkFactory;
     }
 
+    public HttpSinkFactory httpSinkFactory() {
+        return httpSinkFactory;
+    }
+
     public JdbcSinkFactory jdbcSinkFactory() {
         return jdbcSinkFactory;
     }
@@ -143,6 +149,7 @@ public final class PipelineRuntimeDependencies {
         private JdbcSourceFactory jdbcSourceFactory;
         private KafkaSinkAttacher kafkaSinkFactory;
         private RedisSinkFactory redisSinkFactory = new RedisSinkFactory();
+        private HttpSinkFactory httpSinkFactory = new HttpSinkFactory();
         private JdbcSinkFactory jdbcSinkFactory;
         private ElasticsearchSinkFactory elasticsearchSinkFactory;
         private InfluxDbSinkFactory influxDbSinkFactory;
@@ -196,6 +203,11 @@ public final class PipelineRuntimeDependencies {
 
         public Builder redisSinkFactory(RedisSinkFactory value) {
             this.redisSinkFactory = value;
+            return this;
+        }
+
+        public Builder httpSinkFactory(HttpSinkFactory value) {
+            this.httpSinkFactory = value;
             return this;
         }
 
