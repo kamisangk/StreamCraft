@@ -2,6 +2,7 @@ package com.streamcraft.core.runtime;
 
 import com.streamcraft.core.model.DataEntity;
 import com.streamcraft.shared.jdbc.JdbcSourceConfig;
+import com.streamcraft.shared.jdbc.PostgresqlConnectorConfig;
 import com.streamcraft.shared.jdbc.JdbcSourceConfig.CursorType;
 import java.math.BigDecimal;
 import java.sql.Connection;
@@ -176,8 +177,8 @@ final class JdbcSourceReader implements SourceReader<DataEntity, JdbcSourceSplit
         } else {
             query = JdbcSourceFactory.incrementalQuery(
                     config.resolvedQuery(),
-                    config.cursorField(),
-                    config.idField(),
+                    column(config.cursorField()),
+                    column(config.idField()),
                     state.cursorValue() != null);
         }
         try (PreparedStatement statement = connection.prepareStatement(query)) {
@@ -191,16 +192,24 @@ final class JdbcSourceReader implements SourceReader<DataEntity, JdbcSourceSplit
                 readRows(resultSet);
             }
         }
+        if (PostgresqlConnectorConfig.DRIVER.equals(config.driver())) {
+            connection.commit();
+        }
         if (config.readMode() == JdbcSourceConfig.ReadMode.FULL) splitFinished = true;
         polls++;
+    }
+
+    private String column(String name) {
+        return PostgresqlConnectorConfig.DRIVER.equals(config.driver()) && !name.isBlank()
+                ? PostgresqlConnectorConfig.quote(name) : name;
     }
 
     private String rangeQuery(JdbcSourceSplit current) {
         if (!hasRange(current)) return config.resolvedQuery();
         String operator = current.upperInclusive() ? " <= ?" : " < ?";
         return "select * from (" + config.resolvedQuery().trim() + ") streamcraft_jdbc_range where "
-                + current.rangeColumn() + " >= ? and " + current.rangeColumn() + operator
-                + " order by " + current.rangeColumn();
+                + column(current.rangeColumn()) + " >= ? and " + column(current.rangeColumn()) + operator
+                + " order by " + column(current.rangeColumn());
     }
 
     private static boolean hasRange(JdbcSourceSplit split) {
@@ -276,7 +285,12 @@ final class JdbcSourceReader implements SourceReader<DataEntity, JdbcSourceSplit
         statement.setObject(1, cursor);
         if (!config.idField().isBlank()) {
             statement.setObject(2, cursor);
-            statement.setObject(3, state.uniqueIdValue());
+            if (PostgresqlConnectorConfig.DRIVER.equals(config.driver())) {
+                // The checkpoint stores text. Let PostgreSQL infer the actual column type (e.g. bigint or UUID).
+                statement.setObject(3, state.uniqueIdValue(), java.sql.Types.OTHER);
+            } else {
+                statement.setObject(3, state.uniqueIdValue());
+            }
         }
     }
 
@@ -286,6 +300,11 @@ final class JdbcSourceReader implements SourceReader<DataEntity, JdbcSourceSplit
         }
         Class.forName(config.driver());
         connection = DriverManager.getConnection(config.url(), connectionProperties(config));
+        if (PostgresqlConnectorConfig.DRIVER.equals(config.driver())) {
+            // pgJDBC only uses a fetch cursor inside a transaction.
+            connection.setReadOnly(true);
+            connection.setAutoCommit(false);
+        }
     }
 
     private void applyFetchSize(PreparedStatement statement) {

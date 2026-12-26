@@ -7,6 +7,7 @@ public enum PipelineOperator {
     JDBC_SOURCE,
     REDIS_SOURCE,
     HTTP_SOURCE,
+    POSTGRESQL_SOURCE,
     MYSQL_SOURCE,
     ELASTICSEARCH_SOURCE,
     INFLUXDB_SOURCE,

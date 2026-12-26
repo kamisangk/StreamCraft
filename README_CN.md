@@ -114,6 +114,7 @@ StreamCraft/
 | `JDBC_SOURCE` | 以全量或增量模式读取关系型数据库数据 |
 | `REDIS_SOURCE` | 按 `keyPattern` 和 `scanCount` 扫描单机 Redis，配置 `host`、`port`、`database` 及可选的 `username`、`password`。每条记录包含 `key` 和 `valueField`（默认 `value`）。匹配的键应属于同一 `dataType`（STRING 或 HASH）。SCAN 期间数据可变化，键可能重复。 |
 | `HTTP_SOURCE` | 通过 GET 或 POST 从 `url` 读取 JSON 对象或对象数组。可配置 `headers`、`queryParams`、`authType`（NONE/BASIC/BEARER）、POST 请求体 `body`、`resultPath` 和 `paginationMode`（NONE/PAGE_NUMBER/CURSOR）。每轮从头读取，最多 `maxPages` 页。`maxPolls` 默认 1，设为 0 时持续轮询。检查点记录未读行及下次请求位置。 |
+| `POSTGRESQL_SOURCE` | 内置驱动，配置 `url`（`jdbc:postgresql://host:5432/db`）、`username`、`password` 和 `tablePath`（`schema.table`）或 SELECT 查询 `query`。FULL 支持 `partitionNum`、`partitionColumn`、`partitionLowerBound`、`partitionUpperBound` 整数分片。INCREMENTAL 配置 `cursorField`、`cursorType`，可用唯一 `idField` 区分相同游标，支持 `initialCursorValue`、`pollIntervalMillis`、`maxPolls`（0 持续轮询）。 |
 | `MYSQL_SOURCE` | 读取 MySQL 表或 SELECT 查询，支持数字范围分片和游标轮询 |
 | `ELASTICSEARCH_SOURCE` | 以全量或增量模式读取 Elasticsearch 文档 |
 | `INFLUXDB_SOURCE` | 读取 InfluxDB 时序数据 |

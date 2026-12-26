@@ -62,4 +62,13 @@ class ExternalConnectorValidationTest {
                 {"url":"https://example.com/records","method":"PATCH","bodyTemplate":{"order":"${id}"},"idempotencyKeyField":"id"}
                 """, false);
     }
+
+    @Test
+    void postgresqlSourceValidatesRuntimeSettingsAndAllowsOfflinePreview() {
+        check("POSTGRESQL_SOURCE", """
+                {"url":"jdbc:postgresql://localhost/shop","tablePath":"public.orders","readMode":"INCREMENTAL","cursorField":"seq","cursorType":"LONG","idField":"id"}
+                """, "MYSQL_SINK", """
+                {"url":"jdbc:mysql://localhost/shop","table":"orders","fields":["id"]}
+                """, true);
+    }
 }

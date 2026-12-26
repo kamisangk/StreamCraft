@@ -211,6 +211,19 @@ const OPERATOR_CATALOG = {
             { key: "idField" }, { key: "timestampField" }
         ]
     },
+    postgresqlSource: {
+        type: "SOURCE",
+        operator: "POSTGRESQL_SOURCE",
+        defaultName: t("studio.operator.postgresqlSource", "PostgreSQL Source"),
+        runnableInRuntime: true,
+        defaultConfig: {
+            url: "", username: "", password: "", query: "", tablePath: "", readMode: "FULL",
+            cursorField: "", cursorType: "STRING", initialCursorValue: "", pollIntervalMillis: 5000,
+            fetchSize: 1000, maxPolls: 0, idField: "", timestampField: "", partitionNum: 1,
+            partitionColumn: "", partitionLowerBound: "", partitionUpperBound: "",
+            format: "JSON", sampleData: ['{"id":1,"name":"Ada"}']
+        }
+    },
     mysqlSource: {
         type: "SOURCE",
         operator: "MYSQL_SOURCE",
@@ -2585,9 +2598,10 @@ function updateHdfsFileSinkFilenameUI(customFilename) {
 
 function updateSourceConfigSections(operator) {
     const mysql = operator === "MYSQL_SOURCE";
+    const managedDriver = mysql || operator === "POSTGRESQL_SOURCE";
     byId("kafka-config-section")?.classList.toggle("hidden", operator !== "KAFKA_SOURCE");
-    byId("jdbc-config-section")?.classList.toggle("hidden", operator !== "JDBC_SOURCE" && !mysql);
-    byId("jdbc-driver-field")?.classList.toggle("hidden", mysql);
+    byId("jdbc-config-section")?.classList.toggle("hidden", operator !== "JDBC_SOURCE" && !managedDriver);
+    byId("jdbc-driver-field")?.classList.toggle("hidden", managedDriver);
     if (byId("jdbc-url")) {
         byId("jdbc-url").placeholder = mysql ? "jdbc:mysql://localhost:3306/shop" : "jdbc:postgresql://127.0.0.1:5432/dw";
         byId("jdbc-table-path").placeholder = mysql ? "shop.orders" : "public.orders";
@@ -2600,8 +2614,8 @@ function updateSourceConfigSections(operator) {
 
 function updateJdbcReadModeUI(readMode) {
     byId("jdbc-incremental-config")?.classList.toggle("hidden", readMode !== "INCREMENTAL");
-    const mysql = findNodeById(state.selectedNodeId)?.operator === "MYSQL_SOURCE";
-    byId("mysql-source-partitions")?.classList.toggle("hidden", !mysql || readMode !== "FULL");
+    const partitioned = ["MYSQL_SOURCE", "POSTGRESQL_SOURCE"].includes(findNodeById(state.selectedNodeId)?.operator);
+    byId("mysql-source-partitions")?.classList.toggle("hidden", !partitioned || readMode !== "FULL");
     byId("mysql-source-partition-range")?.classList.toggle("hidden", Number(byId("mysql-source-partition-num")?.value) <= 1);
 }
 
@@ -2825,7 +2839,7 @@ function syncSelectedNodeConfigFromInspector() {
     if (selectedNode.type === "SOURCE") {
         selectedNode.config.sampleData = collectSourceSampleInputs();
         if (catalogEntryForOperator(selectedNode.operator)?.controls) return;
-        if (selectedNode.operator === "JDBC_SOURCE" || selectedNode.operator === "MYSQL_SOURCE") {
+        if (["JDBC_SOURCE", "MYSQL_SOURCE", "POSTGRESQL_SOURCE"].includes(selectedNode.operator)) {
             selectedNode.config.url = byId("jdbc-url")?.value?.trim?.() || "";
             if (selectedNode.operator === "JDBC_SOURCE") {
                 selectedNode.config.driver = byId("jdbc-driver")?.value?.trim?.() || "";
@@ -2843,7 +2857,7 @@ function syncSelectedNodeConfigFromInspector() {
             selectedNode.config.maxPolls = Number(byId("jdbc-max-polls")?.value || 0);
             selectedNode.config.idField = byId("jdbc-id-field")?.value?.trim?.() || "";
             selectedNode.config.timestampField = byId("jdbc-timestamp-field")?.value?.trim?.() || "";
-            if (selectedNode.operator === "MYSQL_SOURCE") {
+            if (["MYSQL_SOURCE", "POSTGRESQL_SOURCE"].includes(selectedNode.operator)) {
                 selectedNode.config.partitionNum = selectedNode.config.readMode === "FULL"
                     ? Number(byId("mysql-source-partition-num")?.value || 1) : 1;
                 selectedNode.config.partitionColumn = byId("mysql-source-partition-column")?.value.trim() || "";
@@ -3338,7 +3352,7 @@ function fillInspectorFromSelectedNode() {
         if (byId("jdbc-timestamp-field")) {
             byId("jdbc-timestamp-field").value = selectedNode.config.timestampField || "";
         }
-        if (selectedNode.operator === "MYSQL_SOURCE") {
+        if (["MYSQL_SOURCE", "POSTGRESQL_SOURCE"].includes(selectedNode.operator)) {
             byId("mysql-source-partition-num").value = selectedNode.config.partitionNum ?? 1;
             byId("mysql-source-partition-column").value = selectedNode.config.partitionColumn ?? "";
             byId("mysql-source-partition-lower-bound").value = selectedNode.config.partitionLowerBound ?? "";
