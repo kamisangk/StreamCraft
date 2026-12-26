@@ -44,4 +44,13 @@ class ExternalConnectorValidationTest {
                 {"host":"localhost","dataType":"HASH","key":"user:${id}","expireSeconds":60}
                 """, false);
     }
+
+    @Test
+    void httpSourceValidatesRuntimeSettingsAndAllowsOfflinePreview() {
+        check("HTTP_SOURCE", """
+                {"url":"https://example.com/records","method":"GET","paginationMode":"CURSOR","resultPath":"$.items"}
+                """, "MYSQL_SINK", """
+                {"url":"jdbc:mysql://localhost/shop","table":"orders","fields":["id"]}
+                """, true);
+    }
 }

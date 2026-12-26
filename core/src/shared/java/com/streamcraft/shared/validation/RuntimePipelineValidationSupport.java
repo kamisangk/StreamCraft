@@ -18,6 +18,7 @@ public final class RuntimePipelineValidationSupport {
     public static final String KAFKA_SOURCE_OPERATOR = "KAFKA_SOURCE";
     public static final String JDBC_SOURCE_OPERATOR = "JDBC_SOURCE";
     public static final String REDIS_SOURCE_OPERATOR = "REDIS_SOURCE";
+    public static final String HTTP_SOURCE_OPERATOR = "HTTP_SOURCE";
     public static final String MYSQL_SOURCE_OPERATOR = "MYSQL_SOURCE";
     public static final String ELASTICSEARCH_SOURCE_OPERATOR = "ELASTICSEARCH_SOURCE";
     public static final String INFLUXDB_SOURCE_OPERATOR = "INFLUXDB_SOURCE";
@@ -90,6 +91,7 @@ public final class RuntimePipelineValidationSupport {
             case SOURCE_TYPE -> requireCompatibleOperator(
                     node,
                     Set.of(KAFKA_SOURCE_OPERATOR, JDBC_SOURCE_OPERATOR, REDIS_SOURCE_OPERATOR,
+                            HTTP_SOURCE_OPERATOR,
                             MYSQL_SOURCE_OPERATOR, ELASTICSEARCH_SOURCE_OPERATOR,
                             INFLUXDB_SOURCE_OPERATOR, HDFS_FILE_SOURCE_OPERATOR));
             case SINK_TYPE -> requireCompatibleOperator(
@@ -240,6 +242,7 @@ public final class RuntimePipelineValidationSupport {
         operators.add(KAFKA_SOURCE_OPERATOR);
         operators.add(JDBC_SOURCE_OPERATOR);
         operators.add(REDIS_SOURCE_OPERATOR);
+        operators.add(HTTP_SOURCE_OPERATOR);
         operators.add(MYSQL_SOURCE_OPERATOR);
         operators.add(ELASTICSEARCH_SOURCE_OPERATOR);
         operators.add(INFLUXDB_SOURCE_OPERATOR);

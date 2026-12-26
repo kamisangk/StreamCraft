@@ -6,6 +6,7 @@ public enum PipelineOperator {
     KAFKA_SOURCE,
     JDBC_SOURCE,
     REDIS_SOURCE,
+    HTTP_SOURCE,
     MYSQL_SOURCE,
     ELASTICSEARCH_SOURCE,
     INFLUXDB_SOURCE,

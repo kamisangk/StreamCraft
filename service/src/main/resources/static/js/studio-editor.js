@@ -67,6 +67,23 @@ const REDIS_CONTROLS = [
     { key: "dataType", options: ["STRING", "HASH"] }, { key: "valueField" }
 ];
 
+const HTTP_CONTROLS = [
+    { key: "headers", type: "jsonText" }, { key: "queryParams", type: "jsonText" },
+    { key: "authType", options: ["NONE", "BASIC", "BEARER"], onChange: config => {
+        if (config.authType !== "BASIC") {
+            config.username = "";
+            config.password = "";
+        }
+        if (config.authType !== "BEARER") config.bearerToken = "";
+    } },
+    { key: "username", visible: config => config.authType === "BASIC" },
+    { key: "password", type: "password", visible: config => config.authType === "BASIC" },
+    { key: "bearerToken", type: "password", visible: config => config.authType === "BEARER" },
+    { key: "connectTimeoutMillis", type: "number" }, { key: "requestTimeoutMillis", type: "number" },
+    { key: "requestIntervalMillis", type: "number" }, { key: "maxRetries", type: "number" },
+    { key: "retryBackoffMillis", type: "number" }
+];
+
 const OPERATOR_CATALOG = {
     kafkaSource: {
         type: "SOURCE",
@@ -134,6 +151,64 @@ const OPERATOR_CATALOG = {
         },
         controls: [
             ...REDIS_CONTROLS, { key: "keyPattern" }, { key: "scanCount", type: "number" }
+        ]
+    },
+    httpSource: {
+        type: "SOURCE",
+        operator: "HTTP_SOURCE",
+        defaultName: t("studio.operator.httpSource", "HTTP Source"),
+        runnableInRuntime: true,
+        defaultConfig: {
+            "url": "https://example.com/records",
+            "method": "GET",
+            "headers": {},
+            "queryParams": {},
+            "authType": "NONE",
+            "username": "",
+            "password": "",
+            "bearerToken": "",
+            "connectTimeoutMillis": 10000,
+            "requestTimeoutMillis": 30000,
+            "requestIntervalMillis": 0,
+            "maxRetries": 2,
+            "retryBackoffMillis": 500,
+            "body": "",
+            "resultPath": "$",
+            "paginationMode": "NONE",
+            "pageParam": "page",
+            "startPage": 1,
+            "pageSizeParam": "size",
+            "pageSize": 100,
+            "maxPages": 1000,
+            "cursorParam": "cursor",
+            "nextCursorPath": "$.nextCursor",
+            "initialCursor": "",
+            "pollIntervalMillis": 5000,
+            "maxPolls": 1,
+            "idField": "",
+            "timestampField": "",
+            "sampleData": [
+                "{\"id\":7,\"value\":\"Ada\"}"
+            ]
+        },
+        controls: [
+            { key: "url", label: "httpUrl" },
+            { key: "method", options: ["GET", "POST"], onChange: config => {
+                if (config.method === "GET") config.body = "";
+            } },
+            { key: "body", type: "jsonText", visible: config => config.method === "POST" },
+            ...HTTP_CONTROLS,
+            { key: "resultPath" }, { key: "paginationMode", options: ["NONE", "PAGE_NUMBER", "CURSOR"] },
+            { key: "pageParam", visible: config => config.paginationMode === "PAGE_NUMBER" },
+            { key: "startPage", type: "number", visible: config => config.paginationMode === "PAGE_NUMBER" },
+            { key: "pageSizeParam", visible: config => config.paginationMode === "PAGE_NUMBER" },
+            { key: "pageSize", type: "number", visible: config => config.paginationMode === "PAGE_NUMBER" },
+            { key: "cursorParam", visible: config => config.paginationMode === "CURSOR" },
+            { key: "nextCursorPath", visible: config => config.paginationMode === "CURSOR" },
+            { key: "initialCursor", visible: config => config.paginationMode === "CURSOR" },
+            { key: "maxPages", type: "number", visible: config => config.paginationMode !== "NONE" },
+            { key: "maxPolls", type: "number" }, { key: "pollIntervalMillis", type: "number" },
+            { key: "idField" }, { key: "timestampField" }
         ]
     },
     mysqlSource: {
@@ -2595,18 +2670,23 @@ function renderOperatorControls(node, controls, panelId) {
         const label = document.createElement("label");
         label.className = "block sc-form-label";
         label.textContent = labelFor(control.label ?? key);
-        const input = document.createElement(options ? "select" : "input");
+        const input = document.createElement(options ? "select" : type === "jsonText" ? "textarea" : "input");
         input.dataset.field = key;
         if (options) {
             for (const option of options) {
                 const optionLabel = control.optionLabels?.[option];
                 input.add(new Option(optionLabel ? labelFor(optionLabel) : option, option));
             }
+        } else if (type === "jsonText") {
+            input.rows = 3;
         } else {
             input.type = ["list", "json"].includes(type) ? "text" : type;
         }
         input.className = type === "checkbox" ? "ml-2" : "sc-input mt-1";
         if (type === "checkbox") input.checked = record[key] === true;
+        else if (type === "jsonText" && record[key] != null && typeof record[key] !== "string") {
+            input.value = JSON.stringify(record[key], null, 2);
+        }
         else if (type === "json") input.value = JSON.stringify(record[key]);
         else if (type === "list") input.value = (record[key] ?? []).join(", ");
         else input.value = record[key] ?? "";
@@ -2619,6 +2699,7 @@ function renderOperatorControls(node, controls, panelId) {
                 input.classList.toggle("border-red-500", record[key] == null);
             }
             else record[key] = type === "checkbox" ? input.checked : input.value;
+            control.onChange?.(record);
             changed(Boolean(options));
         });
         label.append(input);
