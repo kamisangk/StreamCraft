@@ -414,6 +414,32 @@ const OPERATOR_CATALOG = {
             { key: "fillMissing", type: "checkbox" }, { key: "fillEmptyString", type: "checkbox" }
         ]
     },
+    redisLookup: {
+        type: "TRANSFORMER",
+        operator: "REDIS_LOOKUP",
+        defaultName: t("studio.operator.redisLookup", "Redis Lookup"),
+        runnableInRuntime: true,
+        defaultConfig: {
+            "host": "localhost",
+            "port": 6379,
+            "username": "",
+            "password": "",
+            "database": 0,
+            "timeoutMs": 5000,
+            "dataType": "STRING",
+            "valueField": "profile",
+            "key": "user:${id}",
+            "joinType": "LEFT",
+            "cacheEnabled": true,
+            "cacheMaxSize": 1000,
+            "cacheTtlMs": 60000
+        },
+        controls: [
+            ...REDIS_CONTROLS, { key: "key", label: "redisKey" },
+            { key: "joinType", options: ["LEFT", "INNER"] }, { key: "cacheEnabled", type: "checkbox" },
+            { key: "cacheMaxSize", type: "number" }, { key: "cacheTtlMs", type: "number" }
+        ]
+    },
     jdbcLookup: {
         type: "TRANSFORMER",
         operator: "JDBC_LOOKUP",

@@ -28,6 +28,7 @@ import com.streamcraft.core.runtime.transform.transforms.RegexReplaceTransformFa
 import com.streamcraft.core.runtime.transform.transforms.StringProcessTransformFactory;
 import com.streamcraft.core.runtime.transform.transforms.SplitTransformFactory;
 import com.streamcraft.core.runtime.transform.transforms.FillNullTransformFactory;
+import com.streamcraft.core.runtime.transform.transforms.RedisLookupTransformFactory;
 import com.streamcraft.core.runtime.transform.transforms.JdbcLookupTransformFactory;
 import com.streamcraft.core.runtime.transform.transforms.PutTransformFactory;
 import com.streamcraft.core.runtime.transform.transforms.RenameTransformFactory;
@@ -60,6 +61,9 @@ public class TransformOperatorFactory {
 
     public TransformOutputs apply(
             Map<String, DataStream<DataEntity>> inputsByPort, PipelineNode node, ExecutionMode mode) {
+        if (mode == ExecutionMode.PREVIEW && node.operator() == PipelineOperator.REDIS_LOOKUP) {
+            return new RedisLookupTransformFactory(true).apply(inputsByPort, node);
+        }
         if (mode == ExecutionMode.PREVIEW && node.operator() == PipelineOperator.JDBC_LOOKUP) {
             return new JdbcLookupTransformFactory(true).apply(inputsByPort, node);
         }
@@ -84,6 +88,7 @@ public class TransformOperatorFactory {
         factories.put(PipelineOperator.STRING_PROCESS, new StringProcessTransformFactory());
         factories.put(PipelineOperator.SPLIT, new SplitTransformFactory());
         factories.put(PipelineOperator.FILL_NULL, new FillNullTransformFactory());
+        factories.put(PipelineOperator.REDIS_LOOKUP, new RedisLookupTransformFactory());
         factories.put(PipelineOperator.JDBC_LOOKUP, new JdbcLookupTransformFactory());
         factories.put(PipelineOperator.PUT, new PutTransformFactory());
         factories.put(PipelineOperator.PRUNE, new PruneTransformFactory());

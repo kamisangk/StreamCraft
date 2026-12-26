@@ -138,6 +138,7 @@ Connector/J，`fetchSize` 默认 1000。全量分片使用 `partitionNum`、
 | `STRING_PROCESS` | 通过 `operation` 处理 `sourceField` 并写入 `targetField`。支持 TRIM、UPPER、LOWER、SUBSTRING（`start` 从 0 开始、`length` 为长度）、LPAD/RPAD（`pad`、`length`）、CONCAT（`fields`、`separator`）。 `" Ada " → "Ada"` |
 | `SPLIT` | 按字面分隔符 `delimiter` 拆分 `sourceField`，输出数组 `targetField` 或多个 `targetFields`，保留末尾空项。 `"x,y," → ["x","y",""]` |
 | `FILL_NULL` | 使用 `rules` 中 `field` 对应的 `value` 填充空值，保留值类型。默认填充缺失字段 `fillMissing`，可开启 `fillEmptyString` 填充空字符串。 `name=null → name="unknown"` |
+| `REDIS_LOOKUP` | 按 `key` 模板（如 `user:${id}`）查询 Redis STRING 或 HASH，将结果写入 `valueField`。未命中时 LEFT 保留原记录，INNER 丢弃。各子任务独立使用 LRU 缓存命中及未命中结果（`cacheEnabled`、`cacheMaxSize`、`cacheTtlMs`）。离线预览透传输入。 |
 | `JDBC_LOOKUP` | 按 `keyMappings` 查询 `tablePath` 中的一行并映射 `fields`。LEFT 保留未命中记录，INNER 丢弃未命中记录。预览直接透传样例，数据库连接数为零。 `user_id=7 → user_name="Ada"` |
 | `PUT` / `PRUNE` / `RENAME` | 新增、删除和重命名字段 |
 | `DESERIALIZE` / `SERIALIZE` | 解析和序列化记录内容 |

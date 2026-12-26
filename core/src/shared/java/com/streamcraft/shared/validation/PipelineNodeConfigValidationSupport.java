@@ -30,6 +30,7 @@ import com.streamcraft.shared.redis.RedisSourceConfig;
 import com.streamcraft.shared.redis.RedisSinkConfig;
 import com.streamcraft.shared.http.HttpSourceConfig;
 import com.streamcraft.shared.http.HttpSinkConfig;
+import com.streamcraft.shared.redis.RedisLookupConfig;
 import com.streamcraft.shared.transforms.MetadataConfig;
 import com.streamcraft.shared.transforms.FieldMapperConfig;
 import com.streamcraft.shared.transforms.JsonPathConfig;
@@ -86,6 +87,7 @@ public final class PipelineNodeConfigValidationSupport {
             case "STRING_PROCESS" -> validateParsedConfig(operator, config, error, StringProcessConfig::parse);
             case "SPLIT" -> validateParsedConfig(operator, config, error, SplitConfig::parse);
             case "FILL_NULL" -> validateParsedConfig(operator, config, error, FillNullConfig::parse);
+            case "REDIS_LOOKUP" -> validateParsedConfig(operator, config, error, RedisLookupConfig::parse);
             case "JDBC_LOOKUP" -> validateParsedConfig(operator, config, error, JdbcLookupConfig::parse);
             case "DESERIALIZE" -> validateDeserialize(safeConfig, error);
             case "SERIALIZE" -> validateSerialize(safeConfig, error);

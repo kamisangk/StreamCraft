@@ -36,6 +36,7 @@ window.StreamCraftPipelinePortContract = (() => {
         "STRING_PROCESS",
         "SPLIT",
         "FILL_NULL",
+        "REDIS_LOOKUP",
         "JDBC_LOOKUP",
         "PUT",
         "PRUNE",

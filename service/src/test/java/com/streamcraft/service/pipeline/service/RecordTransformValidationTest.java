@@ -42,6 +42,9 @@ class RecordTransformValidationTest {
                 Arguments.of("FILL_NULL", """
                         {"rules":[{"field":"name","value":"unknown"}],"fillMissing":true,"fillEmptyString":false}
                         """),
+                Arguments.of("REDIS_LOOKUP", """
+                        {"host":"localhost","dataType":"HASH","key":"user:${id}","valueField":"profile","joinType":"INNER"}
+                        """),
                 Arguments.of("JDBC_LOOKUP", """
                         {"url":"jdbc:mysql://localhost:3306/shop","driver":"","username":"","password":"","tablePath":"customers","keyMappings":[{"source":"user_id","column":"id"}],"fields":[{"column":"name","targetField":"user_name"}],"joinType":"LEFT","cacheEnabled":true,"cacheMaxSize":1000,"cacheTtlMs":60000,"timeoutMs":5000,"maxRetries":0,"onError":"FAIL"}
                         """));
