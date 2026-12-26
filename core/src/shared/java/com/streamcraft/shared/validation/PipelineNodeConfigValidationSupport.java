@@ -175,6 +175,7 @@ public final class PipelineNodeConfigValidationSupport {
             case "KAFKA_SINK" -> validateKafkaSink(config, error);
             case "REDIS_SINK" -> validateParsedConfig(operator, config, error, RedisSinkConfig::parse);
             case "HTTP_SINK" -> validateParsedConfig(operator, config, error, HttpSinkConfig::parse);
+            case "POSTGRESQL_SINK" -> validateParsedConfig(operator, config, error, PostgresqlConnectorConfig::parseSink);
             case "MYSQL_SINK" -> MysqlConnectorConfig.parseSinkValidated(
                     config, issue -> error.apply(new ValidationError(
                             issue.messageKey(), issue.defaultMessage(), issue.args())));

@@ -747,6 +747,22 @@ const OPERATOR_CATALOG = {
             { key: "bodyTemplate", type: "jsonText" }, { key: "idempotencyKeyField" }
         ]
     },
+    postgresqlSink: {
+        type: "SINK",
+        operator: "POSTGRESQL_SINK",
+        defaultName: t("studio.operator.postgresqlSink", "PostgreSQL Sink"),
+        runnableInRuntime: true,
+        defaultConfig: {
+            url: "", username: "", password: "", schema: "public", table: "", fields: [],
+            primaryKeys: [], enableUpsert: false, batchSize: 1000, batchIntervalMs: 5000
+        },
+        controls: [
+            { key: "url", label: "postgresqlUrl" }, { key: "username" }, { key: "password", type: "password" },
+            { key: "schema" }, { key: "table" }, { key: "fields", type: "list", label: "writeFields" },
+            { key: "enableUpsert", type: "checkbox" }, { key: "primaryKeys", type: "list" },
+            { key: "batchSize", type: "number" }, { key: "batchIntervalMs", type: "number" }
+        ]
+    },
     mysqlSink: {
         type: "SINK",
         operator: "MYSQL_SINK",

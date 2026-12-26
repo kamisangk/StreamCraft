@@ -71,4 +71,13 @@ class ExternalConnectorValidationTest {
                 {"url":"jdbc:mysql://localhost/shop","table":"orders","fields":["id"]}
                 """, true);
     }
+
+    @Test
+    void postgresqlSinkValidatesRuntimeSettingsAndAllowsOfflinePreview() {
+        check("MYSQL_SOURCE", """
+                {"url":"jdbc:mysql://localhost/shop","tablePath":"orders"}
+                """, "POSTGRESQL_SINK", """
+                {"url":"jdbc:postgresql://localhost/shop","schema":"public","table":"orders","fields":["id","name"],"primaryKeys":["id"],"enableUpsert":true}
+                """, false);
+    }
 }

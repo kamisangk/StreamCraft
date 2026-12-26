@@ -47,6 +47,24 @@ public final class PostgresqlConnectorConfig {
                 parsed.splitLowerBound(), parsed.splitUpperBound());
     }
 
+    public static JdbcSinkConfig parseSink(JsonNode config) {
+        ObjectNode jdbc = connection(config);
+        String schema = jdbc.path("schema").asText("").trim();
+        String table = quote(jdbc.path("table").asText("").trim());
+        jdbc.put("tablePath", schema.isEmpty() ? table : quote(schema) + "." + table);
+        if (jdbc.hasNonNull("enableUpsert") && !jdbc.get("enableUpsert").isBoolean()) {
+            throw new IllegalArgumentException("enableUpsert must be a boolean.");
+        }
+        jdbc.put("writeMode", jdbc.path("enableUpsert").asBoolean(false) ? "UPSERT" : "INSERT");
+        jdbc.set("keyFields", jdbc.path("primaryKeys"));
+        jdbc.put("batchSize", positiveInt(jdbc, "batchSize", 1000));
+        jdbc.put("flushIntervalMillis", positiveInt(jdbc, "batchIntervalMs", 5000));
+        JdbcSinkConfig parsed = JdbcSinkConfigParser.parse(jdbc, IllegalArgumentException::new);
+        return new JdbcSinkConfig(parsed.url(), DRIVER, parsed.username(), jdbc.path("password").asText(""),
+                parsed.tablePath(), parsed.writeMode(), parsed.fields(), parsed.keyFields(),
+                parsed.batchSize(), parsed.flushIntervalMillis());
+    }
+
     private static ObjectNode connection(JsonNode config) {
         if (!(config instanceof ObjectNode object) || !URL.matcher(object.path("url").asText("").trim()).matches()) {
             throw new IllegalArgumentException("Expected a jdbc:postgresql://host:port/database URL.");

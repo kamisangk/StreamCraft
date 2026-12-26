@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.streamcraft.core.model.DataEntity;
+import com.streamcraft.core.model.PipelineOperator;
 import com.streamcraft.shared.jdbc.MysqlConnectorConfig;
 import java.sql.DriverManager;
 import java.util.Map;
@@ -28,7 +29,7 @@ class MysqlSinkContractTest {
         try (var connection = DriverManager.getConnection(url); var statement = connection.createStatement()) {
             statement.execute("create schema shop");
             statement.execute("create table `shop`.`order` (`id` integer primary key, `name` varchar(32))");
-            var sink = new JdbcSinkFactory.JdbcSinkFunction(config, connection, true);
+            var sink = new JdbcSinkFactory.JdbcSinkFunction(config, connection, PipelineOperator.MYSQL_SINK);
             sink.open(null);
             sink.invoke(new DataEntity("1", 0, Map.of("id", 1, "name", "first"), Map.of()), null);
             sink.invoke(new DataEntity("1", 0, Map.of("id", 1, "name", "last"), Map.of()), null);

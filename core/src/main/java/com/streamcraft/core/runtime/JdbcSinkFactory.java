@@ -8,6 +8,7 @@ import com.streamcraft.shared.jdbc.JdbcSinkConfig;
 import com.streamcraft.shared.jdbc.JdbcSinkConfig.WriteMode;
 import com.streamcraft.shared.jdbc.JdbcSinkConfigParser;
 import com.streamcraft.shared.jdbc.MysqlConnectorConfig;
+import com.streamcraft.shared.jdbc.PostgresqlConnectorConfig;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
@@ -28,11 +29,12 @@ import org.apache.flink.streaming.api.functions.sink.legacy.RichSinkFunction;
 public class JdbcSinkFactory {
 
     public void attach(DataStream<DataEntity> stream, PipelineNode sinkNode) {
-        boolean mysql = sinkNode.operator() == PipelineOperator.MYSQL_SINK;
-        JdbcSinkConfig config = mysql
-                ? MysqlConnectorConfig.parseSink(sinkNode.config(), IllegalArgumentException::new)
-                : JdbcSinkConfigParser.parse(sinkNode.config(), IllegalArgumentException::new);
-        stream.addSink(new JdbcSinkFunction(config, null, mysql))
+        JdbcSinkConfig config = switch (sinkNode.operator()) {
+            case MYSQL_SINK -> MysqlConnectorConfig.parseSink(sinkNode.config(), IllegalArgumentException::new);
+            case POSTGRESQL_SINK -> PostgresqlConnectorConfig.parseSink(sinkNode.config());
+            default -> JdbcSinkConfigParser.parse(sinkNode.config(), IllegalArgumentException::new);
+        };
+        stream.addSink(new JdbcSinkFunction(config, null, sinkNode.operator()))
                 .name(sinkNode.name());
     }
 
@@ -50,7 +52,7 @@ public class JdbcSinkFactory {
         private static final long serialVersionUID = 1L;
 
         private final JdbcSinkConfig config;
-        private final boolean mysql;
+        private final PipelineOperator operator;
         private transient List<DataEntity> buffer;
         private transient Connection connection;
         private transient ObjectMapper objectMapper;
@@ -60,13 +62,13 @@ public class JdbcSinkFactory {
         private transient Counter writeFailures;
 
         JdbcSinkFunction(JdbcSinkConfig config, Connection connection) {
-            this(config, connection, false);
+            this(config, connection, PipelineOperator.JDBC_SINK);
         }
 
-        JdbcSinkFunction(JdbcSinkConfig config, Connection connection, boolean mysql) {
+        JdbcSinkFunction(JdbcSinkConfig config, Connection connection, PipelineOperator operator) {
             this.config = config;
             this.connection = connection;
-            this.mysql = mysql;
+            this.operator = operator;
         }
 
         @Override
@@ -152,7 +154,7 @@ public class JdbcSinkFactory {
 
         private void flushRecords(List<DataEntity> records) throws Exception {
             try {
-                if (config.writeMode() == WriteMode.UPSERT && !mysql) {
+                if (config.writeMode() == WriteMode.UPSERT && operator == PipelineOperator.JDBC_SINK) {
                     flushUpserts(records);
                 } else {
                     flushInserts(records);
@@ -169,7 +171,11 @@ public class JdbcSinkFactory {
         }
 
         private void flushInserts(List<DataEntity> records) throws Exception {
-            String sql = mysql ? mysqlInsertSql(config) : insertSql(config);
+            String sql = switch (operator) {
+                case MYSQL_SINK -> mysqlInsertSql(config);
+                case POSTGRESQL_SINK -> postgresqlInsertSql(config);
+                default -> insertSql(config);
+            };
             try (PreparedStatement statement = connection.prepareStatement(sql)) {
                 for (DataEntity record : records) {
                     bindFields(statement, config.fields(), record.fields(), 1);
@@ -258,6 +264,20 @@ public class JdbcSinkFactory {
                 .orElseThrow(() -> new IllegalArgumentException(
                         "JDBC Sink UPSERT mode requires at least one key field."));
         return "update " + config.tablePath() + " set " + assignments + " where " + predicates;
+    }
+
+    static String postgresqlInsertSql(JdbcSinkConfig config) {
+        String columns = config.fields().stream().map(PostgresqlConnectorConfig::quote).collect(Collectors.joining(", "));
+        String insert = "insert into " + config.tablePath() + " (" + columns + ") values ("
+                + placeholders(config.fields().size()) + ")";
+        if (config.writeMode() != WriteMode.UPSERT) {
+            return insert;
+        }
+        String keys = config.keyFields().stream().map(PostgresqlConnectorConfig::quote).collect(Collectors.joining(", "));
+        String updates = config.nonKeyFields().stream().map(PostgresqlConnectorConfig::quote)
+                .map(column -> column + " = excluded." + column)
+                .collect(Collectors.joining(", "));
+        return insert + " on conflict (" + keys + ") do update set " + updates;
     }
 
     private static String mysqlInsertSql(JdbcSinkConfig config) {

@@ -112,7 +112,7 @@ public class PipelineRuntime {
             case KAFKA_SINK -> kafkaSinkFactory.attach(input, sinkNode, pipelineId, deploymentNamespace, checkpointingEnabled());
             case REDIS_SINK -> redisSinkFactory.attach(input, sinkNode);
             case HTTP_SINK -> httpSinkFactory.attach(input, sinkNode);
-            case JDBC_SINK, MYSQL_SINK -> jdbcSinkFactory.attach(input, sinkNode);
+            case JDBC_SINK, MYSQL_SINK, POSTGRESQL_SINK -> jdbcSinkFactory.attach(input, sinkNode);
             case ELASTICSEARCH_SINK -> elasticsearchSinkFactory.attach(input, sinkNode);
             case INFLUXDB_SINK -> influxDbSinkFactory.attach(input, sinkNode);
             case HDFS_FILE_SINK -> hdfsFileSinkFactory.attach(input, sinkNode);
