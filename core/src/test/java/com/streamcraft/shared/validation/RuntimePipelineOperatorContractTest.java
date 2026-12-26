@@ -20,6 +20,7 @@ class RuntimePipelineOperatorContractTest {
                         "SPLIT",
                         "FILL_NULL",
                         "REDIS_LOOKUP",
+                        "SQL_TRANSFORM",
                         "JDBC_LOOKUP",
                         "PUT",
                         "PRUNE",

@@ -475,6 +475,16 @@ const OPERATOR_CATALOG = {
             { key: "cacheMaxSize", type: "number" }, { key: "cacheTtlMs", type: "number" }
         ]
     },
+    sqlTransform: {
+        type: "TRANSFORMER",
+        operator: "SQL_TRANSFORM",
+        defaultName: t("studio.operator.sqlTransform", "SQL Transform"),
+        runnableInRuntime: true,
+        defaultConfig: { query: "SELECT * FROM input" },
+        controls: [
+            { key: "query", type: "sql", label: "sqlQuery" }
+        ]
+    },
     jdbcLookup: {
         type: "TRANSFORMER",
         operator: "JDBC_LOOKUP",
@@ -2811,15 +2821,16 @@ function renderOperatorControls(node, controls, panelId) {
         const label = document.createElement("label");
         label.className = "block sc-form-label";
         label.textContent = labelFor(control.label ?? key);
-        const input = document.createElement(options ? "select" : type === "jsonText" ? "textarea" : "input");
+        const multiline = type === "jsonText" || type === "sql";
+        const input = document.createElement(options ? "select" : multiline ? "textarea" : "input");
         input.dataset.field = key;
         if (options) {
             for (const option of options) {
                 const optionLabel = control.optionLabels?.[option];
                 input.add(new Option(optionLabel ? labelFor(optionLabel) : option, option));
             }
-        } else if (type === "jsonText") {
-            input.rows = 3;
+        } else if (multiline) {
+            input.rows = type === "sql" ? 6 : 3;
         } else {
             input.type = ["list", "json"].includes(type) ? "text" : type;
         }

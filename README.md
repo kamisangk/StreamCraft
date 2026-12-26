@@ -160,6 +160,7 @@ be an integer column in the query result. With `readMode: INCREMENTAL`, use
 | `SPLIT` | Split `sourceField` on a literal `delimiter` into one array (`targetField`) or named `targetFields`. Trailing empty parts are retained. `"x,y," → ["x","y",""]` |
 | `FILL_NULL` | Fill nulls using typed `rules` (`field`, `value`). `fillMissing` defaults to true and `fillEmptyString` to false. `name=null → name="unknown"` |
 | `REDIS_LOOKUP` | Look up a STRING or HASH by `key` (e.g. `user:${id}`) and write it to `valueField`. LEFT keeps unmatched rows, INNER drops them. Optional per-subtask LRU caches hits and misses (`cacheEnabled`, `cacheMaxSize`, `cacheTtlMs`). Preview passes input through offline. |
+| `SQL_TRANSFORM` | Run a single row-local `query`, e.g. `SELECT id, UPPER(name) AS display_name FROM input WHERE amount > 0`. Supports leading `*`, nested fields, arithmetic, CASE, CAST, COALESCE, string functions, IN and BETWEEN. Alias computed columns. Missing fields yield NULL. WHERE keeps only TRUE. External tables, joins, subqueries and aggregates are rejected. |
 | `JDBC_LOOKUP` | Use `keyMappings` to look up one row of `tablePath` and map `fields`. LEFT keeps misses, INNER drops them. Preview passes samples through without connecting. `user_id=7 → user_name="Ada"` |
 | `PUT` / `PRUNE` / `RENAME` | Add, remove, and rename fields |
 | `DESERIALIZE` / `SERIALIZE` | Parse and serialize record payloads |

@@ -223,6 +223,7 @@ public class PipelineDefinitionValidator {
                         || "SPLIT".equals(operator)
                         || "FILL_NULL".equals(operator)
                         || "REDIS_LOOKUP".equals(operator)
+                        || "SQL_TRANSFORM".equals(operator)
                         || "JDBC_LOOKUP".equals(operator)
                         || "MASK_HASH".equals(operator)
                         || "CASE_WHEN".equals(operator)

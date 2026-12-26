@@ -29,6 +29,7 @@ import com.streamcraft.core.runtime.transform.transforms.StringProcessTransformF
 import com.streamcraft.core.runtime.transform.transforms.SplitTransformFactory;
 import com.streamcraft.core.runtime.transform.transforms.FillNullTransformFactory;
 import com.streamcraft.core.runtime.transform.transforms.RedisLookupTransformFactory;
+import com.streamcraft.core.runtime.transform.transforms.SqlTransformFactory;
 import com.streamcraft.core.runtime.transform.transforms.JdbcLookupTransformFactory;
 import com.streamcraft.core.runtime.transform.transforms.PutTransformFactory;
 import com.streamcraft.core.runtime.transform.transforms.RenameTransformFactory;
@@ -89,6 +90,7 @@ public class TransformOperatorFactory {
         factories.put(PipelineOperator.SPLIT, new SplitTransformFactory());
         factories.put(PipelineOperator.FILL_NULL, new FillNullTransformFactory());
         factories.put(PipelineOperator.REDIS_LOOKUP, new RedisLookupTransformFactory());
+        factories.put(PipelineOperator.SQL_TRANSFORM, new SqlTransformFactory());
         factories.put(PipelineOperator.JDBC_LOOKUP, new JdbcLookupTransformFactory());
         factories.put(PipelineOperator.PUT, new PutTransformFactory());
         factories.put(PipelineOperator.PRUNE, new PruneTransformFactory());
