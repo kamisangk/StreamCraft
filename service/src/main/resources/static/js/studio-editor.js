@@ -802,6 +802,24 @@ const OPERATOR_CATALOG = {
             { key: "requestTimeoutMillis", type: "number" }, { key: "maxRetries", type: "number" }
         ]
     },
+    dorisSink: {
+        type: "SINK",
+        operator: "DORIS_SINK",
+        defaultName: t("studio.operator.dorisSink", "Doris Sink"),
+        runnableInRuntime: true,
+        defaultConfig: {
+            fenodes: "http://localhost:8030", database: "", table: "", username: "", password: "",
+            labelPrefix: "streamcraft", batchSize: 1024, flushIntervalMillis: 5000,
+            connectTimeoutMillis: 10000, requestTimeoutMillis: 30000, maxRetries: 3
+        },
+        controls: [
+            { key: "fenodes" }, { key: "labelPrefix" }, { key: "batchSize", type: "number" },
+            { key: "database", label: "databaseName" }, { key: "table" },
+            { key: "username" }, { key: "password", type: "password" },
+            { key: "flushIntervalMillis", type: "number" }, { key: "connectTimeoutMillis", type: "number" },
+            { key: "requestTimeoutMillis", type: "number" }, { key: "maxRetries", type: "number" }
+        ]
+    },
     mysqlSink: {
         type: "SINK",
         operator: "MYSQL_SINK",

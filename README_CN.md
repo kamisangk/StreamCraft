@@ -173,6 +173,7 @@ Connector/J，`fetchSize` 默认 1000。全量分片使用 `partitionNum`、
 | `HTTP_SINK` | 沿用 HTTP 数据源的请求配置，通过 POST、PUT 或 PATCH 逐条写入 JSON。可选 `bodyTemplate` 中的 `"${field}"` 值保留原字段类型。仅 2xx 视为成功，网络错误、429 和 5xx 可按 `maxRetries` 和 `retryBackoffMillis` 重试。配合支持 Idempotency-Key 的接收端，使用 `idempotencyKeyField` 处理重复写入。 |
 | `POSTGRESQL_SINK` | 配置 `url`、`username`、`password`、可选 `schema`、`table` 和 `fields`。启用 `enableUpsert` 并指定与唯一索引匹配的 `primaryKeys`，使用原生 ON CONFLICT 更新。达到 `batchSize`、新记录到达时已过 `batchIntervalMs`、检查点或关闭时提交批次，重放可能重复插入。 |
 | `CLICKHOUSE_SINK` | 通过 HTTP `host`（如 `http://localhost:8123`）向已有 `database`、`table` 批量写入 JSONEachRow。配置 `username`、`password`、`bulkSize`、`flushIntervalMillis`、`connectTimeoutMillis`、`requestTimeoutMillis`、`maxRetries`。检查点和输入结束时也会刷写，重试或重放可能产生重复行。 |
+| `DORIS_SINK` | 以 Stream Load 写入 JSON 行，配置 `fenodes`（FE HTTP 地址，逗号分隔或数组）、`database`、`table`、`username`、`password`、`batchSize`、`labelPrefix`。超时、刷新、重试字段同 ClickHouse。FE 重定向保留 PUT，重试复用批次标签。Publish Timeout 表示已提交但尚待可见，检查点重放可能重复写入。 |
 | `MYSQL_SINK` | 批量插入或更新已有 MySQL 表 |
 | `ELASTICSEARCH_SINK` | 写入 Elasticsearch 文档 |
 | `INFLUXDB_SINK` | 写入 InfluxDB 点数据 |

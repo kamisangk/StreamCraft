@@ -98,4 +98,13 @@ class ExternalConnectorValidationTest {
                 {"host":"http://localhost:8123","database":"warehouse","table":"orders","username":"default","bulkSize":20000}
                 """, false);
     }
+
+    @Test
+    void dorisSinkValidatesRuntimeSettingsAndAllowsOfflinePreview() {
+        check("MYSQL_SOURCE", """
+                {"url":"jdbc:mysql://localhost/shop","tablePath":"orders"}
+                """, "DORIS_SINK", """
+                {"fenodes":["localhost:8030"],"database":"warehouse","table":"orders","username":"loader","labelPrefix":"streamcraft"}
+                """, false);
+    }
 }

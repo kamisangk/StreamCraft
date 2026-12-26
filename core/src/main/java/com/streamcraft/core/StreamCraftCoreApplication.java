@@ -15,6 +15,7 @@ import com.streamcraft.core.runtime.InfluxDbSourceFactory;
 import com.streamcraft.core.runtime.RedisSinkFactory;
 import com.streamcraft.core.runtime.HttpSinkFactory;
 import com.streamcraft.core.runtime.ClickHouseSinkFactory;
+import com.streamcraft.core.runtime.DorisSinkFactory;
 import com.streamcraft.core.runtime.JdbcSinkFactory;
 import com.streamcraft.core.runtime.RedisSourceFactory;
 import com.streamcraft.core.runtime.HttpSourceFactory;
@@ -86,6 +87,7 @@ public class StreamCraftCoreApplication {
                 .redisSinkFactory(new RedisSinkFactory())
                 .httpSinkFactory(new HttpSinkFactory())
                 .clickHouseSinkFactory(new ClickHouseSinkFactory())
+                .dorisSinkFactory(new DorisSinkFactory())
                 .jdbcSinkFactory(new JdbcSinkFactory())
                 .elasticsearchSinkFactory(new ElasticsearchSinkFactory())
                 .influxDbSinkFactory(new InfluxDbSinkFactory())
