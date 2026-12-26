@@ -17,6 +17,7 @@ import com.streamcraft.core.runtime.HttpSinkFactory;
 import com.streamcraft.core.runtime.JdbcSinkFactory;
 import com.streamcraft.core.runtime.RedisSourceFactory;
 import com.streamcraft.core.runtime.HttpSourceFactory;
+import com.streamcraft.core.runtime.MysqlCdcSourceFactory;
 import com.streamcraft.core.runtime.JdbcSourceFactory;
 import com.streamcraft.core.runtime.KafkaSinkFactory;
 import com.streamcraft.core.runtime.KafkaSinkAttacher;
@@ -78,6 +79,7 @@ public class StreamCraftCoreApplication {
                 .hdfsFileSourceFactory(new HdfsFileSourceFactory())
                 .redisSourceFactory(new RedisSourceFactory())
                 .httpSourceFactory(new HttpSourceFactory())
+                .mysqlCdcSourceFactory(new MysqlCdcSourceFactory())
                 .jdbcSourceFactory(new JdbcSourceFactory())
                 .kafkaSinkFactory(sinkFactory)
                 .redisSinkFactory(new RedisSinkFactory())

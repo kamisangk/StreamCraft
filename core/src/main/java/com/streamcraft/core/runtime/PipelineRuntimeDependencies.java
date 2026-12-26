@@ -18,6 +18,7 @@ public final class PipelineRuntimeDependencies {
     private final HdfsFileSourceFactory hdfsFileSourceFactory;
     private final RedisSourceFactory redisSourceFactory;
     private final HttpSourceFactory httpSourceFactory;
+    private final MysqlCdcSourceFactory mysqlCdcSourceFactory;
     private final JdbcSourceFactory jdbcSourceFactory;
     private final KafkaSinkAttacher kafkaSinkFactory;
     private final RedisSinkFactory redisSinkFactory;
@@ -36,6 +37,7 @@ public final class PipelineRuntimeDependencies {
         this.hdfsFileSourceFactory = require(builder.hdfsFileSourceFactory, "hdfsFileSourceFactory");
         this.redisSourceFactory = require(builder.redisSourceFactory, "redisSourceFactory");
         this.httpSourceFactory = require(builder.httpSourceFactory, "httpSourceFactory");
+        this.mysqlCdcSourceFactory = require(builder.mysqlCdcSourceFactory, "mysqlCdcSourceFactory");
         this.jdbcSourceFactory = require(builder.jdbcSourceFactory, "jdbcSourceFactory");
         this.kafkaSinkFactory = require(builder.kafkaSinkFactory, "kafkaSinkFactory");
         this.redisSinkFactory = require(builder.redisSinkFactory, "redisSinkFactory");
@@ -97,6 +99,10 @@ public final class PipelineRuntimeDependencies {
         return httpSourceFactory;
     }
 
+    public MysqlCdcSourceFactory mysqlCdcSourceFactory() {
+        return mysqlCdcSourceFactory;
+    }
+
     public JdbcSourceFactory jdbcSourceFactory() {
         return jdbcSourceFactory;
     }
@@ -146,6 +152,7 @@ public final class PipelineRuntimeDependencies {
         private HdfsFileSourceFactory hdfsFileSourceFactory;
         private RedisSourceFactory redisSourceFactory = new RedisSourceFactory();
         private HttpSourceFactory httpSourceFactory = new HttpSourceFactory();
+        private MysqlCdcSourceFactory mysqlCdcSourceFactory = new MysqlCdcSourceFactory();
         private JdbcSourceFactory jdbcSourceFactory;
         private KafkaSinkAttacher kafkaSinkFactory;
         private RedisSinkFactory redisSinkFactory = new RedisSinkFactory();
@@ -188,6 +195,11 @@ public final class PipelineRuntimeDependencies {
 
         public Builder httpSourceFactory(HttpSourceFactory value) {
             this.httpSourceFactory = value;
+            return this;
+        }
+
+        public Builder mysqlCdcSourceFactory(MysqlCdcSourceFactory value) {
+            this.mysqlCdcSourceFactory = value;
             return this;
         }
 

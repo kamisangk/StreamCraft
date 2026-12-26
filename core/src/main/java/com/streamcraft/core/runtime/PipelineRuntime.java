@@ -29,6 +29,7 @@ public class PipelineRuntime {
     private final HdfsFileSourceFactory hdfsFileSourceFactory;
     private final RedisSourceFactory redisSourceFactory;
     private final HttpSourceFactory httpSourceFactory;
+    private final MysqlCdcSourceFactory mysqlCdcSourceFactory;
     private final JdbcSourceFactory jdbcSourceFactory;
     private final KafkaSinkAttacher kafkaSinkFactory;
     private final RedisSinkFactory redisSinkFactory;
@@ -62,6 +63,7 @@ public class PipelineRuntime {
         this.hdfsFileSourceFactory = dependencies.hdfsFileSourceFactory();
         this.redisSourceFactory = dependencies.redisSourceFactory();
         this.httpSourceFactory = dependencies.httpSourceFactory();
+        this.mysqlCdcSourceFactory = dependencies.mysqlCdcSourceFactory();
         this.jdbcSourceFactory = dependencies.jdbcSourceFactory();
         this.kafkaSinkFactory = dependencies.kafkaSinkFactory();
         this.redisSinkFactory = dependencies.redisSinkFactory();
@@ -138,6 +140,7 @@ public class PipelineRuntime {
                 case KAFKA_SOURCE -> kafkaSourceFactory.create(env, sourceNode);
                 case REDIS_SOURCE -> redisSourceFactory.create(env, sourceNode);
                 case HTTP_SOURCE -> httpSourceFactory.create(env, sourceNode);
+                case MYSQL_CDC_SOURCE -> mysqlCdcSourceFactory.create(env, sourceNode);
                 case JDBC_SOURCE, MYSQL_SOURCE, POSTGRESQL_SOURCE -> jdbcSourceFactory.create(env, sourceNode);
                 case ELASTICSEARCH_SOURCE -> elasticsearchSourceFactory.create(env, sourceNode);
                 case INFLUXDB_SOURCE -> influxDbSourceFactory.create(env, sourceNode);

@@ -32,6 +32,7 @@ import com.streamcraft.shared.http.HttpSourceConfig;
 import com.streamcraft.shared.http.HttpSinkConfig;
 import com.streamcraft.shared.redis.RedisLookupConfig;
 import com.streamcraft.shared.jdbc.PostgresqlConnectorConfig;
+import com.streamcraft.shared.mysqlcdc.MysqlCdcSourceConfigParser;
 import com.streamcraft.shared.transforms.MetadataConfig;
 import com.streamcraft.shared.transforms.FieldMapperConfig;
 import com.streamcraft.shared.transforms.JsonPathConfig;
@@ -137,6 +138,9 @@ public final class PipelineNodeConfigValidationSupport {
             case "REDIS_SOURCE" -> validateParsedConfig(operator, config, error, RedisSourceConfig::parse);
             case "HTTP_SOURCE" -> validateParsedConfig(operator, config, error, HttpSourceConfig::parse);
             case "POSTGRESQL_SOURCE" -> validateParsedConfig(operator, config, error, PostgresqlConnectorConfig::parseSource);
+            case "MYSQL_CDC_SOURCE" -> MysqlCdcSourceConfigParser.parseValidated(
+                    config, issue -> error.apply(new ValidationError(
+                            issue.messageKey(), issue.defaultMessage(), issue.args())));
             case "MYSQL_SOURCE" -> MysqlConnectorConfig.parseSourceValidated(
                     config, issue -> error.apply(new ValidationError(
                             issue.messageKey(), issue.defaultMessage(), issue.args())));

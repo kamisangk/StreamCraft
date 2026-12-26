@@ -115,10 +115,19 @@ StreamCraft/
 | `REDIS_SOURCE` | 按 `keyPattern` 和 `scanCount` 扫描单机 Redis，配置 `host`、`port`、`database` 及可选的 `username`、`password`。每条记录包含 `key` 和 `valueField`（默认 `value`）。匹配的键应属于同一 `dataType`（STRING 或 HASH）。SCAN 期间数据可变化，键可能重复。 |
 | `HTTP_SOURCE` | 通过 GET 或 POST 从 `url` 读取 JSON 对象或对象数组。可配置 `headers`、`queryParams`、`authType`（NONE/BASIC/BEARER）、POST 请求体 `body`、`resultPath` 和 `paginationMode`（NONE/PAGE_NUMBER/CURSOR）。每轮从头读取，最多 `maxPages` 页。`maxPolls` 默认 1，设为 0 时持续轮询。检查点记录未读行及下次请求位置。 |
 | `POSTGRESQL_SOURCE` | 内置驱动，配置 `url`（`jdbc:postgresql://host:5432/db`）、`username`、`password` 和 `tablePath`（`schema.table`）或 SELECT 查询 `query`。FULL 支持 `partitionNum`、`partitionColumn`、`partitionLowerBound`、`partitionUpperBound` 整数分片。INCREMENTAL 配置 `cursorField`、`cursorType`，可用唯一 `idField` 区分相同游标，支持 `initialCursorValue`、`pollIntervalMillis`、`maxPolls`（0 持续轮询）。 |
+| `MYSQL_CDC_SOURCE` | 通过 Flink CDC 读取单表快照与 binlog，输出 `before`、`after`、`op`（r/c/u/d）、`database`、`table`、`ts_ms`，检查点保存快照和日志进度。 |
 | `MYSQL_SOURCE` | 读取 MySQL 表或 SELECT 查询，支持数字范围分片和游标轮询 |
 | `ELASTICSEARCH_SOURCE` | 以全量或增量模式读取 Elasticsearch 文档 |
 | `INFLUXDB_SOURCE` | 读取 InfluxDB 时序数据 |
 | `HDFS_FILE_SOURCE` | 从 HDFS 读取文件 |
+
+`MYSQL_CDC_SOURCE` 配置 `hostname`、`port`（3306）、`username`、`password`、`database`、
+单表名 `table` 和 `serverTimeZone`（UTC）。每个作业分配独立 `serverId` 或范围（如 `5401-5404`），
+源并行度受可用 ID 数量限制。MySQL 需开启 ROW 格式 binlog、FULL 行镜像并授予复制和读取权限。
+快照分片使用主键，可调 `splitSize` 和 `fetchSize`。`startupMode` 默认 INITIAL（快照后持续读取），
+SNAPSHOT 仅读快照，EARLIEST 和 LATEST 分别从最早可用和当前位点读取，SPECIFIC 需填
+`startupFile` 和 `startupPosition`，TIMESTAMP 需填 `startupTimestampMillis`（按秒定位）。
+`op` 的 r/c/u/d 分别代表快照、新增、更新和删除，删除事件的 `after` 为 null，原始值在 `before` 中。
 
 `MYSQL_SOURCE` 使用 `url`（`jdbc:mysql://host:3306/database`）、可选的
 `username` 和 `password`，以及 `tablePath` 或 `query`。Core JAR 内置

@@ -13,6 +13,7 @@ window.StreamCraftPipelinePortContract = (() => {
         "REDIS_SOURCE",
         "HTTP_SOURCE",
         "POSTGRESQL_SOURCE",
+        "MYSQL_CDC_SOURCE",
         "MYSQL_SOURCE",
         "ELASTICSEARCH_SOURCE",
         "INFLUXDB_SOURCE",

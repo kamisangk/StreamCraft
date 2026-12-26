@@ -224,6 +224,28 @@ const OPERATOR_CATALOG = {
             format: "JSON", sampleData: ['{"id":1,"name":"Ada"}']
         }
     },
+    mysqlCdcSource: {
+        type: "SOURCE",
+        operator: "MYSQL_CDC_SOURCE",
+        defaultName: t("studio.operator.mysqlCdcSource", "MySQL CDC Source"),
+        runnableInRuntime: true,
+        defaultConfig: {
+            hostname: "localhost", port: 3306, username: "", password: "", database: "", table: "",
+            serverId: "5401-5404", serverTimeZone: "UTC", startupMode: "INITIAL", startupFile: "",
+            startupPosition: 4, startupTimestampMillis: null, splitSize: 8096, fetchSize: 1024,
+            sampleData: ['{"op":"c","before":null,"after":{"id":7},"database":"sales","table":"orders","ts_ms":1715000000456}']
+        },
+        controls: [
+            { key: "hostname" }, { key: "port", type: "number" },
+            { key: "username" }, { key: "password", type: "password" },
+            { key: "database", label: "databaseName" }, { key: "table" }, { key: "serverId" }, { key: "serverTimeZone" },
+            { key: "startupMode", options: ["INITIAL", "SNAPSHOT", "LATEST", "EARLIEST", "SPECIFIC", "TIMESTAMP"] },
+            { key: "startupFile", visible: config => config.startupMode === "SPECIFIC" },
+            { key: "startupPosition", type: "number", visible: config => config.startupMode === "SPECIFIC" },
+            { key: "startupTimestampMillis", type: "number", visible: config => config.startupMode === "TIMESTAMP" },
+            { key: "splitSize", type: "number" }, { key: "fetchSize", type: "number" }
+        ]
+    },
     mysqlSource: {
         type: "SOURCE",
         operator: "MYSQL_SOURCE",

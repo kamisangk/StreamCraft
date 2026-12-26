@@ -121,10 +121,22 @@ The root `pom.xml` builds the `core`, `service`, and `streamcraft-dist` modules;
 | `REDIS_SOURCE` | Scan a single Redis instance using `host`, `port`, `database`, optional `username`/`password`, `keyPattern` and `scanCount`. Each row contains `key` and `valueField` (default `value`). Use a pattern matching one `dataType` (STRING or HASH). SCAN may repeat keys and reads a changing dataset. |
 | `HTTP_SOURCE` | Read JSON objects or arrays from `url` via GET or POST. Configure `headers`, `queryParams`, `authType` (NONE/BASIC/BEARER), optional POST `body`, `resultPath` and `paginationMode` (NONE/PAGE_NUMBER/CURSOR). Each poll starts from the beginning up to `maxPages`. `maxPolls` defaults to 1, or use 0 for continuous polling. Checkpoints retain unread rows and the next request position. |
 | `POSTGRESQL_SOURCE` | Set `url` (`jdbc:postgresql://host:5432/db`), `username`, `password` and `tablePath` (`schema.table`) or a SELECT `query`. The driver is bundled. FULL supports integer ranges via `partitionNum`, `partitionColumn`, `partitionLowerBound`, `partitionUpperBound`. For INCREMENTAL set `cursorField`, `cursorType` and optionally a unique `idField` for ties, `initialCursorValue`, `pollIntervalMillis` and `maxPolls` (0 runs continuously). |
+| `MYSQL_CDC_SOURCE` | Read one MySQL table with Flink CDC. Events contain `before`, `after`, `op` (r/c/u/d), `database`, `table` and `ts_ms`. Checkpoints retain snapshot and binlog progress. |
 | `MYSQL_SOURCE` | Read a MySQL table or SELECT query with optional numeric partitions or cursor polling |
 | `ELASTICSEARCH_SOURCE` | Read Elasticsearch documents in full or incremental mode |
 | `INFLUXDB_SOURCE` | Read InfluxDB time-series data |
 | `HDFS_FILE_SOURCE` | Read files from HDFS |
+
+For `MYSQL_CDC_SOURCE`, configure `hostname`, `port` (3306), `username`, `password`,
+`database`, a single unqualified `table`, and `serverTimeZone` (UTC). Reserve a unique
+`serverId` or range such as `5401-5404` for each job. The source caps its parallelism
+at the number of IDs. Enable ROW binlogs with FULL row images and grant replication
+and read access. Use a primary key for snapshot splitting (`splitSize`, `fetchSize`).
+`startupMode` defaults to INITIAL (snapshot then changes). SNAPSHOT ends after the snapshot,
+EARLIEST and LATEST start from the oldest available or current binlog position,
+SPECIFIC needs `startupFile` and `startupPosition`, and TIMESTAMP needs
+`startupTimestampMillis` (second-level positioning). The `op` values r/c/u/d mean
+snapshot, insert, update and delete. For deletes, read `before` as `after` is null.
 
 For `MYSQL_SOURCE`, set `url` (`jdbc:mysql://host:3306/database`), optional
 `username` and `password`, and either `tablePath` or `query`. The Core JAR

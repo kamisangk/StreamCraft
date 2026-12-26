@@ -80,4 +80,13 @@ class ExternalConnectorValidationTest {
                 {"url":"jdbc:postgresql://localhost/shop","schema":"public","table":"orders","fields":["id","name"],"primaryKeys":["id"],"enableUpsert":true}
                 """, false);
     }
+
+    @Test
+    void mysqlCdcSourceValidatesRuntimeSettingsAndAllowsOfflinePreview() {
+        check("MYSQL_CDC_SOURCE", """
+                {"hostname":"localhost","database":"sales","table":"orders","username":"cdc","serverId":"5401-5404","startupMode":"INITIAL"}
+                """, "MYSQL_SINK", """
+                {"url":"jdbc:mysql://localhost/shop","table":"orders","fields":["id"]}
+                """, true);
+    }
 }
