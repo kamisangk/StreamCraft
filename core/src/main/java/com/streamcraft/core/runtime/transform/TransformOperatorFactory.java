@@ -20,6 +20,7 @@ import com.streamcraft.core.runtime.transform.transforms.MaskHashTransformFactor
 import com.streamcraft.core.runtime.transform.transforms.GrokTransformFactory;
 import com.streamcraft.core.runtime.transform.transforms.FlattenTransformFactory;
 import com.streamcraft.core.runtime.transform.transforms.PruneTransformFactory;
+import com.streamcraft.core.runtime.transform.transforms.MetadataTransformFactory;
 import com.streamcraft.core.runtime.transform.transforms.FieldMapperTransformFactory;
 import com.streamcraft.core.runtime.transform.transforms.JsonPathTransformFactory;
 import com.streamcraft.core.runtime.transform.transforms.RegexExtractTransformFactory;
@@ -75,6 +76,7 @@ public class TransformOperatorFactory {
 
     private static Map<PipelineOperator, TransformFactory> createDefaultFactories() {
         Map<PipelineOperator, TransformFactory> factories = new EnumMap<>(PipelineOperator.class);
+        factories.put(PipelineOperator.METADATA, new MetadataTransformFactory());
         factories.put(PipelineOperator.FIELD_MAPPER, new FieldMapperTransformFactory());
         factories.put(PipelineOperator.JSON_PATH, new JsonPathTransformFactory());
         factories.put(PipelineOperator.REGEX_EXTRACT, new RegexExtractTransformFactory());

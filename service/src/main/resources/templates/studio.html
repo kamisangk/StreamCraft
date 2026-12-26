@@ -989,6 +989,8 @@
                 <div class="studio-operator-group" data-op-group="transform">
                     <div class="studio-operator-group-label" th:text="#{studio.palette.transform}">Transform</div>
                     <button type="button" class="operator-palette-item studio-operator-item w-full text-left"
+                            draggable="true" data-operator-key="metadata" th:text="#{studio.operator.metadata}">Extract metadata</button>
+                    <button type="button" class="operator-palette-item studio-operator-item w-full text-left"
                             draggable="true" data-operator-key="fieldMapper" th:text="#{studio.operator.fieldMapper}">Project and map fields</button>
                     <button type="button" class="operator-palette-item studio-operator-item w-full text-left"
                             draggable="true" data-operator-key="jsonPath" th:text="#{studio.operator.jsonPath}">JSON path extraction</button>

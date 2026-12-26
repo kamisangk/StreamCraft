@@ -136,6 +136,7 @@ be an integer column in the query result. With `readMode: INCREMENTAL`, use
 
 | Operator | Purpose |
 |---|---|
+| `METADATA` | Copy `ID`, `TIMESTAMP` (milliseconds) or `HEADER` into each `targetField` in `mappings`. For `HEADER`, set `headerKey` to a source key such as Kafka `topic` or HDFS `path`. `onMissingField` supports SET_NULL (default), SKIP and FAIL. Preview uses `source=mock`. |
 | `FIELD_MAPPER` | Project `mappings` in order from the original record. `keepUnmappedFields` preserves other fields. `onMissingField` accepts SET_NULL (default), SKIP or FAIL. `user.id=7 → user_id=7` |
 | `JSON_PATH` | Read JSON text or structured `sourceField` with `mappings` of `path` to `targetField`. Missing paths yield null unless `ignoreMissingPath` is false. `$.order.id → order_id=7` |
 | `REGEX_EXTRACT` | Extract `group` values from the first `pattern` match into `targetField` entries. Unmatched records pass through. `id=42 → id="42"` |

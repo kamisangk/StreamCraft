@@ -15,6 +15,12 @@ class RecordTransformValidationTest {
     static Stream<Arguments> configurations() {
         return Stream.of(
                 // Operator and a valid configuration for all three entry points.
+                Arguments.of("METADATA", """
+                        {"mappings":[{"source":"ID","targetField":"eventId"},
+                                     {"source":"TIMESTAMP","targetField":"eventTime"},
+                                     {"source":"HEADER","headerKey":"topic","targetField":"kafka.topic"}],
+                         "onMissingField":"SKIP"}
+                        """),
                 Arguments.of("FIELD_MAPPER", """
                         {"mappings":[{"source":"user.id","target":"user_id"}],"keepUnmappedFields":false,"onMissingField":"SET_NULL"}
                         """),

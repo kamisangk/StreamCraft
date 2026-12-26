@@ -214,6 +214,7 @@ public class PipelineDefinitionValidator {
                         || "EXPLODE".equals(operator)
                         || "DATA_QUALITY".equals(operator)
                         || "TIME_DERIVE".equals(operator)
+                        || "METADATA".equals(operator)
                         || "FIELD_MAPPER".equals(operator)
                         || "JSON_PATH".equals(operator)
                         || "REGEX_EXTRACT".equals(operator)

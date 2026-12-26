@@ -11,6 +11,7 @@ class RuntimePipelineOperatorContractTest {
     void exposesOneCanonicalSetOfSupportedTransformOperators() {
         assertEquals(
                 Set.of(
+                        "METADATA",
                         "FIELD_MAPPER",
                         "JSON_PATH",
                         "REGEX_EXTRACT",

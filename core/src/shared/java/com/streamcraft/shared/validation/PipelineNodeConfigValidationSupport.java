@@ -26,6 +26,7 @@ import com.streamcraft.shared.pattern.GrokPatternSupport;
 import com.streamcraft.shared.route.RouteConfigParser;
 import com.streamcraft.shared.streamjoin.StreamJoinConfigParser;
 import com.streamcraft.shared.timederive.TimeDeriveConfigParser;
+import com.streamcraft.shared.transforms.MetadataConfig;
 import com.streamcraft.shared.transforms.FieldMapperConfig;
 import com.streamcraft.shared.transforms.JsonPathConfig;
 import com.streamcraft.shared.transforms.RegexExtractConfig;
@@ -73,6 +74,7 @@ public final class PipelineNodeConfigValidationSupport {
             ValidationErrorFactory error) {
         JsonNode safeConfig = config == null ? null : config;
         switch (operator) {
+            case "METADATA" -> validateRecordTransform(operator, config, error, MetadataConfig::parse);
             case "FIELD_MAPPER" -> validateRecordTransform(operator, config, error, FieldMapperConfig::parse);
             case "JSON_PATH" -> validateRecordTransform(operator, config, error, JsonPathConfig::parse);
             case "REGEX_EXTRACT" -> validateRecordTransform(operator, config, error, RegexExtractConfig::parse);

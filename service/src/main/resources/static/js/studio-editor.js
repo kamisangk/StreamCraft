@@ -204,6 +204,26 @@ const OPERATOR_CATALOG = {
             sampleData: [""]
         }
     },
+    metadata: {
+        type: "TRANSFORMER",
+        operator: "METADATA",
+        defaultName: t("studio.operator.metadata", "Extract metadata"),
+        runnableInRuntime: true,
+        defaultConfig: {
+            mappings: [{ source: "ID", targetField: "record_id" }],
+            onMissingField: "SET_NULL"
+        },
+        controls: [
+            { key: "mappings", columns: [
+                { key: "source", label: "metadataSource", options: ["ID", "TIMESTAMP", "HEADER"],
+                    optionLabels: { ID: "recordId", TIMESTAMP: "recordTimestamp", HEADER: "recordHeader" }, initial: "ID" },
+                { key: "headerKey", visible: row => row.source === "HEADER" },
+                { key: "targetField" }
+            ] },
+            { key: "onMissingField", options: ["SET_NULL", "SKIP", "FAIL"],
+                optionLabels: { SET_NULL: "setNull", SKIP: "skipMapping", FAIL: "failRecord" } }
+        ]
+    },
     fieldMapper: {
         type: "TRANSFORMER",
         operator: "FIELD_MAPPER",
@@ -2522,11 +2542,14 @@ function renderRecordTransform(node, controls) {
         const { key, type = "text", options } = control;
         const label = document.createElement("label");
         label.className = "block sc-form-label";
-        label.textContent = labelFor(key);
+        label.textContent = labelFor(control.label ?? key);
         const input = document.createElement(options ? "select" : "input");
         input.dataset.field = key;
         if (options) {
-            for (const option of options) input.add(new Option(option, option));
+            for (const option of options) {
+                const optionLabel = control.optionLabels?.[option];
+                input.add(new Option(optionLabel ? labelFor(optionLabel) : option, option));
+            }
         } else {
             input.type = ["list", "json"].includes(type) ? "text" : type;
         }
@@ -2587,7 +2610,9 @@ function renderRecordTransform(node, controls) {
         rows.forEach((row, index) => {
             const card = document.createElement("div");
             card.className = "studio-repeatable-card space-y-2";
-            for (const column of columns) field(card, row, column);
+            for (const column of columns) {
+                if (!column.visible || column.visible(row)) field(card, row, column);
+            }
             const actions = document.createElement("div");
             actions.className = "flex flex-wrap gap-2";
             const move = offset => rows.splice(index + offset, 0, rows.splice(index, 1)[0]);

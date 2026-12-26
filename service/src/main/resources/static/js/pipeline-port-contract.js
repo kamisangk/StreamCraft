@@ -24,6 +24,7 @@ window.StreamCraftPipelinePortContract = (() => {
         "HDFS_FILE_SINK"
     ]);
     const singleRecordTransformOperators = new Set([
+        "METADATA",
         "FIELD_MAPPER",
         "JSON_PATH",
         "REGEX_EXTRACT",

@@ -17,6 +17,7 @@ public enum PipelineOperator {
     HDFS_FILE_SINK,
 
     // Transform operators
+    METADATA,
     FIELD_MAPPER,
     JSON_PATH,
     REGEX_EXTRACT,

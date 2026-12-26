@@ -128,6 +128,7 @@ Connector/J，`fetchSize` 默认 1000。全量分片使用 `partitionNum`、
 
 | 算子 | 用途 |
 |---|---|
+| `METADATA` | 在 `mappings` 中指定 `source` 为 `ID`、`TIMESTAMP`（毫秒）或 `HEADER`，写入 `targetField`。选择 `HEADER` 时填写 `headerKey`，如 Kafka 的 `topic` 或 HDFS 的 `path`。缺失策略 `onMissingField` 支持 SET_NULL（默认）、SKIP 和 FAIL。预览使用 `source=mock`。 |
 | `FIELD_MAPPER` | 按 `mappings` 顺序从原始记录投影字段。`keepUnmappedFields` 保留未映射字段，`onMissingField` 支持 SET_NULL（默认）、SKIP 和 FAIL。 `user.id=7 → user_id=7` |
 | `JSON_PATH` | 读取 `sourceField` 中的 JSON 文本或对象，按 `mappings` 将 `path` 提取到 `targetField`。路径缺失默认写入 null，关闭 `ignoreMissingPath` 时抛错。 `$.order.id → order_id=7` |
 | `REGEX_EXTRACT` | 将 `pattern` 首次匹配的捕获组 `group` 写入 `targetField`，未匹配时保留原记录。 `id=42 → id="42"` |
