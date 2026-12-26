@@ -34,6 +34,7 @@ public class PipelineRuntime {
     private final KafkaSinkAttacher kafkaSinkFactory;
     private final RedisSinkFactory redisSinkFactory;
     private final HttpSinkFactory httpSinkFactory;
+    private final ClickHouseSinkFactory clickHouseSinkFactory;
     private final JdbcSinkFactory jdbcSinkFactory;
     private final ElasticsearchSinkFactory elasticsearchSinkFactory;
     private final InfluxDbSinkFactory influxDbSinkFactory;
@@ -68,6 +69,7 @@ public class PipelineRuntime {
         this.kafkaSinkFactory = dependencies.kafkaSinkFactory();
         this.redisSinkFactory = dependencies.redisSinkFactory();
         this.httpSinkFactory = dependencies.httpSinkFactory();
+        this.clickHouseSinkFactory = dependencies.clickHouseSinkFactory();
         this.jdbcSinkFactory = dependencies.jdbcSinkFactory();
         this.elasticsearchSinkFactory = dependencies.elasticsearchSinkFactory();
         this.influxDbSinkFactory = dependencies.influxDbSinkFactory();
@@ -114,6 +116,7 @@ public class PipelineRuntime {
             case KAFKA_SINK -> kafkaSinkFactory.attach(input, sinkNode, pipelineId, deploymentNamespace, checkpointingEnabled());
             case REDIS_SINK -> redisSinkFactory.attach(input, sinkNode);
             case HTTP_SINK -> httpSinkFactory.attach(input, sinkNode);
+            case CLICKHOUSE_SINK -> clickHouseSinkFactory.attach(input, sinkNode);
             case JDBC_SINK, MYSQL_SINK, POSTGRESQL_SINK -> jdbcSinkFactory.attach(input, sinkNode);
             case ELASTICSEARCH_SINK -> elasticsearchSinkFactory.attach(input, sinkNode);
             case INFLUXDB_SINK -> influxDbSinkFactory.attach(input, sinkNode);

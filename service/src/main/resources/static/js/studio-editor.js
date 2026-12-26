@@ -785,6 +785,23 @@ const OPERATOR_CATALOG = {
             { key: "batchSize", type: "number" }, { key: "batchIntervalMs", type: "number" }
         ]
     },
+    clickHouseSink: {
+        type: "SINK",
+        operator: "CLICKHOUSE_SINK",
+        defaultName: t("studio.operator.clickHouseSink", "ClickHouse Sink"),
+        runnableInRuntime: true,
+        defaultConfig: {
+            host: "http://localhost:8123", database: "default", table: "", username: "default", password: "",
+            bulkSize: 20000, flushIntervalMillis: 5000, connectTimeoutMillis: 10000, requestTimeoutMillis: 30000, maxRetries: 3
+        },
+        controls: [
+            { key: "host", label: "clickHouseHost" }, { key: "bulkSize", type: "number" },
+            { key: "database", label: "databaseName" }, { key: "table" },
+            { key: "username" }, { key: "password", type: "password" },
+            { key: "flushIntervalMillis", type: "number" }, { key: "connectTimeoutMillis", type: "number" },
+            { key: "requestTimeoutMillis", type: "number" }, { key: "maxRetries", type: "number" }
+        ]
+    },
     mysqlSink: {
         type: "SINK",
         operator: "MYSQL_SINK",

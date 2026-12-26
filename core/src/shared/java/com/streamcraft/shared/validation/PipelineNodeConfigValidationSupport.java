@@ -33,6 +33,7 @@ import com.streamcraft.shared.http.HttpSinkConfig;
 import com.streamcraft.shared.redis.RedisLookupConfig;
 import com.streamcraft.shared.jdbc.PostgresqlConnectorConfig;
 import com.streamcraft.shared.mysqlcdc.MysqlCdcSourceConfigParser;
+import com.streamcraft.shared.clickhouse.ClickHouseSinkConfig;
 import com.streamcraft.shared.transforms.MetadataConfig;
 import com.streamcraft.shared.transforms.FieldMapperConfig;
 import com.streamcraft.shared.transforms.JsonPathConfig;
@@ -180,6 +181,7 @@ public final class PipelineNodeConfigValidationSupport {
             case "REDIS_SINK" -> validateParsedConfig(operator, config, error, RedisSinkConfig::parse);
             case "HTTP_SINK" -> validateParsedConfig(operator, config, error, HttpSinkConfig::parse);
             case "POSTGRESQL_SINK" -> validateParsedConfig(operator, config, error, PostgresqlConnectorConfig::parseSink);
+            case "CLICKHOUSE_SINK" -> validateParsedConfig(operator, config, error, ClickHouseSinkConfig::parse);
             case "MYSQL_SINK" -> MysqlConnectorConfig.parseSinkValidated(
                     config, issue -> error.apply(new ValidationError(
                             issue.messageKey(), issue.defaultMessage(), issue.args())));

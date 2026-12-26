@@ -23,6 +23,7 @@ public final class PipelineRuntimeDependencies {
     private final KafkaSinkAttacher kafkaSinkFactory;
     private final RedisSinkFactory redisSinkFactory;
     private final HttpSinkFactory httpSinkFactory;
+    private final ClickHouseSinkFactory clickHouseSinkFactory;
     private final JdbcSinkFactory jdbcSinkFactory;
     private final ElasticsearchSinkFactory elasticsearchSinkFactory;
     private final InfluxDbSinkFactory influxDbSinkFactory;
@@ -42,6 +43,7 @@ public final class PipelineRuntimeDependencies {
         this.kafkaSinkFactory = require(builder.kafkaSinkFactory, "kafkaSinkFactory");
         this.redisSinkFactory = require(builder.redisSinkFactory, "redisSinkFactory");
         this.httpSinkFactory = require(builder.httpSinkFactory, "httpSinkFactory");
+        this.clickHouseSinkFactory = require(builder.clickHouseSinkFactory, "clickHouseSinkFactory");
         this.jdbcSinkFactory = require(builder.jdbcSinkFactory, "jdbcSinkFactory");
         this.elasticsearchSinkFactory = require(builder.elasticsearchSinkFactory, "elasticsearchSinkFactory");
         this.influxDbSinkFactory = require(builder.influxDbSinkFactory, "influxDbSinkFactory");
@@ -119,6 +121,10 @@ public final class PipelineRuntimeDependencies {
         return httpSinkFactory;
     }
 
+    public ClickHouseSinkFactory clickHouseSinkFactory() {
+        return clickHouseSinkFactory;
+    }
+
     public JdbcSinkFactory jdbcSinkFactory() {
         return jdbcSinkFactory;
     }
@@ -157,6 +163,7 @@ public final class PipelineRuntimeDependencies {
         private KafkaSinkAttacher kafkaSinkFactory;
         private RedisSinkFactory redisSinkFactory = new RedisSinkFactory();
         private HttpSinkFactory httpSinkFactory = new HttpSinkFactory();
+        private ClickHouseSinkFactory clickHouseSinkFactory = new ClickHouseSinkFactory();
         private JdbcSinkFactory jdbcSinkFactory;
         private ElasticsearchSinkFactory elasticsearchSinkFactory;
         private InfluxDbSinkFactory influxDbSinkFactory;
@@ -220,6 +227,11 @@ public final class PipelineRuntimeDependencies {
 
         public Builder httpSinkFactory(HttpSinkFactory value) {
             this.httpSinkFactory = value;
+            return this;
+        }
+
+        public Builder clickHouseSinkFactory(ClickHouseSinkFactory value) {
+            this.clickHouseSinkFactory = value;
             return this;
         }
 

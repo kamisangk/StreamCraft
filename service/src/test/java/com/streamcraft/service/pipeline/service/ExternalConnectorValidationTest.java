@@ -89,4 +89,13 @@ class ExternalConnectorValidationTest {
                 {"url":"jdbc:mysql://localhost/shop","table":"orders","fields":["id"]}
                 """, true);
     }
+
+    @Test
+    void clickHouseSinkValidatesRuntimeSettingsAndAllowsOfflinePreview() {
+        check("MYSQL_SOURCE", """
+                {"url":"jdbc:mysql://localhost/shop","tablePath":"orders"}
+                """, "CLICKHOUSE_SINK", """
+                {"host":"http://localhost:8123","database":"warehouse","table":"orders","username":"default","bulkSize":20000}
+                """, false);
+    }
 }

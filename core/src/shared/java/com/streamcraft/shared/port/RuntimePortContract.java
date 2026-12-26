@@ -44,6 +44,7 @@ public final class RuntimePortContract {
             "REDIS_SINK",
             "HTTP_SINK",
             "POSTGRESQL_SINK",
+            "CLICKHOUSE_SINK",
             "MYSQL_SINK",
             "ELASTICSEARCH_SINK",
             "INFLUXDB_SINK",

@@ -30,6 +30,7 @@ public final class RuntimePipelineValidationSupport {
     public static final String REDIS_SINK_OPERATOR = "REDIS_SINK";
     public static final String HTTP_SINK_OPERATOR = "HTTP_SINK";
     public static final String POSTGRESQL_SINK_OPERATOR = "POSTGRESQL_SINK";
+    public static final String CLICKHOUSE_SINK_OPERATOR = "CLICKHOUSE_SINK";
     public static final String MYSQL_SINK_OPERATOR = "MYSQL_SINK";
     public static final String ELASTICSEARCH_SINK_OPERATOR = "ELASTICSEARCH_SINK";
     public static final String INFLUXDB_SINK_OPERATOR = "INFLUXDB_SINK";
@@ -106,6 +107,7 @@ public final class RuntimePipelineValidationSupport {
                     Set.of(KAFKA_SINK_OPERATOR, JDBC_SINK_OPERATOR, REDIS_SINK_OPERATOR,
                             HTTP_SINK_OPERATOR,
                             POSTGRESQL_SINK_OPERATOR,
+                            CLICKHOUSE_SINK_OPERATOR,
                             MYSQL_SINK_OPERATOR, ELASTICSEARCH_SINK_OPERATOR,
                             INFLUXDB_SINK_OPERATOR, HDFS_FILE_SINK_OPERATOR));
             case TRANSFORM_TYPE -> requireCompatibleOperator(node, supportedTransformOperators);
@@ -263,6 +265,7 @@ public final class RuntimePipelineValidationSupport {
         operators.add(REDIS_SINK_OPERATOR);
         operators.add(HTTP_SINK_OPERATOR);
         operators.add(POSTGRESQL_SINK_OPERATOR);
+        operators.add(CLICKHOUSE_SINK_OPERATOR);
         operators.add(MYSQL_SINK_OPERATOR);
         operators.add(ELASTICSEARCH_SINK_OPERATOR);
         operators.add(INFLUXDB_SINK_OPERATOR);
