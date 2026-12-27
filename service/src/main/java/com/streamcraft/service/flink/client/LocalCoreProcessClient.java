@@ -2,15 +2,15 @@ package com.streamcraft.service.flink.client;
 
 import com.streamcraft.service.flink.FlinkParallelismResolver;
 import com.streamcraft.service.pipeline.client.SubmitFlinkJobResponse;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicReference;
 
 public class LocalCoreProcessClient implements CoreSubmissionClient {
 
@@ -147,37 +147,69 @@ public class LocalCoreProcessClient implements CoreSubmissionClient {
             Process process = new ProcessBuilder(command)
                     .redirectErrorStream(true)
                     .start();
-            ByteArrayOutputStream outputBuffer = new ByteArrayOutputStream();
-            AtomicReference<IOException> readFailure = new AtomicReference<>();
-            Thread outputReader = new Thread(() -> drainProcessOutput(process.getInputStream(), outputBuffer, readFailure),
-                    "streamcraft-core-output-reader");
-            outputReader.setDaemon(true);
-            outputReader.start();
-
-            boolean finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS);
-            if (!finished) {
-                process.destroyForcibly();
-                outputReader.join(TimeUnit.SECONDS.toMillis(5));
-                throw new IllegalStateException("Timed out waiting for local core submission process.");
+            FutureTask<String> output = new FutureTask<>(() -> drainProcessOutput(process.getInputStream()));
+            Thread reader = new Thread(output, "streamcraft-core-output-reader");
+            reader.setDaemon(true);
+            try {
+                reader.start();
+                if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("Timed out waiting for local core process.");
+                }
+                reader.join(TimeUnit.SECONDS.toMillis(5));
+                if (!output.isDone()) {
+                    throw new IllegalStateException("Timed out reading local core process output.");
+                }
+                return new ProcessExecutionResult(process.exitValue(), output.get());
+            } catch (ExecutionException exception) {
+                throw new IOException("Failed to read local core process output.", exception.getCause());
+            } finally {
+                if (process.isAlive()) {
+                    process.destroyForcibly().waitFor(5, TimeUnit.SECONDS);
+                }
+                if (reader.isAlive()) {
+                    process.getInputStream().close();
+                    reader.join(TimeUnit.SECONDS.toMillis(5));
+                }
             }
-
-            outputReader.join(TimeUnit.SECONDS.toMillis(5));
-            if (readFailure.get() != null) {
-                throw readFailure.get();
-            }
-            String output = outputBuffer.toString(StandardCharsets.UTF_8);
-            return new ProcessExecutionResult(process.exitValue(), output);
         }
 
-        private void drainProcessOutput(
-                InputStream inputStream,
-                ByteArrayOutputStream outputBuffer,
-                AtomicReference<IOException> readFailure) {
-            try (InputStream processOutput = inputStream; ByteArrayOutputStream buffer = outputBuffer) {
-                processOutput.transferTo(buffer);
-            } catch (IOException exception) {
-                readFailure.compareAndSet(null, exception);
+        private static final int OUTPUT_LIMIT = 64 * 1024;
+
+        private String drainProcessOutput(InputStream stream) throws IOException {
+            // Keep the tail bounded even for a single long line. The JobID may precede shutdown logs.
+            byte[] tail = new byte[OUTPUT_LIMIT];
+            int offset = 0;
+            boolean wrapped = false;
+            String marker = null;
+            StringBuilder line = new StringBuilder();
+            try (stream) {
+                int count;
+                while ((count = stream.read(tail, offset, tail.length - offset)) != -1) {
+                    for (int i = offset; marker == null && i < offset + count; i++) {
+                        if (tail[i] == '\n' || tail[i] == '\r') {
+                            if (line.indexOf(JOB_ID_MARKER) == 0 && line.length() < 128) {
+                                marker = line + "\n";
+                            }
+                            line.setLength(0);
+                        } else if (line.length() < 128) {
+                            line.append((char) tail[i]);
+                        }
+                    }
+                    offset += count;
+                    if (offset == tail.length) {
+                        offset = 0;
+                        wrapped = true;
+                    }
+                }
             }
+            if (!wrapped) {
+                return new String(tail, 0, offset, StandardCharsets.UTF_8);
+            }
+            String prefix = marker == null ? "" : marker;
+            byte[] ordered = new byte[tail.length];
+            System.arraycopy(tail, offset, ordered, 0, tail.length - offset);
+            System.arraycopy(tail, 0, ordered, tail.length - offset, offset);
+            return prefix + new String(ordered, prefix.length(), ordered.length - prefix.length(), StandardCharsets.UTF_8);
         }
     }
 }

@@ -221,6 +221,9 @@ public class PipelineExecutionService {
     }
 
     private boolean isAmbiguousSubmissionFailure(RuntimeException exception) {
+        if (exception.getCause() instanceof InterruptedException) {
+            return true;
+        }
         String message = exception.getMessage();
         if (message == null) {
             return false;

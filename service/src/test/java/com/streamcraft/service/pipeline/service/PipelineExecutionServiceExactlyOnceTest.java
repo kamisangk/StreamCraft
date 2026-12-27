@@ -156,6 +156,19 @@ class PipelineExecutionServiceExactlyOnceTest {
     }
 
     @Test
+    void interruptionWhileWaitingForCoreLeavesTheClaimForReconciliation() {
+        PipelineRunClaim pending = claim(7L, 1L, PipelineRunClaimStatus.SUBMITTING);
+        when(claimService.claim(eq(PIPELINE_ID), anyString(), anyString())).thenReturn(pending);
+        when(flinkJobGateway.submit(any()))
+                .thenThrow(new IllegalStateException("waiting for Core", new InterruptedException()));
+
+        assertThrows(IllegalStateException.class, () -> service.run(PIPELINE_ID, null));
+
+        verify(claimService).recordUncertainSubmission(pending, "waiting for Core");
+        verify(claimService, never()).releaseAfterSubmitFailure(any(), anyString());
+    }
+
+    @Test
     void releasesTheClaimWhenSubmissionFailsBeforeAcceptance() {
         PipelineRunClaim claim = claim(7L, 0L, PipelineRunClaimStatus.SUBMITTING);
         when(claimService.claim(eq(PIPELINE_ID), anyString(), anyString())).thenReturn(claim);
