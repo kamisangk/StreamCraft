@@ -49,6 +49,11 @@ public final class StreamJoinConfigParser {
             throw error.apply(ValidationError.watermarkDelayNonNegative());
         }
 
+        JsonNode lateDataStrategy = safeConfig.path("lateDataStrategy");
+        if (!lateDataStrategy.isMissingNode() && !lateDataStrategy.isNull()
+                && !"DROP".equalsIgnoreCase(lateDataStrategy.asText().trim())) {
+            throw error.apply(ValidationError.unsupportedValue("lateDataStrategy", lateDataStrategy.toString()));
+        }
         long idleTimeoutSeconds = longValue(safeConfig, "idleTimeoutSeconds", 0L, error);
         if (idleTimeoutSeconds < 0 || idleTimeoutSeconds > Long.MAX_VALUE / 1_000_000_000L) {
             throw error.apply(ValidationError.unsupportedValue("idleTimeoutSeconds", Long.toString(idleTimeoutSeconds)));

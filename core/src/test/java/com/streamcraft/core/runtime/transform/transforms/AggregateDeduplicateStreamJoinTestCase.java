@@ -93,6 +93,57 @@ class AggregateDeduplicateStreamJoinTestCase {
     }
 
     @Test
+    void joinDropsClosedWindowsOnBothSidesBeforeReservingCapacity() throws Exception {
+        var env = environment();
+        var config = config(JOIN).put("timeUnit", "MILLISECONDS").put("watermarkDelay", 0)
+                .put("windowBefore", 200).put("windowAfter", 100).put("lateDataStrategy", "DROP")
+                .put("maxRecordsPerKey", 2);
+        var output = new StreamJoinTransformFactory().apply(Map.of(
+                "left", env.addSource(new JoinSource(true)), "right", env.addSource(new JoinSource(false))),
+                node(PipelineOperator.STREAM_JOIN, config));
+        execute(env, output);
+        assertEquals(List.of("clock-left", "left", "marker", "open-left"), RESULTS.stream()
+                .map(row -> row.fields().get("v").toString()).sorted().toList());
+        assertEquals(List.of("open-right", "right"), RESULTS.stream()
+                .map(row -> row.fields().get("right")).filter(Map.class::isInstance)
+                .map(right -> ((Map<?, ?>) right).get("v").toString()).sorted().toList());
+    }
+
+    private static final class JoinSource implements SourceFunction<DataEntity> {
+        private final boolean left;
+
+        private JoinSource(boolean left) {
+            this.left = left;
+        }
+
+        @Override
+        public void run(SourceContext<DataEntity> ctx) throws Exception {
+            if (left) {
+                ctx.collect(row(900, "marker").withField("key", "marker"));
+            }
+            ctx.collect(row(1000, left ? "left" : "right").withField("key", left ? "a" : "b"));
+            String clock = left ? "clock-left" : "clock-right";
+            ctx.collect(row(1001, clock).withField("key", clock));
+            // The unmatched marker is emitted only after both input watermarks reach 1000.
+            if (!firstWindow.await(10, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("Join did not advance");
+            }
+            if (left) {
+                ctx.collect(row(900, "late-keyless").withoutField("key"));
+            }
+            String key = left ? "b" : "a";
+            long closed = left ? 900 : 800;
+            ctx.collect(row(closed, "late").withField("key", key));
+            ctx.collect(row(closed + 1, left ? "open-left" : "open-right").withField("key", key));
+        }
+
+        @Override
+        public void cancel() {
+            firstWindow.countDown();
+        }
+    }
+
+    @Test
     void parsersRejectInvalidLimitsAndPolicies() throws Exception {
         var aggregate = config(AGGREGATE);
         var dedup = config(DEDUPLICATE);
@@ -107,6 +158,8 @@ class AggregateDeduplicateStreamJoinTestCase {
         }
         assertThrows(IllegalArgumentException.class, () -> DeduplicateConfigParser.parse(
                 dedup.deepCopy().put("idleTimeoutSeconds", -1), IllegalArgumentException::new));
+        assertThrows(IllegalArgumentException.class, () -> StreamJoinConfigParser.parse(
+                join.put("lateDataStrategy", "unknown"), IllegalArgumentException::new));
         assertThrows(IllegalArgumentException.class, () -> DeduplicateConfigParser.parse(
                 dedup.put("onLateData", "unknown"), IllegalArgumentException::new));
     }

@@ -167,6 +167,11 @@ public class StreamJoinTransformFactory implements TransformFactory {
 
         @Override
         public void processElement1(DataEntity left, Context context, Collector<DataEntity> out) throws Exception {
+            long referenceTime = referenceTime(left, context);
+            long expiry = referenceTime + config.windowAfterMillis();
+            if (windowClosed(expiry, context)) {
+                return;
+            }
             String joinKey = key(left, config.leftKeyField());
             if (joinKey.isBlank()) {
                 emitUnmatchedImmediately(left, out);
@@ -174,8 +179,7 @@ public class StreamJoinTransformFactory implements TransformFactory {
             }
 
             reserveRecord(joinKey);
-            long referenceTime = referenceTime(left, context);
-            BufferedJoinRecord currentLeft = BufferedJoinRecord.left(left, referenceTime, referenceTime + config.windowAfterMillis());
+            BufferedJoinRecord currentLeft = BufferedJoinRecord.left(left, referenceTime, expiry);
             boolean matched = false;
             for (BufferedJoinRecord rightRecord : rightState.get()) {
                 if (!matches(currentLeft.timestamp(), rightRecord.timestamp())) {
@@ -189,13 +193,17 @@ public class StreamJoinTransformFactory implements TransformFactory {
 
         @Override
         public void processElement2(DataEntity right, Context context, Collector<DataEntity> out) throws Exception {
+            long referenceTime = referenceTime(right, context);
+            long expiry = referenceTime + config.windowBeforeMillis();
+            if (windowClosed(expiry, context)) {
+                return;
+            }
             String joinKey = key(right, config.rightKeyField());
             if (joinKey.isBlank()) {
                 return;
             }
 
             reserveRecord(joinKey);
-            long referenceTime = referenceTime(right, context);
             boolean markMatches = false;
             for (BufferedJoinRecord leftRecord : leftState.get()) {
                 if (matches(leftRecord.timestamp(), referenceTime)) {
@@ -212,7 +220,6 @@ public class StreamJoinTransformFactory implements TransformFactory {
                 }
                 leftState.update(updated);
             }
-            long expiry = referenceTime + config.windowBeforeMillis();
             append(rightState, rightExpiry, BufferedJoinRecord.right(right, referenceTime, expiry), context.timerService());
         }
 
@@ -302,6 +309,10 @@ public class StreamJoinTransformFactory implements TransformFactory {
             if (next != null) {
                 scheduleExpiry(context.timerService(), nextExpiry, next);
             }
+        }
+
+        private boolean windowClosed(long expiry, Context context) {
+            return config.timeMode() == TimeMode.EVENT_TIME && expiry <= context.timerService().currentWatermark();
         }
 
         private long referenceTime(DataEntity entity, Context context) {
