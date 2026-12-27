@@ -613,6 +613,10 @@ const OPERATOR_CATALOG = {
         operator: "FILTER",
         defaultName: t("studio.operator.filter", "Filter"),
         runnableInRuntime: true,
+        panelId: "filter-config",
+        bindings: [
+            { key: "condition", id: "filter-condition" }
+        ],
         defaultConfig: { condition: "", note: "" },
         extraControls: [{ key: "onError", initial: "REJECT", label: "transformError", options: ["REJECT", "SKIP", "FAIL"],
             optionLabels: { REJECT: "rejectRecord", SKIP: "skipRecord", FAIL: "failRecord" } }]
@@ -622,6 +626,12 @@ const OPERATOR_CATALOG = {
         operator: "GROK",
         defaultName: t("studio.operator.grok", "Grok"),
         runnableInRuntime: true,
+        panelId: "grok-config",
+        bindings: [
+            { key: "inputField", id: "grok-input-field" },
+            { key: "outputField", id: "grok-output-field" },
+            { key: "pattern", id: "grok-pattern", preserveWhitespace: true }
+        ],
         defaultConfig: { inputField: "", outputField: "", pattern: "", note: "" },
         extraControls: [
             { key: "onMismatch", initial: "SKIP", options: ["SKIP", "FAIL"], optionLabels: FALLBACK_LABELS },
@@ -646,6 +656,13 @@ const OPERATOR_CATALOG = {
         operator: "EVAL",
         defaultName: t("studio.operator.eval", "Field calculation"),
         runnableInRuntime: true,
+        panelId: "eval-config",
+        bindings: [
+            { key: "targetField", id: "eval-target-field" },
+            { key: "expression", id: "eval-expression" },
+            { key: "outputMode", id: "eval-output-mode" },
+            { key: "errorStrategy", id: "eval-error-strategy" }
+        ],
         defaultConfig: { targetField: "", expression: "", outputMode: "OVERWRITE", errorStrategy: "KEEP_ORIGINAL", note: "" }
     },
     deduplicate: {
@@ -726,6 +743,13 @@ const OPERATOR_CATALOG = {
         operator: "FLATTEN",
         defaultName: t("studio.operator.flatten", "Flatten"),
         runnableInRuntime: true,
+        panelId: "flatten-config",
+        bindings: [
+            { key: "sourceField", id: "flatten-source-field" },
+            { key: "targetPrefix", id: "flatten-target-prefix" },
+            { key: "delimiter", id: "flatten-delimiter", preserveWhitespace: true },
+            { key: "removeSourceField", id: "flatten-remove-source-field" }
+        ],
         defaultConfig: { sourceField: "", targetPrefix: "", delimiter: "_", removeSourceField: false, note: "" }
     },
     explode: {
@@ -733,6 +757,12 @@ const OPERATOR_CATALOG = {
         operator: "EXPLODE",
         defaultName: t("studio.operator.explode", "Explode"),
         runnableInRuntime: true,
+        panelId: "explode-config",
+        bindings: [
+            { key: "sourceField", id: "explode-source-field" },
+            { key: "targetField", id: "explode-target-field" },
+            { key: "keepEmpty", id: "explode-keep-empty" }
+        ],
         defaultConfig: { sourceField: "", targetField: "", keepEmpty: false, note: "" }
     },
     dataQuality: {
@@ -1061,7 +1091,7 @@ const CATALOG_BY_OPERATOR = new Map();
 // Apply optional inspector defaults to both new nodes and definitions saved before the controls existed.
 for (const entry of Object.values(OPERATOR_CATALOG)) {
     CATALOG_BY_OPERATOR.set(entry.operator, entry);
-    for (const control of entry.extraControls ?? []) {
+    for (const control of entry.controls ?? entry.extraControls ?? []) {
         if (control.initial !== undefined) entry.defaultConfig[control.key] = control.initial;
     }
 }

@@ -71,6 +71,42 @@ function bindSegmentedControls() {
     });
 }
 
+// Template-backed controls keep their labels, help text and segmented selectors.
+function fillTemplateControls({ operator, config }) {
+    const entry = catalogEntryForOperator(operator);
+    if (!entry?.bindings) return;
+    byId(entry.panelId)?.classList.remove("hidden");
+    for (const { key, id } of entry.bindings) {
+        const input = byId(id);
+        if (!input) continue;
+        if (input.type === "checkbox") {
+            input.checked = Boolean(config[key]);
+        } else {
+            input.value = config[key] || entry.defaultConfig[key];
+            if (input.tagName === "SELECT") refreshStudioSelectValue(id);
+        }
+    }
+}
+
+function readTemplateControls({ operator, config }) {
+    const entry = catalogEntryForOperator(operator);
+    for (const { key, id, preserveWhitespace } of entry?.bindings ?? []) {
+        const input = byId(id);
+        if (!input) continue;
+        if (input.type === "checkbox") {
+            config[key] = input.checked;
+        } else {
+            const value = preserveWhitespace ? input.value : input.value.trim();
+            config[key] = value || entry.defaultConfig[key];
+        }
+    }
+}
+
+function isControlVisible(control, config) {
+    return (!control.visible || control.visible(config))
+        && (!control.operations || control.operations.includes(config.operation));
+}
+
 function renderConnectorControls(node, panelId) {
     const entry = catalogEntryForOperator(node.operator);
     const controls = entry?.controls ?? entry?.extraControls;
@@ -146,8 +182,7 @@ function renderOperatorControls(node, controls, panelId) {
         parent.append(label);
     }
     for (const control of controls) {
-        if (control.visible && !control.visible(node.config)) continue;
-        if (control.operations && !control.operations.includes(node.config.operation)) continue;
+        if (!isControlVisible(control, node.config)) continue;
         if (node.operator === "SPLIT" && control.key === "targetField") {
             const label = document.createElement("label");
             label.className = "block sc-form-label";
@@ -185,7 +220,7 @@ function renderOperatorControls(node, controls, panelId) {
             const card = document.createElement("div");
             card.className = "studio-repeatable-card space-y-2";
             for (const column of columns) {
-                if (!column.visible || column.visible(row)) field(card, row, column);
+                if (isControlVisible(column, row)) field(card, row, column);
             }
             const actions = document.createElement("div");
             actions.className = "flex flex-wrap gap-2";

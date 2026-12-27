@@ -408,14 +408,6 @@ function syncSelectedNodeConfigFromInspector() {
                 selectedNode.config.format = byId("serialize-format")?.value || "JSON";
                 selectedNode.config.delimiter = byId("serialize-delimiter")?.value || ",";
                 break;
-            case "FILTER":
-                selectedNode.config.condition = byId("filter-condition")?.value?.trim?.() || "";
-                break;
-            case "GROK":
-                selectedNode.config.inputField = byId("grok-input-field")?.value?.trim?.() || "";
-                selectedNode.config.outputField = byId("grok-output-field")?.value?.trim?.() || "";
-                selectedNode.config.pattern = byId("grok-pattern")?.value || "";
-                break;
             case "CAST":
                 selectedNode.config.inputField = byId("cast-input-field")?.value?.trim?.() || "";
                 selectedNode.config.outputMode = byId("cast-output-mode")?.value || "OVERWRITE";
@@ -424,12 +416,6 @@ function syncSelectedNodeConfigFromInspector() {
                         selectedNode.config.outputMode,
                         byId("cast-output-field")?.value?.trim?.() || "");
                 selectedNode.config.targetType = byId("cast-target-type")?.value || "STRING";
-                break;
-            case "EVAL":
-                selectedNode.config.targetField = byId("eval-target-field")?.value?.trim?.() || "";
-                selectedNode.config.expression = byId("eval-expression")?.value?.trim?.() || "";
-                selectedNode.config.outputMode = byId("eval-output-mode")?.value || "OVERWRITE";
-                selectedNode.config.errorStrategy = byId("eval-error-strategy")?.value || "KEEP_ORIGINAL";
                 break;
             case "DEDUPLICATE":
                 selectedNode.config.keyFields = splitTopics(byId("deduplicate-key-fields")?.value || "");
@@ -470,17 +456,6 @@ function syncSelectedNodeConfigFromInspector() {
                 selectedNode.config.windowAfter = Number(byId("stream-join-window-after")?.value || 60);
                 selectedNode.config.watermarkDelay = Number(byId("stream-join-watermark-delay")?.value || 30);
                 selectedNode.config.lateDataStrategy = byId("stream-join-late-data-strategy")?.value || "DROP";
-                break;
-            case "FLATTEN":
-                selectedNode.config.sourceField = byId("flatten-source-field")?.value?.trim?.() || "";
-                selectedNode.config.targetPrefix = byId("flatten-target-prefix")?.value?.trim?.() || "";
-                selectedNode.config.delimiter = byId("flatten-delimiter")?.value || "_";
-                selectedNode.config.removeSourceField = Boolean(byId("flatten-remove-source-field")?.checked);
-                break;
-            case "EXPLODE":
-                selectedNode.config.sourceField = byId("explode-source-field")?.value?.trim?.() || "";
-                selectedNode.config.targetField = byId("explode-target-field")?.value?.trim?.() || "";
-                selectedNode.config.keepEmpty = Boolean(byId("explode-keep-empty")?.checked);
                 break;
             case "DATA_QUALITY":
                 selectedNode.config.mode = byId("data-quality-mode")?.value || "DIRTY_PORT";
@@ -563,6 +538,7 @@ function syncSelectedNodeConfigFromInspector() {
                 selectedNode.config.errorStrategy = byId("custom-code-error-strategy")?.value || "KEEP_ORIGINAL";
                 break;
             default:
+                readTemplateControls(selectedNode);
                 break;
         }
         selectedNode.config.note = byId("transform-note")?.value?.trim?.() || "";
@@ -1052,24 +1028,6 @@ function fillInspectorFromSelectedNode() {
                 }
                 updateSerializeFormatUI(selectedNode.config.format || "JSON");
                 break;
-            case "FILTER":
-                byId("filter-config")?.classList.remove("hidden");
-                if (byId("filter-condition")) {
-                    byId("filter-condition").value = selectedNode.config.condition || "";
-                }
-                break;
-            case "GROK":
-                byId("grok-config")?.classList.remove("hidden");
-                if (byId("grok-input-field")) {
-                    byId("grok-input-field").value = selectedNode.config.inputField || "";
-                }
-                if (byId("grok-output-field")) {
-                    byId("grok-output-field").value = selectedNode.config.outputField || "";
-                }
-                if (byId("grok-pattern")) {
-                    byId("grok-pattern").value = selectedNode.config.pattern || "";
-                }
-                break;
             case "CAST":
                 byId("cast-config")?.classList.remove("hidden");
                 if (byId("cast-input-field")) {
@@ -1090,23 +1048,6 @@ function fillInspectorFromSelectedNode() {
                     refreshStudioSelectValue("cast-target-type");
                 }
                 updateCastOutputModeUI(castOutputMode);
-                break;
-            case "EVAL":
-                byId("eval-config")?.classList.remove("hidden");
-                if (byId("eval-target-field")) {
-                    byId("eval-target-field").value = selectedNode.config.targetField || "";
-                }
-                if (byId("eval-expression")) {
-                    byId("eval-expression").value = selectedNode.config.expression || "";
-                }
-                if (byId("eval-output-mode")) {
-                    byId("eval-output-mode").value = selectedNode.config.outputMode || "OVERWRITE";
-                    refreshStudioSelectValue("eval-output-mode");
-                }
-                if (byId("eval-error-strategy")) {
-                    byId("eval-error-strategy").value = selectedNode.config.errorStrategy || "KEEP_ORIGINAL";
-                    refreshStudioSelectValue("eval-error-strategy");
-                }
                 break;
             case "DEDUPLICATE":
                 byId("deduplicate-config")?.classList.remove("hidden");
@@ -1225,33 +1166,6 @@ function fillInspectorFromSelectedNode() {
                     byId("stream-join-late-data-strategy").value = selectedNode.config.lateDataStrategy || "DROP";
                 }
                 updateStreamJoinConfigUI(selectedNode.config.joinType || "LEFT", selectedNode.config.timeMode || "PROCESSING_TIME");
-                break;
-            case "FLATTEN":
-                byId("flatten-config")?.classList.remove("hidden");
-                if (byId("flatten-source-field")) {
-                    byId("flatten-source-field").value = selectedNode.config.sourceField || "";
-                }
-                if (byId("flatten-target-prefix")) {
-                    byId("flatten-target-prefix").value = selectedNode.config.targetPrefix || "";
-                }
-                if (byId("flatten-delimiter")) {
-                    byId("flatten-delimiter").value = selectedNode.config.delimiter || "_";
-                }
-                if (byId("flatten-remove-source-field")) {
-                    byId("flatten-remove-source-field").checked = Boolean(selectedNode.config.removeSourceField);
-                }
-                break;
-            case "EXPLODE":
-                byId("explode-config")?.classList.remove("hidden");
-                if (byId("explode-source-field")) {
-                    byId("explode-source-field").value = selectedNode.config.sourceField || "";
-                }
-                if (byId("explode-target-field")) {
-                    byId("explode-target-field").value = selectedNode.config.targetField || "";
-                }
-                if (byId("explode-keep-empty")) {
-                    byId("explode-keep-empty").checked = Boolean(selectedNode.config.keepEmpty);
-                }
                 break;
             case "DATA_QUALITY":
                 byId("data-quality-config")?.classList.remove("hidden");
@@ -1393,6 +1307,7 @@ function fillInspectorFromSelectedNode() {
                 }
                 break;
             default:
+                fillTemplateControls(selectedNode);
                 break;
         }
 
@@ -1682,6 +1597,7 @@ function bindInspectorInputs() {
     }
 
     [
+        ...Object.values(OPERATOR_CATALOG).flatMap(entry => (entry.bindings ?? []).map(binding => binding.id)),
         "node-display-name",
         "source-bootstrap-servers",
         "source-topics",
@@ -1791,18 +1707,10 @@ function bindInspectorInputs() {
         "serialize-target-field",
         "serialize-format",
         "serialize-delimiter",
-        "filter-condition",
-        "grok-input-field",
-        "grok-output-field",
-        "grok-pattern",
         "cast-input-field",
         "cast-output-mode",
         "cast-output-field",
         "cast-target-type",
-        "eval-target-field",
-        "eval-expression",
-        "eval-output-mode",
-        "eval-error-strategy",
         "deduplicate-key-fields",
         "deduplicate-time-mode",
         "deduplicate-ttl-seconds",
@@ -1835,13 +1743,6 @@ function bindInspectorInputs() {
         "stream-join-window-after",
         "stream-join-watermark-delay",
         "stream-join-late-data-strategy",
-        "flatten-source-field",
-        "flatten-target-prefix",
-        "flatten-delimiter",
-        "flatten-remove-source-field",
-        "explode-source-field",
-        "explode-target-field",
-        "explode-keep-empty",
         "data-quality-mode",
         "data-quality-error-field",
         "data-quality-rule-list",

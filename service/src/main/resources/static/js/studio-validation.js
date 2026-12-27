@@ -582,7 +582,7 @@ function validateSaveDefinition(definition) {
         const { operator, config, name } = node;
         const entry = catalogEntryForOperator(operator);
         for (const control of entry?.controls ?? entry?.extraControls ?? []) {
-            if (control.min == null || (control.visible && !control.visible(config))) continue;
+            if (control.min == null || !isControlVisible(control, config)) continue;
             const value = config[control.key];
             if (control.optional && value == null) continue;
             const max = control.max ?? 2147483647;
