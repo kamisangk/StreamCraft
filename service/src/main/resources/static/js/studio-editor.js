@@ -237,6 +237,8 @@ const OPERATOR_CATALOG = {
             hostname: "localhost", port: 3306, username: "", password: "", database: "", table: "",
             serverId: "5401-5404", serverTimeZone: "UTC", startupMode: "INITIAL", startupFile: "",
             startupPosition: 4, startupTimestampMillis: null, splitSize: 8096, fetchSize: 1024,
+            connectTimeoutMillis: 30000, connectMaxRetries: 3, connectionPoolSize: 20, heartbeatIntervalMillis: 30000,
+            chunkKeyColumn: "", includeSchemaChanges: false, includeOperations: ["r", "c", "u", "d"], outputMode: "ENVELOPE",
             sampleData: ['{"op":"c","before":null,"after":{"id":7},"database":"sales","table":"orders","ts_ms":1715000000456}']
         },
         controls: [
@@ -247,7 +249,12 @@ const OPERATOR_CATALOG = {
             { key: "startupFile", visible: config => config.startupMode === "SPECIFIC" },
             { key: "startupPosition", type: "number", visible: config => config.startupMode === "SPECIFIC" },
             { key: "startupTimestampMillis", type: "number", visible: config => config.startupMode === "TIMESTAMP" },
-            { key: "splitSize", type: "number" }, { key: "fetchSize", type: "number" }
+            { key: "splitSize", type: "number" }, { key: "fetchSize", type: "number" },
+            { key: "chunkKeyColumn" }, { key: "connectTimeoutMillis", type: "number", min: 250 },
+            { key: "connectMaxRetries", type: "number", min: 1 }, { key: "connectionPoolSize", type: "number", min: 2 },
+            { key: "heartbeatIntervalMillis", type: "number", min: 0 },
+            { key: "includeSchemaChanges", type: "checkbox" }, { key: "includeOperations", type: "list" },
+            { key: "outputMode", options: ["ENVELOPE", "ROW"], optionLabels: { ENVELOPE: "cdcEnvelope", ROW: "cdcRow" } }
         ]
     },
     mysqlSource: {
@@ -2873,6 +2880,7 @@ function renderOperatorControls(node, controls, panelId) {
         const multiline = type === "jsonText" || type === "sql";
         const input = document.createElement(options ? "select" : multiline ? "textarea" : "input");
         input.dataset.field = key;
+        if (control.min != null) input.min = control.min;
         if (options) {
             for (const option of options) {
                 const optionLabel = control.optionLabels?.[option];
@@ -5929,6 +5937,20 @@ function validateSaveDefinition(definition) {
     }
 
     for (const { operator, config, name } of definition.nodes) {
+        const entry = catalogEntryForOperator(operator);
+        for (const control of entry?.controls ?? []) {
+            if (control.min == null || (control.visible && !control.visible(config))) continue;
+            const value = config[control.key];
+            if (!Number.isInteger(value) || value < control.min || value > 2147483647) {
+                return { ok: false, message: t("studio.validation.integerRange", "{0}: {1} must be an integer from {2} to 2147483647.",
+                    [name, t(`studio.record.${control.label ?? control.key}`, control.key), control.min]) };
+            }
+        }
+        if (operator === "MYSQL_CDC_SOURCE" && (!config.includeOperations?.length
+                || config.includeOperations.some(op => !/^[rcud]$/i.test(op)))) {
+            return { ok: false, message: t("pipeline.validation.mysqlCdcSource.invalidField",
+                "MySQL CDC Source config {0} is invalid.", ["includeOperations"]) };
+        }
         if (["JDBC_SOURCE", "ELASTICSEARCH_SOURCE", "INFLUXDB_SOURCE"].includes(operator)) {
             const count = Number(config.splitCount ?? 1);
             if (!Number.isInteger(count) || count < 1 || count > 2147483647) {

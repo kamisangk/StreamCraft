@@ -4,12 +4,14 @@ import com.streamcraft.core.model.DataEntity;
 import com.streamcraft.core.model.PipelineNode;
 import com.streamcraft.shared.mysqlcdc.MysqlCdcSourceConfig;
 import com.streamcraft.shared.mysqlcdc.MysqlCdcSourceConfigParser;
+import java.time.Duration;
 import java.util.regex.Pattern;
 import org.apache.flink.api.common.eventtime.WatermarkStrategy;
 import org.apache.flink.cdc.connectors.mysql.source.MySqlSource;
 import org.apache.flink.cdc.connectors.mysql.table.StartupOptions;
 import org.apache.flink.streaming.api.datastream.DataStream;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
+import org.apache.flink.table.catalog.ObjectPath;
 
 public class MysqlCdcSourceFactory {
 
@@ -22,7 +24,7 @@ public class MysqlCdcSourceFactory {
 
     static MySqlSource<DataEntity> buildSource(MysqlCdcSourceConfig config) {
         // Debezium interprets database and qualified table filters as regular expressions.
-        return MySqlSource.<DataEntity>builder()
+        var builder = MySqlSource.<DataEntity>builder()
                 .hostname(config.hostname())
                 .port(config.port())
                 .username(config.username())
@@ -34,8 +36,17 @@ public class MysqlCdcSourceFactory {
                 .splitSize(config.splitSize())
                 .fetchSize(config.fetchSize())
                 .startupOptions(startupOptions(config))
-                .deserializer(new MysqlCdcDeserializationSchema())
-                .build();
+                .connectTimeout(Duration.ofMillis(config.connectTimeoutMillis()))
+                .connectMaxRetries(config.connectMaxRetries())
+                .connectionPoolSize(config.connectionPoolSize())
+                .heartbeatInterval(Duration.ofMillis(config.heartbeatIntervalMillis()))
+                .includeSchemaChanges(config.includeSchemaChanges())
+                .deserializer(new MysqlCdcDeserializationSchema(config.includeOperations(), config.outputMode(),
+                        config.includeSchemaChanges()));
+        if (!config.chunkKeyColumn().isEmpty()) {
+            builder.chunkKeyColumn(new ObjectPath(config.database(), config.table()), config.chunkKeyColumn());
+        }
+        return builder.build();
     }
 
     private static StartupOptions startupOptions(MysqlCdcSourceConfig config) {

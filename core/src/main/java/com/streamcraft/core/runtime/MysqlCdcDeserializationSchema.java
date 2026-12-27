@@ -2,6 +2,8 @@ package com.streamcraft.core.runtime;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.streamcraft.core.model.DataEntity;
+import com.streamcraft.shared.mysqlcdc.MysqlCdcSourceConfig;
+import com.streamcraft.shared.mysqlcdc.MysqlCdcSourceConfig.OutputMode;
 import java.nio.ByteBuffer;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -16,19 +18,54 @@ import org.apache.flink.util.Collector;
 
 final class MysqlCdcDeserializationSchema implements DebeziumDeserializationSchema<DataEntity> {
     private static final ObjectMapper MAPPER = new ObjectMapper();
-    private static final Set<String> ROW_OPERATIONS = Set.of("r", "c", "u", "d");
+    private final Set<String> operations;
+    private final OutputMode outputMode;
+    private final boolean includeSchemaChanges;
+
+    MysqlCdcDeserializationSchema() {
+        this(MysqlCdcSourceConfig.ROW_OPERATIONS, OutputMode.ENVELOPE, false);
+    }
+
+    MysqlCdcDeserializationSchema(Set<String> operations, OutputMode outputMode, boolean includeSchemaChanges) {
+        this.operations = operations;
+        this.outputMode = outputMode;
+        this.includeSchemaChanges = includeSchemaChanges;
+    }
 
     @Override
     public void deserialize(SourceRecord record, Collector<DataEntity> out) throws Exception {
-        if (!(record.value() instanceof Struct envelope) || envelope.schema().field("op") == null) {
+        if (!(record.value() instanceof Struct envelope)) {
+            return;
+        }
+        if (envelope.schema().field("op") == null) {
+            if (includeSchemaChanges && envelope.schema().field("historyRecord") != null) {
+                Struct source = envelope.getStruct("source");
+                long timestamp = eventTime(source, envelope);
+                var history = MAPPER.readTree(envelope.getString("historyRecord"));
+                Map<String, Object> fields = new LinkedHashMap<>();
+                fields.put("op", "ddl");
+                fields.put("database", history.path("databaseName").asText(source.getString("db")));
+                fields.put("table", source.getString("table"));
+                fields.put("ddl", history.path("ddl").asText());
+                fields.put("ts_ms", timestamp);
+                out.collect(new DataEntity(UUID.randomUUID().toString(), timestamp, fields, Map.of()));
+            }
             return;
         }
         String op = envelope.getString("op");
-        if (op == null || !ROW_OPERATIONS.contains(op)) {
+        if (op == null || !operations.contains(op)) {
             return;
         }
         Struct source = envelope.getStruct("source");
         long timestamp = eventTime(source, envelope);
+        String id = record.key() == null ? UUID.randomUUID().toString() : MAPPER.writeValueAsString(value(record.key()));
+        if (outputMode == OutputMode.ROW) {
+            Struct image = envelope.getStruct("d".equals(op) ? "before" : "after");
+            if (image != null) {
+                out.collect(new DataEntity(id, timestamp, row(image), Map.of("op", op)));
+            }
+            return;
+        }
         Map<String, Object> fields = new LinkedHashMap<>();
         fields.put("before", value(envelope.get("before")));
         fields.put("after", value(envelope.get("after")));
@@ -36,26 +73,29 @@ final class MysqlCdcDeserializationSchema implements DebeziumDeserializationSche
         fields.put("database", source.getString("db"));
         fields.put("table", source.getString("table"));
         fields.put("ts_ms", timestamp);
-        String id = record.key() == null ? UUID.randomUUID().toString() : MAPPER.writeValueAsString(value(record.key()));
         out.collect(new DataEntity(id, timestamp, fields, Map.of()));
     }
 
     private static long eventTime(Struct source, Struct envelope) {
         Long timestamp = source.getInt64("ts_ms");
         // Incremental snapshot records can have a zero source timestamp.
-        if (timestamp == null || timestamp == 0) {
+        if ((timestamp == null || timestamp == 0) && envelope.schema().field("ts_ms") != null) {
             timestamp = envelope.getInt64("ts_ms");
         }
         return timestamp == null ? System.currentTimeMillis() : timestamp;
     }
 
+    private static Map<String, Object> row(Struct struct) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        for (Field field : struct.schema().fields()) {
+            row.put(field.name(), value(struct.getWithoutDefault(field.name())));
+        }
+        return row;
+    }
+
     private static Object value(Object raw) {
         if (raw instanceof Struct struct) {
-            Map<String, Object> row = new LinkedHashMap<>();
-            for (Field field : struct.schema().fields()) {
-                row.put(field.name(), value(struct.getWithoutDefault(field.name())));
-            }
-            return row;
+            return row(struct);
         }
         if (raw instanceof ByteBuffer buffer) {
             byte[] bytes = new byte[buffer.remaining()];

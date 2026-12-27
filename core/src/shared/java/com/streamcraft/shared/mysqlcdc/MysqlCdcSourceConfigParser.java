@@ -5,7 +5,9 @@ import com.fasterxml.jackson.databind.node.MissingNode;
 import com.streamcraft.shared.mysqlcdc.MysqlCdcSourceConfig.StartupMode;
 import java.time.DateTimeException;
 import java.time.ZoneId;
+import java.util.HashSet;
 import java.util.Locale;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 
@@ -69,8 +71,46 @@ public final class MysqlCdcSourceConfigParser {
         }
         int splitSize = (int) number("splitSize", 8096, 2, Integer.MAX_VALUE);
         int fetchSize = (int) number("fetchSize", 1024, 1, Integer.MAX_VALUE);
+        String chunkKey = config.path("chunkKeyColumn").asText("").trim();
+        if (config.hasNonNull("chunkKeyColumn") && (!config.get("chunkKeyColumn").isTextual()
+                || !chunkKey.isEmpty() && !IDENTIFIER.matcher(chunkKey).matches())) {
+            throw invalid("chunkKeyColumn");
+        }
+        if (config.hasNonNull("includeSchemaChanges") && !config.get("includeSchemaChanges").isBoolean()) {
+            throw invalid("includeSchemaChanges");
+        }
+        MysqlCdcSourceConfig.OutputMode outputMode;
+        try {
+            outputMode = MysqlCdcSourceConfig.OutputMode.valueOf(text("outputMode", "ENVELOPE").toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            throw invalid("outputMode");
+        }
         return new MysqlCdcSourceConfig(hostname, port, username, password, database, table, serverId,
-                serverIdCount, timeZone, startupMode, file, position, timestamp, splitSize, fetchSize);
+                serverIdCount, timeZone, startupMode, file, position, timestamp, splitSize, fetchSize,
+                (int) number("connectTimeoutMillis", 30000, 250, Integer.MAX_VALUE),
+                (int) number("connectMaxRetries", 3, 1, Integer.MAX_VALUE),
+                (int) number("connectionPoolSize", 20, 2, Integer.MAX_VALUE),
+                (int) number("heartbeatIntervalMillis", 30000, 0, Integer.MAX_VALUE),
+                chunkKey, config.path("includeSchemaChanges").asBoolean(false), operations(), outputMode);
+    }
+
+    private Set<String> operations() {
+        if (!config.hasNonNull("includeOperations")) {
+            return MysqlCdcSourceConfig.ROW_OPERATIONS;
+        }
+        JsonNode operations = config.get("includeOperations");
+        if (!operations.isArray() || operations.isEmpty()) {
+            throw invalid("includeOperations");
+        }
+        Set<String> result = new HashSet<>();
+        for (JsonNode operation : operations) {
+            String code = operation.asText().trim().toLowerCase(Locale.ROOT);
+            if (!MysqlCdcSourceConfig.ROW_OPERATIONS.contains(code)) {
+                throw invalid("includeOperations");
+            }
+            result.add(code);
+        }
+        return Set.copyOf(result);
     }
 
     private int serverIdCount(String serverId) {

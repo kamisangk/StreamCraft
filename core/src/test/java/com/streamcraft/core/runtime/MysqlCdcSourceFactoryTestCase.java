@@ -13,6 +13,7 @@ import com.streamcraft.core.model.PipelineNodeType;
 import com.streamcraft.core.model.PipelineOperator;
 import com.streamcraft.shared.mysqlcdc.MysqlCdcSourceConfigParser;
 import io.debezium.relational.TableId;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import org.apache.flink.api.connector.source.Boundedness;
@@ -23,6 +24,7 @@ import org.apache.flink.cdc.connectors.mysql.source.split.MySqlBinlogSplit;
 import org.apache.flink.cdc.connectors.mysql.source.split.MySqlSnapshotSplit;
 import org.apache.flink.cdc.connectors.mysql.table.StartupOptions;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
+import org.apache.flink.table.catalog.ObjectPath;
 import org.apache.flink.table.types.logical.BigIntType;
 import org.apache.flink.table.types.logical.RowType;
 import org.apache.flink.util.InstantiationUtil;
@@ -47,6 +49,20 @@ class MysqlCdcSourceFactoryTestCase {
         assertEquals(500, actual.getSplitSize());
         assertEquals(128, actual.getFetchSize());
         assertEquals(StartupOptions.initial(), actual.getStartupOptions());
+    }
+
+    @Test
+    void passesConnectionAndSnapshotSettingsToFlink() throws Exception {
+        config.put("connectTimeoutMillis", 750).put("connectMaxRetries", 5).put("connectionPoolSize", 8)
+                .put("heartbeatIntervalMillis", 0).put("chunkKeyColumn", "order_id")
+                .put("includeSchemaChanges", true).put("outputMode", "row").putArray("includeOperations").add("U");
+        var actual = InstantiationUtil.clone(source()).getConfigFactory().createConfig(0);
+        assertEquals(Duration.ofMillis(750), actual.getConnectTimeout());
+        assertEquals(5, actual.getConnectMaxRetries());
+        assertEquals(8, actual.getConnectionPoolSize());
+        assertEquals("0", actual.getDbzProperties().getProperty("heartbeat.interval.ms"));
+        assertEquals("order_id", actual.getChunkKeyColumns().get(new ObjectPath("sales", "order$items")));
+        assertTrue(actual.isIncludeSchemaChanges());
     }
 
     @Test
@@ -110,6 +126,15 @@ class MysqlCdcSourceFactoryTestCase {
         assertInvalid(config.deepCopy().put("splitSize", 1), "splitSize");
         assertInvalid(config.deepCopy().put("fetchSize", 1.5), "fetchSize");
         assertInvalid(config.deepCopy().put("serverTimeZone", "bad-zone"), "serverTimeZone");
+        assertInvalid(config.deepCopy().put("connectTimeoutMillis", 249), "connectTimeoutMillis");
+        assertInvalid(config.deepCopy().put("connectMaxRetries", 0), "connectMaxRetries");
+        assertInvalid(config.deepCopy().put("connectionPoolSize", 1), "connectionPoolSize");
+        assertInvalid(config.deepCopy().put("heartbeatIntervalMillis", -1), "heartbeatIntervalMillis");
+        assertInvalid(config.deepCopy().put("chunkKeyColumn", "a,b"), "chunkKeyColumn");
+        assertInvalid(config.deepCopy().put("outputMode", "invalid"), "outputMode");
+        assertInvalid(config.deepCopy().put("includeSchemaChanges", "true"), "includeSchemaChanges");
+        config.putArray("includeOperations").add("x");
+        assertInvalid(config, "includeOperations");
     }
 
     private static void assertInvalid(ObjectNode bad, String field) {
