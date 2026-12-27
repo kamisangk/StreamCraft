@@ -40,6 +40,8 @@ import com.streamcraft.shared.transforms.SqlTransformConfig;
 import com.streamcraft.shared.transforms.MetadataConfig;
 import com.streamcraft.shared.transforms.FieldMapperConfig;
 import com.streamcraft.shared.transforms.JsonPathConfig;
+import com.streamcraft.shared.transforms.PutConfig;
+import com.streamcraft.shared.transforms.RenameConfig;
 import com.streamcraft.shared.transforms.RegexExtractConfig;
 import com.streamcraft.shared.transforms.RegexReplaceConfig;
 import com.streamcraft.shared.transforms.StringProcessConfig;
@@ -102,7 +104,11 @@ public final class PipelineNodeConfigValidationSupport {
                     pathText(safeConfig, "condition"), "Filter condition");
             case "GROK" -> validateGrok(safeConfig, error);
             case "CAST" -> validateCast(safeConfig, error);
-            case "RENAME" -> validateRename(safeConfig, error);
+            case "PUT" -> validateParsedConfig(operator, config, error, PutConfig::parse);
+            case "RENAME" -> {
+                validateRename(safeConfig, error);
+                validateParsedConfig(operator, config, error, RenameConfig::parse);
+            }
             case "EVAL" -> EvalConfigParser.parseValidated(safeConfig, validationError -> error.apply(adapt(validationError)));
             case "AGGREGATE" -> AggregateConfigParser.parseValidated(
                     safeConfig, validationError -> error.apply(adapt(validationError)));

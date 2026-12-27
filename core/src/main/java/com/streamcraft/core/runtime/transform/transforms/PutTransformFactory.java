@@ -5,6 +5,7 @@ import com.streamcraft.core.model.PipelineNode;
 import com.streamcraft.core.runtime.transform.TransformFactory;
 import com.streamcraft.core.runtime.transform.TransformOutputs;
 import com.streamcraft.shared.fields.FieldPathSupport;
+import com.streamcraft.shared.transforms.PutConfig;
 import java.util.Objects;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -16,12 +17,13 @@ public class PutTransformFactory implements TransformFactory {
 
     @Override
     public TransformOutputs apply(DataStream<DataEntity> input, PipelineNode node) {
-        String field = node.config().path("field").asText();
-        String value = node.config().path("value").asText();
+        PutConfig config = PutConfig.parse(node.config());
+        return TransformOutputs.single(input.map(entity -> put(entity, config)).name(node.name()));
+    }
 
-        return TransformOutputs.single(
-                input.map(entity -> entity.withField(field, resolveValue(entity, value)))
-                        .name(node.name()));
+    static DataEntity put(DataEntity entity, PutConfig config) {
+        if (!config.overwrite() && FieldPathSupport.wouldOverwrite(entity.fields(), config.field())) return entity;
+        return entity.withField(config.field(), config.convert(resolveValue(entity, config.value())));
     }
 
     static Object resolveValue(DataEntity entity, String value) {

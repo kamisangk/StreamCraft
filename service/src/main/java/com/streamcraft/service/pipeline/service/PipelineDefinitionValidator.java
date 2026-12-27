@@ -160,9 +160,6 @@ public class PipelineDefinitionValidator {
     }
 
     private void validateRuntimeTransformConfig(String operator, JsonNode config) {
-        if ("RENAME".equals(operator)) {
-            return;
-        }
         PipelineNodeConfigValidationSupport.validateTransformConfig(
                 operator,
                 config,
@@ -173,7 +170,9 @@ public class PipelineDefinitionValidator {
         for (JsonNode node : nodeById.values()) {
             if (TRANSFORM_TYPE.equals(node.path("type").asText(null))) {
                 String operator = node.path("operator").asText(null);
-                if ("AGGREGATE".equals(operator)
+                if ("PUT".equals(operator)
+                        || "RENAME".equals(operator)
+                        || "AGGREGATE".equals(operator)
                         || "DEDUPLICATE".equals(operator)
                         || "LOOKUP_ENRICH".equals(operator)
                         || "LOOKUP_JOIN".equals(operator)

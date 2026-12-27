@@ -601,7 +601,12 @@ const OPERATOR_CATALOG = {
         operator: "PUT",
         defaultName: t("studio.operator.put", "Put"),
         runnableInRuntime: true,
-        defaultConfig: { field: "", valueMode: "LITERAL", value: "", referenceField: "", template: "", note: "" }
+        defaultConfig: { field: "", valueMode: "LITERAL", value: "", referenceField: "", template: "", note: "",
+            valueType: "AUTO", overwrite: true },
+        extraControls: [
+            { key: "valueType", options: ["AUTO", "STRING", "NUMBER", "BOOLEAN", "JSON"] },
+            { key: "overwrite", type: "checkbox" }
+        ]
     },
     prune: {
         type: "TRANSFORMER",
@@ -615,7 +620,10 @@ const OPERATOR_CATALOG = {
         operator: "RENAME",
         defaultName: t("studio.operator.rename", "Field mapping"),
         runnableInRuntime: true,
-        defaultConfig: { mapping: {}, note: "" }
+        defaultConfig: { mapping: {}, note: "", ignoreMissingField: true, overwrite: true },
+        extraControls: [
+            { key: "ignoreMissingField", type: "checkbox" }, { key: "overwrite", type: "checkbox" }
+        ]
     },
     deserialize: {
         type: "TRANSFORMER",
@@ -3830,10 +3838,7 @@ function fillInspectorFromSelectedNode() {
             element.classList.add("hidden");
         });
 
-        const schema = catalogEntryForOperator(selectedNode.operator);
-        if (schema?.controls) {
-            renderOperatorControls(selectedNode, schema.controls, "record-transform-config");
-        }
+        renderConnectorControls(selectedNode, "record-transform-config");
         switch (selectedNode.operator) {
             case "PUT":
                 byId("put-config")?.classList.remove("hidden");
@@ -5353,6 +5358,11 @@ function normalizeNode(node) {
         config.writeMode = String(node.config?.writeMode ?? "").trim().toUpperCase() || (config.enableUpsert ? "UPSERT" : "INSERT");
         if ("enableUpsert" in config) config.enableUpsert = config.writeMode === "UPSERT";
     }
+    if (node.operator === "PUT") {
+        const config = normalizedNode.config;
+        if (typeof config.value !== "string") config.value = JSON.stringify(config.value);
+        if (!node.config?.valueMode) config.valueMode = inferPutValueMode(config.value);
+    }
     if (node.operator === "SPLIT" && Array.isArray(node.config?.targetFields)) {
         delete normalizedNode.config.targetField;
     }
@@ -6105,6 +6115,15 @@ function validateSaveDefinition(definition) {
             if (!Number.isInteger(value) || value < control.min || value > max) {
                 return { ok: false, message: t("studio.validation.integerRange", "{0}: {1} must be an integer from {2} to {3}.",
                     [name, t(`studio.record.${control.label ?? control.key}`, control.key), control.min, max]) };
+            }
+        }
+        if (operator === "PUT" && ["NUMBER", "BOOLEAN", "JSON"].includes(config.valueType)
+                && !String(config.value).includes("${")) {
+            const parsed = parseJsonValue(config.value, undefined);
+            if (parsed === undefined || (config.valueType === "NUMBER" && !Number.isFinite(parsed))
+                    || (config.valueType === "BOOLEAN" && typeof parsed !== "boolean")) {
+                return { ok: false, message: t("studio.validation.putValueType",
+                    "{0}: enter a valid {1} value.", [name, config.valueType]) };
             }
         }
         if (operator === "HTTP_SOURCE" || operator === "HTTP_SINK") {

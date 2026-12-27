@@ -32,6 +32,19 @@ public final class FieldPathSupport {
         return Lookup.found(current);
     }
 
+    /** A nested write also replaces any non-object parent along its path. */
+    public static boolean wouldOverwrite(Map<String, Object> fields, String path) {
+        if (fields.containsKey(path)) return true;
+        if (!path.contains(".")) return false;
+        Object current = fields;
+        for (String key : path.split("\\.", -1)) {
+            if (!(current instanceof Map<?, ?> parent)) return true;
+            if (!parent.containsKey(key)) return false;
+            current = parent.get(key);
+        }
+        return true;
+    }
+
     public static Map<String, Object> withField(Map<String, Object> fields, String path, Object value) {
         Map<String, Object> copy = deepCopy(fields);
         if (path == null || path.isBlank()) {
