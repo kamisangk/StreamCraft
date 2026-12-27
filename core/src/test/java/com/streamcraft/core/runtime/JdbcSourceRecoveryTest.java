@@ -16,6 +16,26 @@ import org.junit.jupiter.api.Test;
 class JdbcSourceRecoveryTest {
 
     @Test
+    void streamsLargeResultInBoundedPagesWithoutSkippingLookahead() throws Exception {
+        var config = new JdbcSourceConfig("jdbc:h2:mem:pages", "org.h2.Driver", "", "",
+                "select X as ID from SYSTEM_RANGE(1,10000) order by X", "", JdbcSourceConfig.ReadMode.FULL,
+                "", JdbcSourceConfig.CursorType.LONG, "", 1000, 10, 0, "ID", "");
+        var split = JdbcSource.splitPlan(config).get(0);
+        try (var fetcher = new JdbcRowFetcher(config)) {
+            long expected = 1;
+            JdbcRowFetcher.Page page;
+            do {
+                page = fetcher.fetch(split);
+                assertEquals(10, page.rows().size());
+                for (var row : page.rows()) {
+                    assertEquals(expected++, row.entity().fields().get("ID"));
+                }
+            } while (!page.finished());
+            assertEquals(10001, expected);
+        }
+    }
+
+    @Test
     void restoresFromLastCompleteGroupWithoutTieBreaker() throws Exception {
         checkRecovery("", "99", List.of(1L, 2L, 3L));
     }
@@ -29,7 +49,7 @@ class JdbcSourceRecoveryTest {
         String url = "jdbc:h2:mem:recovery_" + idField;
         JdbcSourceConfig config = new JdbcSourceConfig(url, "org.h2.Driver", "", "",
                 "select id, ts from events", "", JdbcSourceConfig.ReadMode.INCREMENTAL,
-                "TS", JdbcSourceConfig.CursorType.LONG, "", 1000, 10, 1, idField, "");
+                "TS", JdbcSourceConfig.CursorType.LONG, "", 1000, 2, 1, idField, "");
         SourceReaderContext context = (SourceReaderContext) Proxy.newProxyInstance(
                 SourceReaderContext.class.getClassLoader(), new Class<?>[] {SourceReaderContext.class},
                 (proxy, method, args) -> null);
