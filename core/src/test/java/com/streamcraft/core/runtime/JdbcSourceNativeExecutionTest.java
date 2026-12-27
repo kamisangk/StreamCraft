@@ -43,8 +43,9 @@ class JdbcSourceNativeExecutionTest {
         ReaderOutput<DataEntity> sink = (ReaderOutput<DataEntity>) Proxy.newProxyInstance(
                 ReaderOutput.class.getClassLoader(), new Class<?>[] {ReaderOutput.class},
                 (ignored, method, args) -> { if (method.getName().equals("collect")) output.add((DataEntity) args[0]); return null; });
+        reader.isAvailable().get(5, java.util.concurrent.TimeUnit.SECONDS);
         reader.pollNext(sink);
-        reader.pollNext(sink);
+        reader.close();
         assertEquals(List.of(2L), output.stream().map(value -> value.fields().get("ID")).toList());
     }
 

@@ -38,7 +38,7 @@ final class JdbcRowFetcher implements AutoCloseable {
 
     private final JdbcSourceConfig config;
     private Connection connection;
-    private PreparedStatement statement;
+    private volatile PreparedStatement statement;
     private ResultSet resultSet;
     private ResultSetMetaData metadata;
     private int cursorIndex;
@@ -96,6 +96,9 @@ final class JdbcRowFetcher implements AutoCloseable {
         } else if (config.readMode() == JdbcSourceConfig.ReadMode.INCREMENTAL && state.cursorValue() != null) {
             bindIncrementalParameters(statement, state);
         }
+        if (Thread.currentThread().isInterrupted()) {
+            throw new InterruptedException("JDBC reader closed");
+        }
         resultSet = statement.executeQuery();
         metadata = resultSet.getMetaData();
         cursorIndex = config.readMode() == JdbcSourceConfig.ReadMode.INCREMENTAL
@@ -120,6 +123,17 @@ final class JdbcRowFetcher implements AutoCloseable {
         }
         resultSet = null;
         metadata = null;
+    }
+
+    void cancel() {
+        PreparedStatement active = statement;
+        if (active != null) {
+            try {
+                active.cancel();
+            } catch (SQLException failure) {
+                LOG.debug("JDBC statement cancellation failed during shutdown", failure);
+            }
+        }
     }
 
     @Override
