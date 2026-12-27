@@ -1383,17 +1383,24 @@
                                         <input id="mysql-source-partition-num" type="number" min="1" step="1" class="sc-input">
                                     </div>
                                     <div id="mysql-source-partition-range" class="space-y-4 hidden">
+                                        <div id="jdbc-split-type-wrapper" class="hidden">
+                                            <label for="jdbc-split-type" class="sc-form-label" th:text="#{studio.field.splitType}">Partition column type</label>
+                                            <select id="jdbc-split-type" class="sc-input">
+                                                <option value="LONG">LONG</option>
+                                                <option value="DOUBLE">DOUBLE</option>
+                                            </select>
+                                        </div>
                                         <div>
                                             <label for="mysql-source-partition-column" class="sc-form-label" th:text="#{studio.field.mysqlPartitionColumn}">Partition column</label>
                                             <input id="mysql-source-partition-column" type="text" class="sc-input" placeholder="id">
                                         </div>
                                         <div>
                                             <label for="mysql-source-partition-lower-bound" class="sc-form-label" th:text="#{studio.field.mysqlPartitionLowerBound}">Lower bound (inclusive)</label>
-                                            <input id="mysql-source-partition-lower-bound" type="text" inputmode="numeric" class="sc-input">
+                                            <input id="mysql-source-partition-lower-bound" type="text" inputmode="decimal" class="sc-input">
                                         </div>
                                         <div>
                                             <label for="mysql-source-partition-upper-bound" class="sc-form-label" th:text="#{studio.field.mysqlPartitionUpperBound}">Upper bound (inclusive)</label>
-                                            <input id="mysql-source-partition-upper-bound" type="text" inputmode="numeric" class="sc-input">
+                                            <input id="mysql-source-partition-upper-bound" type="text" inputmode="decimal" class="sc-input">
                                         </div>
                                     </div>
                                 </div>

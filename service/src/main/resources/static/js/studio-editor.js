@@ -122,6 +122,10 @@ const OPERATOR_CATALOG = {
             initialCursorValue: "",
             pollIntervalMillis: 5000,
             fetchSize: 1000,
+            splitCount: 1,
+            splitColumn: "",
+            splitLowerBound: "",
+            splitUpperBound: "",
             maxPolls: 0,
             idField: "",
             timestampField: "",
@@ -2698,8 +2702,9 @@ function updateSourceConfigSections(operator) {
 
 function updateJdbcReadModeUI(readMode) {
     byId("jdbc-incremental-config")?.classList.toggle("hidden", readMode !== "INCREMENTAL");
-    const partitioned = ["MYSQL_SOURCE", "POSTGRESQL_SOURCE"].includes(findNodeById(state.selectedNodeId)?.operator);
-    byId("mysql-source-partitions")?.classList.toggle("hidden", !partitioned || readMode !== "FULL");
+    const jdbc = findNodeById(state.selectedNodeId)?.operator === "JDBC_SOURCE";
+    byId("mysql-source-partitions").classList.toggle("hidden", readMode !== "FULL");
+    byId("jdbc-split-type-wrapper").classList.toggle("hidden", !jdbc);
     byId("mysql-source-partition-range")?.classList.toggle("hidden", Number(byId("mysql-source-partition-num")?.value) <= 1);
 }
 
@@ -2942,12 +2947,14 @@ function syncSelectedNodeConfigFromInspector() {
             selectedNode.config.maxPolls = Number(byId("jdbc-max-polls")?.value || 0);
             selectedNode.config.idField = byId("jdbc-id-field")?.value?.trim?.() || "";
             selectedNode.config.timestampField = byId("jdbc-timestamp-field")?.value?.trim?.() || "";
-            if (["MYSQL_SOURCE", "POSTGRESQL_SOURCE"].includes(selectedNode.operator)) {
-                selectedNode.config.partitionNum = selectedNode.config.readMode === "FULL"
-                    ? Number(byId("mysql-source-partition-num")?.value || 1) : 1;
-                selectedNode.config.partitionColumn = byId("mysql-source-partition-column")?.value.trim() || "";
-                selectedNode.config.partitionLowerBound = byId("mysql-source-partition-lower-bound")?.value.trim() || "";
-                selectedNode.config.partitionUpperBound = byId("mysql-source-partition-upper-bound")?.value.trim() || "";
+            const jdbc = selectedNode.operator === "JDBC_SOURCE";
+            const count = selectedNode.config.readMode === "FULL" ? Number(byId("mysql-source-partition-num").value || 1) : 1;
+            selectedNode.config[jdbc ? "splitCount" : "partitionNum"] = count;
+            selectedNode.config[jdbc ? "splitColumn" : "partitionColumn"] = byId("mysql-source-partition-column").value.trim();
+            selectedNode.config[jdbc ? "splitLowerBound" : "partitionLowerBound"] = byId("mysql-source-partition-lower-bound").value.trim();
+            selectedNode.config[jdbc ? "splitUpperBound" : "partitionUpperBound"] = byId("mysql-source-partition-upper-bound").value.trim();
+            if (jdbc && count > 1) {
+                selectedNode.config.cursorType = byId("jdbc-split-type").value;
             }
             selectedNode.config.format = "JSON";
         } else if (selectedNode.operator === "ELASTICSEARCH_SOURCE") {
@@ -3442,11 +3449,14 @@ function fillInspectorFromSelectedNode() {
         if (byId("jdbc-timestamp-field")) {
             byId("jdbc-timestamp-field").value = selectedNode.config.timestampField || "";
         }
-        if (["MYSQL_SOURCE", "POSTGRESQL_SOURCE"].includes(selectedNode.operator)) {
-            byId("mysql-source-partition-num").value = selectedNode.config.partitionNum ?? 1;
-            byId("mysql-source-partition-column").value = selectedNode.config.partitionColumn ?? "";
-            byId("mysql-source-partition-lower-bound").value = selectedNode.config.partitionLowerBound ?? "";
-            byId("mysql-source-partition-upper-bound").value = selectedNode.config.partitionUpperBound ?? "";
+        if (["JDBC_SOURCE", "MYSQL_SOURCE", "POSTGRESQL_SOURCE"].includes(selectedNode.operator)) {
+            const jdbc = selectedNode.operator === "JDBC_SOURCE";
+            const config = selectedNode.config;
+            byId("mysql-source-partition-num").value = (jdbc ? config.splitCount : config.partitionNum) ?? 1;
+            byId("mysql-source-partition-column").value = (jdbc ? config.splitColumn : config.partitionColumn) ?? "";
+            byId("mysql-source-partition-lower-bound").value = (jdbc ? config.splitLowerBound : config.partitionLowerBound) ?? "";
+            byId("mysql-source-partition-upper-bound").value = (jdbc ? config.splitUpperBound : config.partitionUpperBound) ?? "";
+            byId("jdbc-split-type").value = config.cursorType === "DOUBLE" ? "DOUBLE" : "LONG";
         }
         if (byId("elasticsearch-hosts")) {
             byId("elasticsearch-hosts").value = (selectedNode.config.hosts || []).join(",");
@@ -5810,6 +5820,23 @@ function validateHdfsFileSinkConfigs(definition) {
     return { ok: true };
 }
 
+function validJdbcRange(config) {
+    const { splitColumn, splitLowerBound: lower, splitUpperBound: upper, cursorType } = config;
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(splitColumn || "") || !String(lower ?? "").trim() || !String(upper ?? "").trim()) {
+        return false;
+    }
+    if (cursorType === "DOUBLE") {
+        return Number.isFinite(Number(lower)) && Number.isFinite(Number(upper)) && Number(lower) < Number(upper);
+    }
+    if (cursorType !== "LONG" || !/^[+-]?[0-9]+$/.test(lower) || !/^[+-]?[0-9]+$/.test(upper)) {
+        return false;
+    }
+    // JDBC bounds are strings so 64-bit IDs survive the browser round trip.
+    const start = BigInt(lower);
+    const end = BigInt(upper);
+    return start >= -9223372036854775808n && end <= 9223372036854775807n && end - start >= BigInt(config.splitCount);
+}
+
 function validateSaveDefinition(definition) {
     if (!state.pipelineMeta.name) {
         return { ok: false, message: t("studio.validation.nameRequired", "Enter a pipeline name first.") };
@@ -5818,7 +5845,16 @@ function validateSaveDefinition(definition) {
         return { ok: false, message: t("studio.validation.nodeRequired", "Add at least one node before saving.") };
     }
 
-    for (const { operator, config } of definition.nodes) {
+    for (const { operator, config, name } of definition.nodes) {
+        if (operator === "JDBC_SOURCE") {
+            const count = Number(config.splitCount ?? 1);
+            if (!Number.isInteger(count) || count < 1 || count > 2147483647) {
+                return { ok: false, message: t("studio.validation.splitCount", "{0}: partition count must be a positive integer.", [name]) };
+            }
+        }
+        if (operator === "JDBC_SOURCE" && config.splitCount > 1 && !validJdbcRange(config)) {
+            return { ok: false, message: t("studio.validation.jdbcRange", "{0}: check the partition column and numeric bounds.", [name]) };
+        }
         if (operator === "KAFKA_SINK" && config.transactionTimeoutMs != null) {
             const timeout = config.transactionTimeoutMs;
             if (!Number.isInteger(timeout) || timeout < 1 || timeout > 2147483647) {
@@ -6392,6 +6428,7 @@ function bindInspectorInputs() {
         "jdbc-id-field",
         "jdbc-timestamp-field",
         "mysql-source-partition-num",
+        "jdbc-split-type",
         "mysql-source-partition-column",
         "mysql-source-partition-lower-bound",
         "mysql-source-partition-upper-bound",
