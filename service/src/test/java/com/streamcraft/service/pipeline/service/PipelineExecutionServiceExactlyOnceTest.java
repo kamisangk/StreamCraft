@@ -26,10 +26,13 @@ import com.streamcraft.service.pipeline.model.PipelineRunStatus;
 import com.streamcraft.service.pipeline.persistence.PipelineRepository;
 import com.streamcraft.service.pipeline.web.RunPipelineRequest;
 import com.streamcraft.service.runtime.model.FlinkRuntimeTarget;
+import java.time.Instant;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
 
 class PipelineExecutionServiceExactlyOnceTest {
@@ -110,8 +113,25 @@ class PipelineExecutionServiceExactlyOnceTest {
     }
 
     @Test
-    void releasesAClaimAfterFlinkReportsAterminalJobThenSubmits() {
-        PipelineRunClaim existing = claim(7L, 2L, PipelineRunClaimStatus.RUNNING);
+    void rejectsOverlappingSubmissionBeforeFlinkRegistersTheJob() {
+        PipelineRunClaim pending = claim(7L, 1L, PipelineRunClaimStatus.SUBMITTING);
+        pending.setClaimedAt(Instant.now());
+        when(claimService.claim(eq(PIPELINE_ID), anyString(), anyString()))
+                .thenThrow(new PipelineRunClaimService.ClaimConflictException(pending));
+        when(runtimeStateSupport.resolveRuntimeStatus(any(Pipeline.class), eq(runtimeTarget)))
+                .thenReturn(PipelineRunStatus.FAILED); // Flink returns 404 before registration.
+
+        assertThrows(IllegalArgumentException.class, () -> service.run(PIPELINE_ID, null));
+
+        verify(claimService, never()).releaseAfterTerminal(any(), anyString());
+        verify(flinkJobGateway, never()).submit(any());
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = PipelineRunClaimStatus.class, names = {"SUBMITTING", "RUNNING"})
+    void retriesAbandonedOrCompletedJobAfterFlinkConfirmsTermination(PipelineRunClaimStatus status) {
+        PipelineRunClaim existing = claim(7L, 2L, status);
+        existing.setClaimedAt(Instant.now().minusSeconds(600));
         PipelineRunClaim replacement = claim(7L, 3L, PipelineRunClaimStatus.SUBMITTING);
         AtomicInteger attempts = new AtomicInteger();
         when(claimService.claim(eq(PIPELINE_ID), anyString(), anyString())).thenAnswer(invocation -> {
@@ -135,7 +155,7 @@ class PipelineExecutionServiceExactlyOnceTest {
     }
 
     @Test
-    void keepsTheClaimActiveWhenSubmissionFailsBeforeAcceptance() {
+    void releasesTheClaimWhenSubmissionFailsBeforeAcceptance() {
         PipelineRunClaim claim = claim(7L, 0L, PipelineRunClaimStatus.SUBMITTING);
         when(claimService.claim(eq(PIPELINE_ID), anyString(), anyString())).thenReturn(claim);
         when(flinkJobGateway.submit(any(SubmitFlinkJobRequest.class)))
@@ -151,8 +171,9 @@ class PipelineExecutionServiceExactlyOnceTest {
     }
 
     @Test
-    void conservativelyRejectsWhenRuntimeStatusCannotConfirmTermination() {
-        PipelineRunClaim existing = claim(7L, 2L, PipelineRunClaimStatus.RUNNING);
+    void rejectsAbandonedSubmissionIfTheJobIsStillRunning() {
+        PipelineRunClaim existing = claim(7L, 2L, PipelineRunClaimStatus.SUBMITTING);
+        existing.setClaimedAt(Instant.now().minusSeconds(600));
         when(claimService.claim(eq(PIPELINE_ID), anyString(), anyString()))
                 .thenThrow(new PipelineRunClaimService.ClaimConflictException(existing));
         when(runtimeStateSupport.resolveRuntimeStatus(any(Pipeline.class), eq(runtimeTarget)))

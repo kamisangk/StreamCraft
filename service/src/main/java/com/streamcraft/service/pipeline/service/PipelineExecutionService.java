@@ -11,12 +11,14 @@ import com.streamcraft.service.pipeline.client.SubmitFlinkJobRequest;
 import com.streamcraft.service.pipeline.client.SubmitFlinkJobResponse;
 import com.streamcraft.service.pipeline.model.Pipeline;
 import com.streamcraft.service.pipeline.model.PipelineRunClaim;
+import com.streamcraft.service.pipeline.model.PipelineRunClaimStatus;
 import com.streamcraft.service.pipeline.model.PipelineRunStatus;
 import com.streamcraft.service.pipeline.persistence.PipelineRepository;
 import com.streamcraft.service.pipeline.web.PipelinePreviewRequest;
 import com.streamcraft.service.pipeline.web.PipelinePreviewResponse;
 import com.streamcraft.service.pipeline.web.RunPipelineRequest;
 import com.streamcraft.service.runtime.model.FlinkRuntimeTarget;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Objects;
 import java.util.UUID;
@@ -25,6 +27,9 @@ import org.springframework.stereotype.Service;
 
 @Service
 public class PipelineExecutionService {
+
+    // Allow for the 60s Core process timeout and delayed registration in Flink REST.
+    private static final Duration SUBMISSION_GRACE = Duration.ofMinutes(2);
 
     private final PipelineRepository repository;
     private final PipelineDefinitionService definitionService;
@@ -165,7 +170,7 @@ public class PipelineExecutionService {
                 return claimServiceRequired().claim(pipelineId, jobId, ownerToken);
             } catch (PipelineRunClaimService.ClaimConflictException conflict) {
                 PipelineRunClaim existing = conflict.claim();
-                if (existing == null || !isTerminal(existing, runtimeTarget)) {
+                if (attempt > 0 || existing == null || !isTerminal(existing, runtimeTarget)) {
                     throw alreadyRunning();
                 }
                 try {
@@ -182,10 +187,15 @@ public class PipelineExecutionService {
         if (claim.getJobId() == null || claim.getJobId().isBlank()) {
             return false;
         }
+        if (claim.getStatus() == PipelineRunClaimStatus.SUBMITTING
+                && (claim.getClaimedAt() == null || claim.getClaimedAt().plus(SUBMISSION_GRACE).isAfter(Instant.now()))) {
+            return false;
+        }
         Pipeline probe = new Pipeline();
         probe.setLastJobId(claim.getJobId());
         probe.setLastRunStatus(PipelineRunStatus.RUNNING);
-        return runtimeStateSupport.resolveRuntimeStatus(probe, runtimeTarget) != PipelineRunStatus.RUNNING;
+        PipelineRunStatus status = runtimeStateSupport.resolveRuntimeStatus(probe, runtimeTarget);
+        return status == PipelineRunStatus.FAILED || status == PipelineRunStatus.STOPPED;
     }
 
     private void requireMatchingSubmission(SubmitFlinkJobResponse response, String expectedJobId) {
