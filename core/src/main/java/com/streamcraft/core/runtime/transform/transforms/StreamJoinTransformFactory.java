@@ -23,9 +23,12 @@ import org.apache.flink.api.common.eventtime.WatermarkStrategy;
 import org.apache.flink.api.common.functions.OpenContext;
 import org.apache.flink.api.common.state.ListState;
 import org.apache.flink.api.common.state.ListStateDescriptor;
+import org.apache.flink.api.common.state.ValueState;
+import org.apache.flink.api.common.state.ValueStateDescriptor;
 import org.apache.flink.api.common.typeinfo.TypeHint;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.api.java.functions.KeySelector;
+import org.apache.flink.streaming.api.TimerService;
 import org.apache.flink.streaming.api.datastream.DataStream;
 import org.apache.flink.streaming.api.datastream.KeyedStream;
 import org.apache.flink.streaming.api.functions.co.KeyedCoProcessFunction;
@@ -129,6 +132,8 @@ public class StreamJoinTransformFactory implements TransformFactory {
 
         private transient ListState<BufferedJoinRecord> leftState;
         private transient ListState<BufferedJoinRecord> rightState;
+        private transient ValueState<Long> leftExpiry;
+        private transient ValueState<Long> rightExpiry;
 
         private StreamJoinFunction(String nodeId, StreamJoinRuntimeConfig config) {
             this.nodeId = nodeId;
@@ -145,6 +150,8 @@ public class StreamJoinTransformFactory implements TransformFactory {
                     "stream-join-right",
                     TypeInformation.of(new TypeHint<BufferedJoinRecord>() {
                     })));
+            leftExpiry = getRuntimeContext().getState(new ValueStateDescriptor<>("stream-join-left-expiry", Long.class));
+            rightExpiry = getRuntimeContext().getState(new ValueStateDescriptor<>("stream-join-right-expiry", Long.class));
         }
 
         @Override
@@ -156,22 +163,16 @@ public class StreamJoinTransformFactory implements TransformFactory {
             }
 
             long referenceTime = referenceTime(left, context);
-            List<BufferedJoinRecord> leftRecords = snapshot(leftState);
-            List<BufferedJoinRecord> rightRecords = snapshot(rightState);
-
             BufferedJoinRecord currentLeft = BufferedJoinRecord.left(left, referenceTime, referenceTime + config.windowAfterMillis());
             boolean matched = false;
-            for (BufferedJoinRecord rightRecord : rightRecords) {
+            for (BufferedJoinRecord rightRecord : rightState.get()) {
                 if (!matches(currentLeft.timestamp(), rightRecord.timestamp())) {
                     continue;
                 }
                 matched = true;
                 out.collect(join(left, rightRecord.entity()));
             }
-            currentLeft = currentLeft.withMatched(matched);
-            leftRecords.add(currentLeft);
-            leftState.update(leftRecords);
-            registerTimer(context, currentLeft.expireAt());
+            append(leftState, leftExpiry, currentLeft.withMatched(matched), context.timerService());
         }
 
         @Override
@@ -182,47 +183,80 @@ public class StreamJoinTransformFactory implements TransformFactory {
             }
 
             long referenceTime = referenceTime(right, context);
-            List<BufferedJoinRecord> leftRecords = snapshot(leftState);
-            List<BufferedJoinRecord> rightRecords = snapshot(rightState);
-            List<BufferedJoinRecord> updatedLeftRecords = new ArrayList<>(leftRecords.size());
-
-            for (BufferedJoinRecord leftRecord : leftRecords) {
+            boolean markMatches = false;
+            for (BufferedJoinRecord leftRecord : leftState.get()) {
                 if (matches(leftRecord.timestamp(), referenceTime)) {
                     out.collect(join(leftRecord.entity(), right));
-                    updatedLeftRecords.add(leftRecord.withMatched(true));
-                } else {
-                    updatedLeftRecords.add(leftRecord);
+                    markMatches |= config.joinType() == JoinType.LEFT && !leftRecord.matched();
                 }
             }
+            if (markMatches) {
+                // Only LEFT joins need a persisted match flag, and only on the first match.
+                List<BufferedJoinRecord> updated = new ArrayList<>();
+                for (BufferedJoinRecord record : leftState.get()) {
+                    updated.add(!record.matched() && matches(record.timestamp(), referenceTime)
+                            ? record.withMatched(true) : record);
+                }
+                leftState.update(updated);
+            }
+            long expiry = referenceTime + config.windowBeforeMillis();
+            append(rightState, rightExpiry, BufferedJoinRecord.right(right, referenceTime, expiry), context.timerService());
+        }
 
-            rightRecords.add(BufferedJoinRecord.right(right, referenceTime, referenceTime + config.windowBeforeMillis()));
-            leftState.update(updatedLeftRecords);
-            rightState.update(rightRecords);
-            registerTimer(context, referenceTime + config.windowBeforeMillis());
+        private void append(ListState<BufferedJoinRecord> state, ValueState<Long> nextExpiry,
+                BufferedJoinRecord record, TimerService timers) throws Exception {
+            long deadline = record.expireAt();
+            Long earliest = nextExpiry.value();
+            if (earliest == null) {
+                // Checkpoints created before the expiry index can already contain records and timers.
+                for (BufferedJoinRecord existing : state.get()) {
+                    deadline = Math.min(deadline, existing.expireAt());
+                }
+            }
+            state.add(record);
+            if (earliest == null || deadline < earliest) {
+                scheduleExpiry(timers, nextExpiry, deadline);
+            }
         }
 
         @Override
         public void onTimer(long timestamp, OnTimerContext context, Collector<DataEntity> out) throws Exception {
-            List<BufferedJoinRecord> retainedLeft = new ArrayList<>();
-            for (BufferedJoinRecord leftRecord : snapshot(leftState)) {
-                if (leftRecord.expireAt() > timestamp) {
-                    retainedLeft.add(leftRecord);
-                    continue;
-                }
-                if (config.joinType() == JoinType.LEFT && !leftRecord.matched()) {
-                    out.collect(unmatched(leftRecord.entity()));
+            TimerService timers = context.timerService();
+            long cutoff = config.timeMode() == TimeMode.EVENT_TIME
+                    ? timers.currentWatermark() : timers.currentProcessingTime();
+            expire(leftState, leftExpiry, cutoff, context, out);
+            expire(rightState, rightExpiry, cutoff, context, out);
+        }
+
+        private void expire(ListState<BufferedJoinRecord> state, ValueState<Long> nextExpiry, long timestamp,
+                OnTimerContext context, Collector<DataEntity> out) throws Exception {
+            Long earliest = nextExpiry.value();
+            if (earliest != null && earliest > timestamp) {
+                return;
+            }
+            List<BufferedJoinRecord> retained = new ArrayList<>();
+            Long next = null;
+            boolean changed = false;
+            for (BufferedJoinRecord record : state.get()) {
+                if (record.expireAt() > timestamp) {
+                    retained.add(record);
+                    if (next == null || record.expireAt() < next) {
+                        next = record.expireAt();
+                    }
+                } else {
+                    changed = true;
+                    if (config.joinType() == JoinType.LEFT && !record.matched()) {
+                        out.collect(unmatched(record.entity()));
+                    }
                 }
             }
-
-            List<BufferedJoinRecord> retainedRight = new ArrayList<>();
-            for (BufferedJoinRecord rightRecord : snapshot(rightState)) {
-                if (rightRecord.expireAt() > timestamp) {
-                    retainedRight.add(rightRecord);
-                }
+            if (changed) {
+                state.update(retained);
             }
-
-            leftState.update(retainedLeft);
-            rightState.update(retainedRight);
+            nextExpiry.clear();
+            if (next != null) {
+                scheduleExpiry(context.timerService(), nextExpiry, next);
+            }
         }
 
         private long referenceTime(DataEntity entity, Context context) {
@@ -236,12 +270,14 @@ public class StreamJoinTransformFactory implements TransformFactory {
             return lookup.found() && lookup.value() != null ? String.valueOf(lookup.value()) : "";
         }
 
-        private void registerTimer(Context context, long timestamp) {
+        private void scheduleExpiry(TimerService timers, ValueState<Long> nextExpiry, long timestamp) throws Exception {
+            nextExpiry.update(timestamp);
+            // Timers are shared by both sides of a key. An earlier insertion must not delete the other side's timer.
             if (config.timeMode() == TimeMode.EVENT_TIME) {
-                context.timerService().registerEventTimeTimer(timestamp);
-                return;
+                timers.registerEventTimeTimer(timestamp);
+            } else {
+                timers.registerProcessingTimeTimer(timestamp);
             }
-            context.timerService().registerProcessingTimeTimer(timestamp);
         }
 
         private boolean matches(long leftTimestamp, long rightTimestamp) {
@@ -292,13 +328,6 @@ public class StreamJoinTransformFactory implements TransformFactory {
             return new DataEntity(entity.id(), entity.timestamp(), entity.fields(), headers);
         }
 
-        private List<BufferedJoinRecord> snapshot(ListState<BufferedJoinRecord> state) throws Exception {
-            List<BufferedJoinRecord> records = new ArrayList<>();
-            for (BufferedJoinRecord record : state.get()) {
-                records.add(record);
-            }
-            return records;
-        }
     }
 
     private record BufferedJoinRecord(

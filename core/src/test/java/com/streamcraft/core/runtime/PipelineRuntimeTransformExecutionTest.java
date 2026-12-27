@@ -530,6 +530,29 @@ class PipelineRuntimeTransformExecutionTest {
     }
 
     @Test
+    void streamJoinRetainsAllPairsAndExpiresOnlyUnmatchedLeftRows() throws Exception {
+        PipelineNode join = streamJoinNode();
+        ((ObjectNode) join.config()).put("timeMode", "EVENT_TIME");
+        List<Map<String, Object>> rows = execute("sink-stream-join",
+                new PipelineDefinition("pipeline-stream-join-expiry", List.of(
+                        namedJsonSourceNode("left-source", "{\"orderId\":\"A\",\"amount\":1}",
+                                "{\"orderId\":\"A\",\"amount\":2}", "{\"orderId\":\"B\",\"amount\":3}"),
+                        namedJsonSourceNode("right-source", "{\"orderId\":\"A\",\"sku\":\"x\"}",
+                                "{\"orderId\":\"A\",\"sku\":\"y\"}"),
+                        join, sinkNode("sink-stream-join")), List.of(
+                        new PipelineEdge("edge-1", "left-source", "records", "stream-join-1", "left"),
+                        new PipelineEdge("edge-2", "right-source", "records", "stream-join-1", "right"),
+                        new PipelineEdge("edge-3", "stream-join-1", "records", "sink-stream-join", "records"))),
+                "stream-join-expiry-test");
+        assertEquals(5, rows.size());
+        assertEquals(List.of("1x", "1y", "2x", "2y"), rows.stream().filter(row -> row.containsKey("detail"))
+                .map(row -> row.get("amount").toString() + ((Map<?, ?>) row.get("detail")).get("sku"))
+                .sorted().toList());
+        assertEquals(List.of(Map.of("orderId", "B", "amount", 3)),
+                rows.stream().filter(row -> !row.containsKey("detail")).toList());
+    }
+
+    @Test
     void flattenTransformFlattensNestedObjectFieldsIntoFlatKeys() throws Exception {
         List<Map<String, Object>> sinkRecords = execute(
                 "sink-flatten",
