@@ -33,7 +33,7 @@ final class AggregateTimeSupport {
             return element.timestamp();
         }
         Long timestamp = parseEventTimestamp(
-                AggregateRuntimeConfig.rawValue(element, config.eventTimePath()),
+                config.eventTimePath().get(element.fields()),
                 config.eventTimeUnit());
         return timestamp == null ? element.timestamp() : timestamp;
     }

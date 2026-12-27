@@ -9,6 +9,8 @@ import com.streamcraft.shared.elasticsearch.ElasticsearchSourceConfig;
 import com.streamcraft.shared.elasticsearch.ElasticsearchSourceConfig.AuthType;
 import com.streamcraft.shared.elasticsearch.ElasticsearchSourceConfig.CursorType;
 import com.streamcraft.shared.elasticsearch.ElasticsearchSourceConfig.ReadMode;
+import com.streamcraft.shared.fields.FieldPathSupport;
+import com.streamcraft.shared.fields.FieldPathSupport.CompiledPath;
 import java.io.IOException;
 import java.net.URI;
 import java.net.URLEncoder;
@@ -40,6 +42,10 @@ final class ElasticsearchSourceReader implements SourceReader<DataEntity, Elasti
 
     private final SourceReaderContext context;
     private final ElasticsearchSourceConfig config;
+    private final CompiledPath cursorPath;
+    private final CompiledPath idPath;
+    private final CompiledPath timestampPath;
+    private final List<CompiledPath> excludePaths;
     private final Object lock = new Object();
     private final ArrayDeque<EsRecord> records = new ArrayDeque<>();
     private final ArrayDeque<ElasticsearchSourceSplit> pendingSplits = new ArrayDeque<>();
@@ -60,6 +66,10 @@ final class ElasticsearchSourceReader implements SourceReader<DataEntity, Elasti
     ElasticsearchSourceReader(SourceReaderContext context, ElasticsearchSourceConfig config) {
         this.context = context;
         this.config = config;
+        this.cursorPath = FieldPathSupport.compileWithEmptySegments(config.cursorField());
+        this.idPath = FieldPathSupport.compileWithEmptySegments(config.idField());
+        this.timestampPath = FieldPathSupport.compileWithEmptySegments(config.timestampField());
+        this.excludePaths = config.excludeFields().stream().map(FieldPathSupport::compileWithEmptySegments).toList();
         this.httpClient = new ElasticsearchHttpClient(config.connectTimeoutMillis(), config.requestTimeoutMillis());
     }
 
@@ -300,23 +310,23 @@ final class ElasticsearchSourceReader implements SourceReader<DataEntity, Elasti
             if (config.sourceFields().isEmpty() || config.sourceFields().contains("_id")) {
                 fields.put("_id", hit.path("_id").asText(""));
             }
-            Object cursor = config.cursorField().isBlank() ? null : resolveField(fields, config.cursorField());
+            Object cursor = cursorPath.get(fields);
             if (!config.cursorField().isBlank() && cursor == null) {
                 LOG.warn("Skipping Elasticsearch Source document because cursorField '{}' is null.", config.cursorField());
                 continue;
             }
-            Object uniqueId = config.idField().isBlank() ? null : resolveField(fields, config.idField());
-            if (!config.idField().isBlank() && uniqueId == null && "_id".equals(config.idField())) {
+            Object uniqueId = idPath.get(fields);
+            if (uniqueId == null && "_id".equals(config.idField())) {
                 uniqueId = hit.path("_id").asText("");
             }
             if (!config.idField().isBlank() && (uniqueId == null || String.valueOf(uniqueId).isBlank())) {
                 LOG.warn("Skipping Elasticsearch Source document because idField '{}' is null.", config.idField());
                 continue;
             }
-            DataEntity entity = new DataEntity(resolveId(hit, fields), resolveTimestamp(fields), fields, headers(hit));
-            for (String field : config.excludeFields()) {
-                if (resolveField(fields, field) != null || fields.containsKey(field)) {
-                    entity = entity.withoutField(field);
+            DataEntity entity = new DataEntity(resolveId(hit, uniqueId), resolveTimestamp(fields), fields, headers(hit));
+            for (CompiledPath field : excludePaths) {
+                if (field.get(fields) != null || fields.containsKey(field.path())) {
+                    entity = entity.withoutField(field.path());
                 }
             }
             records.add(new EsRecord(
@@ -453,22 +463,16 @@ final class ElasticsearchSourceReader implements SourceReader<DataEntity, Elasti
         return new LinkedHashMap<>(objectMapper.convertValue(source, Map.class));
     }
 
-    private String resolveId(JsonNode hit, Map<String, Object> fields) {
-        if (!config.idField().isBlank()) {
-            Object value = resolveField(fields, config.idField());
-            if (value != null) {
-                return String.valueOf(value);
-            }
+    private String resolveId(JsonNode hit, Object uniqueId) {
+        if (uniqueId != null) {
+            return String.valueOf(uniqueId);
         }
         String hitId = hit.path("_id").asText("");
         return hitId.isBlank() ? UUID.randomUUID().toString() : hitId;
     }
 
     private long resolveTimestamp(Map<String, Object> fields) {
-        if (config.timestampField().isBlank()) {
-            return System.currentTimeMillis();
-        }
-        Object value = resolveField(fields, config.timestampField());
+        Object value = timestampPath.get(fields);
         if (value instanceof Number number) {
             return number.longValue();
         }
@@ -509,26 +513,6 @@ final class ElasticsearchSourceReader implements SourceReader<DataEntity, Elasti
     private String firstHost() {
         String host = config.hosts().get(0);
         return host.endsWith("/") ? host.substring(0, host.length() - 1) : host;
-    }
-
-    private static Object resolveField(Map<String, Object> fields, String fieldName) {
-        if (fields == null || fieldName == null || fieldName.isBlank()) {
-            return null;
-        }
-        if (fields.containsKey(fieldName)) {
-            return fields.get(fieldName);
-        }
-        Object current = fields;
-        for (String segment : fieldName.split("\\.", -1)) {
-            if (!(current instanceof Map<?, ?> currentMap)) {
-                return null;
-            }
-            current = currentMap.get(segment);
-            if (current == null) {
-                return null;
-            }
-        }
-        return current;
     }
 
     private static Object coerceCursor(String value, CursorType type) {

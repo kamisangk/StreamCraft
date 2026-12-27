@@ -9,6 +9,8 @@ import com.streamcraft.shared.elasticsearch.ElasticsearchSinkConfig;
 import com.streamcraft.shared.elasticsearch.ElasticsearchSinkConfig.AuthType;
 import com.streamcraft.shared.elasticsearch.ElasticsearchSinkConfig.WriteMode;
 import com.streamcraft.shared.elasticsearch.ElasticsearchSinkConfigParser;
+import com.streamcraft.shared.fields.FieldPathSupport;
+import com.streamcraft.shared.fields.FieldPathSupport.CompiledPath;
 import java.net.URI;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -46,6 +48,9 @@ public class ElasticsearchSinkFactory {
         private static final Pattern INDEX_PLACEHOLDER = Pattern.compile("\\$\\{([A-Za-z_][A-Za-z0-9_.]*)}");
 
         private final ElasticsearchSinkConfig config;
+        private final CompiledPath routingPath;
+        private final List<CompiledPath> documentPaths;
+        private final List<CompiledPath> primaryKeyPaths;
         private transient ElasticsearchHttpClient httpClient;
         private transient ObjectMapper objectMapper;
         private transient Counter writeRetries;
@@ -53,6 +58,9 @@ public class ElasticsearchSinkFactory {
         ElasticsearchSinkFunction(ElasticsearchSinkConfig config) {
             super(config.maxBatchSize(), config.flushIntervalMillis(), config.maxBatchBytes());
             this.config = config;
+            this.routingPath = FieldPathSupport.compile(config.routingField());
+            this.documentPaths = config.fields().stream().map(FieldPathSupport::compile).toList();
+            this.primaryKeyPaths = config.primaryKeys().stream().map(FieldPathSupport::compile).toList();
         }
 
         @Override
@@ -101,7 +109,7 @@ public class ElasticsearchSinkFactory {
                 action.put("_id", documentId);
             }
             if (!config.routingField().isBlank()) {
-                Object routing = resolveField(record.fields(), config.routingField());
+                Object routing = routingPath.get(record.fields());
                 if (routing == null || routing.toString().isBlank()) {
                     throw new IllegalArgumentException(
                             "Elasticsearch Sink routingField is blank or missing: " + config.routingField());
@@ -126,14 +134,14 @@ public class ElasticsearchSinkFactory {
 
         private ObjectNode document(DataEntity record) {
             Map<String, Object> fields = record.fields();
-            if (config.fields().isEmpty()) {
+            if (documentPaths.isEmpty()) {
                 return objectMapper.valueToTree(fields);
             }
             ObjectNode document = objectMapper.createObjectNode();
-            for (String field : config.fields()) {
-                Object value = resolveField(fields, field);
+            for (CompiledPath field : documentPaths) {
+                Object value = field.get(fields);
                 if (value != null) {
-                    document.set(field, objectMapper.valueToTree(value));
+                    document.set(field.path(), objectMapper.valueToTree(value));
                 }
             }
             return document;
@@ -143,7 +151,7 @@ public class ElasticsearchSinkFactory {
             Matcher matcher = INDEX_PLACEHOLDER.matcher(config.index());
             StringBuffer resolved = new StringBuffer();
             while (matcher.find()) {
-                Object value = resolveField(fields, matcher.group(1));
+                Object value = FieldPathSupport.get(fields, matcher.group(1));
                 if (value == null) {
                     throw new IllegalArgumentException(
                             "Elasticsearch Sink index placeholder field is null or missing: " + matcher.group(1));
@@ -155,15 +163,15 @@ public class ElasticsearchSinkFactory {
         }
 
         private String documentId(DataEntity record) {
-            if (config.primaryKeys().isEmpty()) {
+            if (primaryKeyPaths.isEmpty()) {
                 return "";
             }
             List<String> values = new ArrayList<>();
-            for (String primaryKey : config.primaryKeys()) {
-                Object value = resolveField(record.fields(), primaryKey);
+            for (CompiledPath primaryKey : primaryKeyPaths) {
+                Object value = primaryKey.get(record.fields());
                 if (value == null || value.toString().isBlank()) {
                     throw new IllegalArgumentException(
-                            "Elasticsearch Sink primary key field is blank or missing: " + primaryKey);
+                            "Elasticsearch Sink primary key field is blank or missing: " + primaryKey.path());
                 }
                 values.add(String.valueOf(value));
             }
@@ -327,29 +335,5 @@ public class ElasticsearchSinkFactory {
         private String firstHost() {
             return config.hosts().get(0);
         }
-    }
-
-    @SuppressWarnings("unchecked")
-    private static Object resolveField(Map<String, Object> fields, String fieldName) {
-        if (fields == null || fieldName == null || fieldName.isBlank()) {
-            return null;
-        }
-        if (fields.containsKey(fieldName)) {
-            return fields.get(fieldName);
-        }
-        Object current = fields;
-        for (String segment : fieldName.split("\\.", -1)) {
-            if (segment.isEmpty()) {
-                return null;
-            }
-            if (!(current instanceof Map<?, ?> currentMap)) {
-                return null;
-            }
-            current = ((Map<String, Object>) currentMap).get(segment);
-            if (current == null) {
-                return null;
-            }
-        }
-        return current;
     }
 }

@@ -7,7 +7,6 @@ import com.streamcraft.core.runtime.transform.TransformOutputs;
 import com.streamcraft.core.runtime.transform.transforms.AggregateMetricSupport.MetricsAccumulator;
 import com.streamcraft.core.runtime.transform.transforms.AggregateMetricSupport.MetricsAggregateFunction;
 import com.streamcraft.core.runtime.transform.transforms.AggregateRuntimeConfig.RuntimeAggregateConfig;
-import com.streamcraft.core.runtime.transform.transforms.AggregateRuntimeConfig.RuntimeFieldPath;
 import com.streamcraft.core.runtime.transform.transforms.AggregateWindowSupport.AllTimeWindowProcessFunction;
 import com.streamcraft.core.runtime.transform.transforms.AggregateWindowSupport.GlobalWindowProcessFunction;
 import com.streamcraft.core.runtime.transform.transforms.AggregateWindowSupport.GroupedGlobalWindowProcessFunction;
@@ -15,7 +14,7 @@ import com.streamcraft.core.runtime.transform.transforms.AggregateWindowSupport.
 import com.streamcraft.shared.aggregation.AggregateConfig.TimeMode;
 import com.streamcraft.shared.aggregation.AggregateConfig.WindowType;
 import com.streamcraft.shared.aggregation.AggregateConfigParser;
-import com.streamcraft.shared.fields.FieldPathSupport;
+import com.streamcraft.shared.fields.FieldPathSupport.CompiledPath;
 import java.io.Serializable;
 import java.time.Duration;
 import java.util.LinkedHashMap;
@@ -152,9 +151,8 @@ public class AggregateTransformFactory implements TransformFactory {
         @Override
         public GroupKey getKey(DataEntity entity) {
             Map<String, Object> group = new LinkedHashMap<>();
-            for (RuntimeFieldPath path : config.groupPaths()) {
-                FieldPathSupport.Lookup lookup = path.lookup(entity.fields());
-                group.put(path.path(), lookup.found() ? lookup.value() : null);
+            for (CompiledPath path : config.groupPaths()) {
+                group.put(path.path(), path.get(entity.fields()));
             }
             return new GroupKey(group);
         }

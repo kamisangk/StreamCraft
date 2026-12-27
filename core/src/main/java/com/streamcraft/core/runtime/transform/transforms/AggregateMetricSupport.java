@@ -67,7 +67,7 @@ final class AggregateMetricSupport {
                     metric.count++;
                     continue;
                 }
-                Object rawValue = AggregateRuntimeConfig.rawValue(entity, spec.fieldPath());
+                Object rawValue = spec.fieldPath().get(entity.fields());
                 if (rawValue == null) {
                     continue;
                 }
@@ -92,7 +92,7 @@ final class AggregateMetricSupport {
                     case TOP_N -> {
                         Object sortValue = spec.sortPath().path().isBlank()
                                 ? rawValue
-                                : AggregateRuntimeConfig.rawValue(entity, spec.sortPath());
+                                : spec.sortPath().get(entity.fields());
                         metric.topValues.add(new TopValue(rawValue, sortValue == null ? rawValue : sortValue));
                     }
                     case COLLECT_LIST -> collect(metric.listValues, rawValue, config.maxCollectSize());

@@ -19,6 +19,27 @@ import org.junit.jupiter.api.Test;
 class JdbcSinkCheckpointTest {
 
     @Test
+    void upsertBindsMappedPathsInInsertAndUpdateOrder() throws Exception {
+        String url = createDatabase("mapped_upsert");
+        JdbcSinkConfig config = new JdbcSinkConfig(url, "org.h2.Driver", "", "", "orders_out",
+                JdbcSinkConfig.WriteMode.UPSERT, List.of("id", "customer_name"), List.of("id"), 100, 60_000L,
+                Map.of("id", "customer.id", "customer_name", "customer.name"), null);
+        try (Connection connection = DriverManager.getConnection(url)) {
+            var sink = new JdbcSinkFactory.JdbcSinkFunction(config, connection);
+            sink.open(null);
+            sink.invoke(new DataEntity("first", 1L, Map.of("customer", Map.of("id", 1, "name", "Ada")), Map.of()), null);
+            sink.invoke(new DataEntity("second", 2L, Map.of("customer", Map.of("id", 1, "name", "Ada"),
+                    "customer.name", "Grace"), Map.of()), null);
+            sink.snapshotState(context(1L));
+            try (var statement = connection.createStatement();
+                    var rows = statement.executeQuery("select customer_name from orders_out where id = 1")) {
+                assertTrue(rows.next());
+                assertEquals("Grace", rows.getString(1));
+            }
+        }
+    }
+
+    @Test
     void upsertUpdatesNewKeysInTheSameTransaction() throws Exception {
         String url = createDatabase("upsert_repeated_key");
         JdbcSinkConfig config = new JdbcSinkConfig(url, "org.h2.Driver", "", "", "orders_out",

@@ -1,5 +1,6 @@
 package com.streamcraft.shared.fields;
 
+import java.io.Serializable;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -14,26 +15,70 @@ public final class FieldPathSupport {
                 && !path.startsWith(".") && !path.endsWith(".") && !path.contains("..");
     }
 
+    public static Object get(Map<String, Object> fields, String path) {
+        return lookup(fields, path).value();
+    }
+
     public static Lookup lookup(Map<String, Object> fields, String path) {
+        return lookup(fields, path, null);
+    }
+
+    public static CompiledPath compile(String path) {
+        return new CompiledPath(path, isNestedPath(path));
+    }
+
+    /** Elasticsearch Source also permits empty keys when traversing a document. */
+    public static CompiledPath compileWithEmptySegments(String path) {
+        return new CompiledPath(path, path != null && path.contains("."));
+    }
+
+    public static final class CompiledPath implements Serializable {
+        private static final long serialVersionUID = 1L;
+
+        private final String path;
+        private final String[] segments;
+
+        private CompiledPath(String path, boolean nested) {
+            this.path = path;
+            this.segments = nested ? path.split("\\.", -1) : new String[0];
+        }
+
+        public String path() {
+            return path;
+        }
+
+        public Object get(Map<String, Object> fields) {
+            return lookup(fields).value();
+        }
+
+        public Lookup lookup(Map<String, Object> fields) {
+            return FieldPathSupport.lookup(fields, path, segments);
+        }
+    }
+
+    private static Lookup lookup(Map<String, Object> fields, String path, String[] segments) {
         if (fields == null || path == null || path.isBlank()) {
             return Lookup.notFound();
         }
-        if (fields.containsKey(path)) {
-            return Lookup.found(fields.get(path));
+        Object current = fields.get(path);
+        if (current != null || fields.containsKey(path)) {
+            return Lookup.found(current);
         }
-        if (!isNestedPath(path)) {
+        if (segments == null && isNestedPath(path)) {
+            segments = path.split("\\.", -1);
+        }
+        if (segments == null || segments.length == 0) {
             return Lookup.notFound();
         }
-
-        Object current = fields;
-        for (String segment : path.split("\\.", -1)) {
-            if (!(current instanceof Map<?, ?> currentMap)) {
+        current = fields;
+        for (String segment : segments) {
+            if (!(current instanceof Map<?, ?> parent)) {
                 return Lookup.notFound();
             }
-            if (!currentMap.containsKey(segment)) {
+            current = parent.get(segment);
+            if (current == null && !parent.containsKey(segment)) {
                 return Lookup.notFound();
             }
-            current = currentMap.get(segment);
         }
         return Lookup.found(current);
     }

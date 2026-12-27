@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.streamcraft.core.model.DataEntity;
 import com.streamcraft.core.model.PipelineNode;
 import com.streamcraft.core.model.PipelineOperator;
+import com.streamcraft.shared.fields.FieldPathSupport;
+import com.streamcraft.shared.fields.FieldPathSupport.CompiledPath;
 import com.streamcraft.shared.jdbc.JdbcSinkConfig;
 import com.streamcraft.shared.jdbc.JdbcSinkConfig.WriteMode;
 import com.streamcraft.shared.jdbc.JdbcSinkConfigParser;
@@ -46,6 +48,9 @@ public class JdbcSinkFactory {
 
         private final JdbcSinkConfig config;
         private final PipelineOperator operator;
+        private final List<CompiledPath> insertPaths;
+        private final List<CompiledPath> keyPaths;
+        private final List<CompiledPath> nonKeyPaths;
         private transient Connection connection;
         private transient ObjectMapper objectMapper;
         private transient Exception uncertainTransaction;
@@ -60,6 +65,15 @@ public class JdbcSinkFactory {
             this.config = config;
             this.connection = connection;
             this.operator = operator;
+            this.insertPaths = paths(config.fields());
+            this.keyPaths = paths(config.keyFields());
+            this.nonKeyPaths = paths(config.nonKeyFields());
+        }
+
+        private List<CompiledPath> paths(List<String> columns) {
+            return columns.stream()
+                    .map(column -> FieldPathSupport.compile(config.fieldMappings().getOrDefault(column, column)))
+                    .toList();
         }
 
         @Override
@@ -192,8 +206,8 @@ public class JdbcSinkFactory {
                 for (DataEntity record : records) {
                     switch (config.writeMode()) {
                         case UPDATE -> bindUpdate(statement, record.fields());
-                        case DELETE -> bindFields(statement, config.keyFields(), record.fields(), 1);
-                        case INSERT, UPSERT -> bindFields(statement, config.fields(), record.fields(), 1);
+                        case DELETE -> bindFields(statement, keyPaths, record.fields(), 1);
+                        case INSERT, UPSERT -> bindFields(statement, insertPaths, record.fields(), 1);
                     }
                     statement.addBatch();
                 }
@@ -210,7 +224,7 @@ public class JdbcSinkFactory {
                     bindUpdate(updateStatement, record.fields());
                     int updatedRows = updateStatement.executeUpdate();
                     if (updatedRows == 0) {
-                        bindFields(insertStatement, config.fields(), record.fields(), 1);
+                        bindFields(insertStatement, insertPaths, record.fields(), 1);
                         // Later updates in this transaction must see new keys using the database's equality rules.
                         insertStatement.executeUpdate();
                     }
@@ -219,19 +233,18 @@ public class JdbcSinkFactory {
         }
 
         private void bindUpdate(PreparedStatement statement, Map<String, Object> fields) throws Exception {
-            int index = bindFields(statement, config.nonKeyFields(), fields, 1);
-            bindFields(statement, config.keyFields(), fields, index);
+            int index = bindFields(statement, nonKeyPaths, fields, 1);
+            bindFields(statement, keyPaths, fields, index);
         }
 
         private int bindFields(
                 PreparedStatement statement,
-                List<String> fieldNames,
+                List<CompiledPath> paths,
                 Map<String, Object> fields,
                 int startIndex) throws Exception {
             int index = startIndex;
-            for (String fieldName : fieldNames) {
-                String path = config.fieldMappings().getOrDefault(fieldName, fieldName);
-                statement.setObject(index, normalizeJdbcValue(resolveField(fields, path)));
+            for (CompiledPath path : paths) {
+                statement.setObject(index, normalizeJdbcValue(path.get(fields)));
                 index++;
             }
             return index;
@@ -309,29 +322,5 @@ public class JdbcSinkFactory {
 
     private static String placeholders(int count) {
         return String.join(", ", java.util.Collections.nCopies(count, "?"));
-    }
-
-    private static Object resolveField(Map<String, Object> fields, String fieldName) {
-        if (fields == null || fieldName == null || fieldName.isBlank()) {
-            return null;
-        }
-        if (fields.containsKey(fieldName)) {
-            return fields.get(fieldName);
-        }
-
-        Object current = fields;
-        for (String segment : fieldName.split("\\.", -1)) {
-            if (segment.isEmpty()) {
-                return null;
-            }
-            if (!(current instanceof Map<?, ?> currentMap)) {
-                return null;
-            }
-            current = currentMap.get(segment);
-            if (current == null) {
-                return null;
-            }
-        }
-        return current;
     }
 }

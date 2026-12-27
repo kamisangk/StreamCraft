@@ -2,8 +2,8 @@ package com.streamcraft.core.runtime;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.streamcraft.core.model.DataEntity;
+import com.streamcraft.shared.fields.FieldPathSupport;
 import java.io.IOException;
-import java.util.Map;
 
 /** Encodes Kafka Sink payloads without owning any Kafka producer lifecycle. */
 final class KafkaPayloadCodec {
@@ -17,7 +17,7 @@ final class KafkaPayloadCodec {
         if (keyField.isEmpty()) {
             return new KafkaPayloadRecord(value.id(), payload);
         }
-        Object key = resolveMessageFieldValue(value.fields(), keyField);
+        Object key = FieldPathSupport.get(value.fields(), keyField);
         if (key == null) {
             throw new IllegalArgumentException("Kafka Sink requires a non-null keyField value for " + keyField + ".");
         }
@@ -45,7 +45,7 @@ final class KafkaPayloadCodec {
             }
             return objectMapper.writeValueAsString(value.fields());
         }
-        Object fieldValue = resolveMessageFieldValue(value == null ? null : value.fields(), messageField);
+        Object fieldValue = FieldPathSupport.get(value == null ? null : value.fields(), messageField);
         if (fieldValue == null) {
             throw new IllegalArgumentException("Kafka Sink TEXT format requires a non-null messageField value.");
         }
@@ -60,26 +60,5 @@ final class KafkaPayloadCodec {
             return String.valueOf(fieldValue);
         }
         return objectMapper.writeValueAsString(fieldValue);
-    }
-
-    static Object resolveMessageFieldValue(Map<String, Object> fields, String messageField) {
-        if (fields == null || messageField == null || messageField.isBlank()) {
-            return null;
-        }
-        if (fields.containsKey(messageField)) {
-            return fields.get(messageField);
-        }
-
-        Object current = fields;
-        for (String segment : messageField.split("\\.", -1)) {
-            if (segment.isEmpty() || !(current instanceof Map<?, ?> currentMap)) {
-                return null;
-            }
-            current = currentMap.get(segment);
-            if (current == null) {
-                return null;
-            }
-        }
-        return current;
     }
 }
