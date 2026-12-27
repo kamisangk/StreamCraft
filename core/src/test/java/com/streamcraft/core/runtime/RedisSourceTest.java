@@ -92,6 +92,45 @@ class RedisSourceTest {
     }
 
     @Test
+    void pipelinesBoundedGroupsAndCheckpointsPrefetchedKeysInOrder() throws Exception {
+        // The server withholds both replies until both GETs arrive, so sequential reads would time out.
+        try (var server = new RedisFixture(command -> switch (command.get(1)) {
+            case "one" -> "";
+            case "two" -> bulk("a") + bulk("b");
+            case "three" -> bulk("c");
+            default -> throw new AssertionError(command);
+        }); var reader = new RedisSourceReader(RedisSourceConfig.parse(server.config().put("scanCount", 2)))) {
+            reader.addSplits(List.of(new RedisSource.Split(null, List.of("one", "two", "three"))));
+            List<DataEntity> rows = new ArrayList<>();
+            reader.pollNext(output(rows));
+            assertEquals(List.of(List.of("GET", "one"), List.of("GET", "two")), server.commands());
+            assertEquals(List.of("two", "three"), reader.snapshotState(1).get(0).unreadKeys());
+            reader.pollNext(output(rows));
+            reader.pollNext(output(rows));
+            assertEquals(List.of("a", "b", "c"), rows.stream().map(row -> row.fields().get("value")).toList());
+            assertEquals(3, server.commands().size());
+            assertTrue(reader.snapshotState(2).isEmpty());
+        }
+    }
+
+    @Test
+    void hashPipelineSkipsExpiredKeysAndRetainsFailedKeys() throws Exception {
+        try (var server = new RedisFixture(command -> switch (command.get(1)) {
+            case "gone" -> "";
+            case "bad" -> array() + "-WRONGTYPE private diagnostic\r\n";
+            default -> throw new AssertionError(command);
+        }); var reader = new RedisSourceReader(RedisSourceConfig.parse(server.config().put("dataType", "HASH")))) {
+            reader.addSplits(List.of(new RedisSource.Split(null, List.of("gone", "bad"))));
+            List<DataEntity> rows = new ArrayList<>();
+            reader.pollNext(output(rows));
+            var failure = assertThrows(IllegalStateException.class, () -> reader.pollNext(output(rows)));
+            assertEquals("Redis read failed.", failure.getMessage());
+            assertTrue(rows.isEmpty());
+            assertEquals(List.of("bad"), reader.snapshotState(1).get(0).unreadKeys());
+        }
+    }
+
+    @Test
     void readsHashAsMap() throws Exception {
         try (var server = new RedisFixture(command -> switch (command.get(0)) {
             case "SCAN" -> "*2\r\n" + bulk("0") + array("one");
