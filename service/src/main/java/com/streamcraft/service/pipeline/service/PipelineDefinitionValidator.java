@@ -170,8 +170,12 @@ public class PipelineDefinitionValidator {
         for (JsonNode node : nodeById.values()) {
             if (TRANSFORM_TYPE.equals(node.path("type").asText(null))) {
                 String operator = node.path("operator").asText(null);
-                if (("FILTER".equals(operator) && node.path("config").has("onError"))
-                        || ("GROK".equals(operator) && node.path("config").has("onMismatch"))
+                JsonNode config = node.path("config");
+                if (("FILTER".equals(operator) && config.has("onError"))
+                        || ("GROK".equals(operator) && (config.has("onMismatch") || config.has("ignoreMissingField")))
+                        || ("CAST".equals(operator) && (config.has("onError") || config.has("dateFormat")))
+                        || ("DESERIALIZE".equals(operator) && config.has("onError"))
+                        || ("SERIALIZE".equals(operator) && (config.has("ignoreNullFields") || config.has("dateFormat")))
                         || "PUT".equals(operator)
                         || "RENAME".equals(operator)
                         || "AGGREGATE".equals(operator)
@@ -197,7 +201,7 @@ public class PipelineDefinitionValidator {
                         || "MASK_HASH".equals(operator)
                         || "CASE_WHEN".equals(operator)
                         || "ROUTE".equals(operator)) {
-                    validateRuntimeTransformConfig(operator, node.path("config"));
+                    validateRuntimeTransformConfig(operator, config);
                 }
             }
         }

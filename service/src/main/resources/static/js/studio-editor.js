@@ -617,11 +617,10 @@ const OPERATOR_CATALOG = {
         operator: "PUT",
         defaultName: t("studio.operator.put", "Put"),
         runnableInRuntime: true,
-        defaultConfig: { field: "", valueMode: "LITERAL", value: "", referenceField: "", template: "", note: "",
-            valueType: "AUTO", overwrite: true },
+        defaultConfig: { field: "", valueMode: "LITERAL", value: "", referenceField: "", template: "", note: "" },
         extraControls: [
-            { key: "valueType", options: ["AUTO", "STRING", "NUMBER", "BOOLEAN", "JSON"] },
-            { key: "overwrite", type: "checkbox" }
+            { key: "valueType", initial: "AUTO", options: ["AUTO", "STRING", "NUMBER", "BOOLEAN", "JSON"] },
+            { key: "overwrite", initial: true, type: "checkbox" }
         ]
     },
     prune: {
@@ -636,9 +635,9 @@ const OPERATOR_CATALOG = {
         operator: "RENAME",
         defaultName: t("studio.operator.rename", "Field mapping"),
         runnableInRuntime: true,
-        defaultConfig: { mapping: {}, note: "", ignoreMissingField: true, overwrite: true },
+        defaultConfig: { mapping: {}, note: "" },
         extraControls: [
-            { key: "ignoreMissingField", type: "checkbox" }, { key: "overwrite", type: "checkbox" }
+            { key: "ignoreMissingField", initial: true, type: "checkbox" }, { key: "overwrite", initial: true, type: "checkbox" }
         ]
     },
     deserialize: {
@@ -646,22 +645,25 @@ const OPERATOR_CATALOG = {
         operator: "DESERIALIZE",
         defaultName: t("studio.operator.deserialize", "Deserialize"),
         runnableInRuntime: true,
-        defaultConfig: { field: "", targetField: "", format: "JSON", fieldNames: [], delimiter: ",", note: "" }
+        defaultConfig: { field: "", targetField: "", format: "JSON", fieldNames: [], delimiter: ",", note: "" },
+        extraControls: [{ key: "onError", initial: "KEEP_ORIGINAL", label: "transformError", options: ["KEEP_ORIGINAL", "SET_NULL", "FAIL"],
+            optionLabels: FALLBACK_LABELS }]
     },
     serialize: {
         type: "TRANSFORMER",
         operator: "SERIALIZE",
         defaultName: t("studio.operator.serialize", "Serialize"),
         runnableInRuntime: true,
-        defaultConfig: { sourceFields: [], targetField: "", format: "JSON", delimiter: ",", note: "" }
+        defaultConfig: { sourceFields: [], targetField: "", format: "JSON", delimiter: ",", note: "" },
+        extraControls: [{ key: "ignoreNullFields", initial: false, type: "checkbox" }, { key: "dateFormat", initial: "" }]
     },
     filter: {
         type: "TRANSFORMER",
         operator: "FILTER",
         defaultName: t("studio.operator.filter", "Filter"),
         runnableInRuntime: true,
-        defaultConfig: { condition: "", onError: "REJECT", note: "" },
-        extraControls: [{ key: "onError", label: "transformError", options: ["REJECT", "SKIP", "FAIL"],
+        defaultConfig: { condition: "", note: "" },
+        extraControls: [{ key: "onError", initial: "REJECT", label: "transformError", options: ["REJECT", "SKIP", "FAIL"],
             optionLabels: { REJECT: "rejectRecord", SKIP: "skipRecord", FAIL: "failRecord" } }]
     },
     grok: {
@@ -669,10 +671,10 @@ const OPERATOR_CATALOG = {
         operator: "GROK",
         defaultName: t("studio.operator.grok", "Grok"),
         runnableInRuntime: true,
-        defaultConfig: { inputField: "", outputField: "", pattern: "", note: "", onMismatch: "SKIP", ignoreMissingField: true },
+        defaultConfig: { inputField: "", outputField: "", pattern: "", note: "" },
         extraControls: [
-            { key: "onMismatch", options: ["SKIP", "FAIL"], optionLabels: FALLBACK_LABELS },
-            { key: "ignoreMissingField", type: "checkbox" }
+            { key: "onMismatch", initial: "SKIP", options: ["SKIP", "FAIL"], optionLabels: FALLBACK_LABELS },
+            { key: "ignoreMissingField", initial: true, type: "checkbox" }
         ]
     },
     cast: {
@@ -680,7 +682,13 @@ const OPERATOR_CATALOG = {
         operator: "CAST",
         defaultName: t("studio.operator.cast", "Cast"),
         runnableInRuntime: true,
-        defaultConfig: { inputField: "", outputMode: "OVERWRITE", outputField: "", targetType: "STRING", note: "" }
+        defaultConfig: { inputField: "", outputMode: "OVERWRITE", outputField: "", targetType: "STRING", note: "" },
+        extraControls: [
+            { key: "onError", initial: "KEEP_ORIGINAL", label: "transformError", options: ["KEEP_ORIGINAL", "SET_NULL", "USE_DEFAULT", "FAIL"],
+                optionLabels: FALLBACK_LABELS },
+            { key: "defaultValue", initial: "", visible: config => config.onError === "USE_DEFAULT" },
+            { key: "dateFormat", initial: "", label: "castDateFormat", visible: config => config.targetType === "DATE" }
+        ]
     },
     eval: {
         type: "TRANSFORMER",
@@ -776,9 +784,8 @@ const OPERATOR_CATALOG = {
         operator: "DATA_QUALITY",
         defaultName: t("studio.operator.dataQuality", "Data validation"),
         runnableInRuntime: true,
-        defaultConfig: { mode: "DIRTY_PORT", errorField: "_streamcraft_quality_errors", includeRuleName: false,
-            rules: [defaultDataQualityRule()], note: "" },
-        extraControls: [{ key: "includeRuleName", type: "checkbox" }]
+        defaultConfig: { mode: "DIRTY_PORT", errorField: "_streamcraft_quality_errors", rules: [defaultDataQualityRule()], note: "" },
+        extraControls: [{ key: "includeRuleName", initial: false, type: "checkbox" }]
     },
     timeDerive: {
         type: "TRANSFORMER",
@@ -1087,6 +1094,13 @@ const OPERATOR_CATALOG = {
         ]
     }
 };
+
+// Apply optional inspector defaults to both new nodes and definitions saved before the controls existed.
+for (const entry of Object.values(OPERATOR_CATALOG)) {
+    for (const control of entry.extraControls ?? []) {
+        if (control.initial !== undefined) entry.defaultConfig[control.key] = control.initial;
+    }
+}
 
 const state = {
     currentPipelineId: STUDIO_BOOTSTRAP?.dataset.pipelineId || null,
@@ -5386,6 +5400,9 @@ function normalizeNode(node) {
         config.writeMode = String(node.config?.writeMode ?? "").trim().toUpperCase() || (config.enableUpsert ? "UPSERT" : "INSERT");
         if ("enableUpsert" in config) config.enableUpsert = config.writeMode === "UPSERT";
     }
+    if (node.operator === "CAST" && normalizedNode.config.targetType === "INTEGER") {
+        normalizedNode.config.targetType = "INT";
+    }
     if (node.operator === "PUT") {
         const config = normalizedNode.config;
         if (typeof config.value !== "string") config.value = JSON.stringify(config.value);
@@ -7554,6 +7571,13 @@ function bindInspectorInputs() {
 
     byId("put-value-mode")?.addEventListener("change", () => {
         updatePutValueModeUI(byId("put-value-mode")?.value || "LITERAL");
+    });
+
+    ["cast-target-type"].forEach(id => {
+        byId(id)?.addEventListener("change", () => {
+            const node = findNodeById(state.selectedNodeId);
+            if (node?.type === "TRANSFORMER") renderConnectorControls(node, "record-transform-config");
+        });
     });
 
     byId("cast-output-mode")?.addEventListener("change", () => {

@@ -1,13 +1,18 @@
 package com.streamcraft.core.runtime.transform.transforms;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.streamcraft.core.model.DataEntity;
 import com.streamcraft.core.model.PipelineNode;
 import com.streamcraft.core.runtime.transform.TransformFactory;
 import com.streamcraft.core.runtime.transform.TransformOutputs;
+import com.streamcraft.shared.transforms.CodecTransformConfig;
+import com.streamcraft.shared.transforms.CodecTransformConfig.Serialize;
 import java.util.ArrayList;
-import java.util.List;
+import java.util.Date;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import org.apache.flink.api.common.functions.OpenContext;
@@ -22,55 +27,65 @@ public class SerializeTransformFactory implements TransformFactory {
 
     @Override
     public TransformOutputs apply(DataStream<DataEntity> input, PipelineNode node) {
-        String targetField = node.config().path("targetField").asText();
-        String format = node.config().path("format").asText("JSON");
-        String delimiter = node.config().path("delimiter").asText(",");
-        List<String> sourceFields = new ArrayList<>();
-        node.config().path("sourceFields").forEach(f -> sourceFields.add(f.asText()));
+        return TransformOutputs.single(input.map(new SerializeFields(node.config())).name(node.name()));
+    }
 
-        return TransformOutputs.single(input.map(new RichMapFunction<DataEntity, DataEntity>() {
-            private static final long serialVersionUID = 1L;
-            private transient ObjectMapper objectMapper;
+    static final class SerializeFields extends RichMapFunction<DataEntity, DataEntity> {
+        private static final long serialVersionUID = 1L;
+        private final String targetField;
+        private final String format;
+        private final String delimiter;
+        private final List<String> sourceFields = new ArrayList<>();
+        private final Serialize options;
+        private transient ObjectMapper objectMapper;
 
-            @Override
-            public void open(OpenContext openContext) {
-                objectMapper = new ObjectMapper();
+        SerializeFields(JsonNode config) {
+            targetField = config.path("targetField").asText();
+            format = config.path("format").asText("JSON");
+            delimiter = config.path("delimiter").asText(",");
+            config.path("sourceFields").forEach(f -> sourceFields.add(f.asText()));
+            options = CodecTransformConfig.parseSerialize(config);
+        }
+
+        @Override
+        public void open(OpenContext openContext) {
+            objectMapper = new ObjectMapper();
+            if (options.ignoreNullFields()) {
+                objectMapper.setSerializationInclusion(JsonInclude.Include.NON_NULL);
             }
+            if (options.dateFormat() != null) {
+                objectMapper.setDateFormat(options.dateFormat());
+            }
+        }
 
-            @Override
-            public DataEntity map(DataEntity entity) throws Exception {
-                try {
-                    Map<String, Object> toSerialize = new LinkedHashMap<>();
-                    for (String field : sourceFields) {
-                        if (entity.fields().containsKey(field)) {
-                            toSerialize.put(field, entity.fields().get(field));
-                        }
+        @Override
+        public DataEntity map(DataEntity entity) {
+            try {
+                Map<String, Object> selected = new LinkedHashMap<>();
+                for (String field : sourceFields) {
+                    if (entity.fields().containsKey(field)) {
+                        selected.put(field, entity.fields().get(field));
                     }
-                    SerializationInput serializationInput = resolveSerializationInput(sourceFields, entity.fields());
-                    String serialized = switch (format) {
-                        case "JSON" -> objectMapper.writeValueAsString(toSerialize);
-                        case "KV" -> toKv(serializationInput);
-                        case "CSV" -> toCsv(serializationInput, delimiter);
-                        case "XML" -> toXml(serializationInput);
-                        default -> objectMapper.writeValueAsString(toSerialize);
-                    };
-                    return entity.withField(targetField, serialized);
-                } catch (Exception exception) {
-                    LOG.warn(
-                            "Skipping Serialize transform for record '{}' on target field '{}' because {}",
-                            entity.id(),
-                            targetField,
-                            exception.getMessage());
-                    return entity;
                 }
+                String serialized = switch (format) {
+                    case "KV" -> toKv(resolveSerializationInput(sourceFields, selected, options));
+                    case "CSV" -> toCsv(resolveSerializationInput(sourceFields, selected, options), delimiter);
+                    case "XML" -> toXml(resolveSerializationInput(sourceFields, selected, options));
+                    default -> objectMapper.writeValueAsString(selected);
+                };
+                return entity.withField(targetField, serialized);
+            } catch (Exception exception) {
+                LOG.warn("Skipping Serialize transform for record '{}' on target field '{}' because {}",
+                        entity.id(), targetField, exception.getMessage());
+                return entity;
             }
-        }).name(node.name()));
+        }
     }
 
     private static String toKv(SerializationInput serializationInput) {
         List<String> parts = new ArrayList<>();
         for (FieldEntry entry : serializationInput.entries()) {
-            parts.add(entry.name() + "=" + stringifyScalar(entry.value()));
+            parts.add(entry.name() + "=" + entry.value());
         }
         return String.join("&", parts);
     }
@@ -78,7 +93,7 @@ public class SerializeTransformFactory implements TransformFactory {
     private static String toCsv(SerializationInput serializationInput, String delimiter) {
         List<String> parts = new ArrayList<>();
         for (FieldEntry entry : serializationInput.entries()) {
-            parts.add(stringifyScalar(entry.value()));
+            parts.add(entry.value());
         }
         return String.join(resolveDelimiter(delimiter), parts);
     }
@@ -89,7 +104,7 @@ public class SerializeTransformFactory implements TransformFactory {
             builder.append('<')
                     .append(entry.name())
                     .append('>')
-                    .append(escapeXml(stringifyScalar(entry.value())))
+                    .append(escapeXml(entry.value()))
                     .append("</")
                     .append(entry.name())
                     .append('>');
@@ -98,31 +113,31 @@ public class SerializeTransformFactory implements TransformFactory {
         return builder.toString();
     }
 
-    private static SerializationInput resolveSerializationInput(List<String> sourceFields, Map<String, Object> fields) {
+    private static SerializationInput resolveSerializationInput(
+            List<String> sourceFields, Map<String, Object> fields, Serialize options) {
+        List<FieldEntry> entries = new ArrayList<>();
         if (sourceFields.size() == 1) {
             String rootField = sourceFields.get(0);
-            Object value = fields.get(rootField);
-            if (value instanceof Map<?, ?> nestedMap) {
-                List<FieldEntry> entries = new ArrayList<>();
-                for (Map.Entry<?, ?> entry : nestedMap.entrySet()) {
-                    entries.add(new FieldEntry(String.valueOf(entry.getKey()), entry.getValue()));
-                }
+            if (fields.get(rootField) instanceof Map<?, ?> nestedMap) {
+                nestedMap.forEach((key, value) -> addEntry(entries, String.valueOf(key), value, options));
                 return new SerializationInput(rootField, entries);
             }
         }
-
-        List<FieldEntry> entries = new ArrayList<>();
-        for (String sourceField : sourceFields) {
-            if (!fields.containsKey(sourceField)) {
-                continue;
+        for (String field : sourceFields) {
+            if (fields.containsKey(field)) {
+                addEntry(entries, field, fields.get(field), options);
             }
-            entries.add(new FieldEntry(sourceField, fields.get(sourceField)));
         }
         return new SerializationInput("root", entries);
     }
 
-    private static String stringifyScalar(Object value) {
-        return Objects.toString(value, "null");
+    private static void addEntry(List<FieldEntry> entries, String name, Object value, Serialize options) {
+        if (value == null && options.ignoreNullFields()) {
+            return;
+        }
+        String text = value instanceof Date date && options.dateFormat() != null
+                ? options.dateFormat().format(date) : Objects.toString(value, "null");
+        entries.add(new FieldEntry(name, text));
     }
 
     private static String resolveDelimiter(String delimiter) {
@@ -138,7 +153,7 @@ public class SerializeTransformFactory implements TransformFactory {
                 .replace("'", "&apos;");
     }
 
-    private record FieldEntry(String name, Object value) {}
+    private record FieldEntry(String name, String value) {}
 
     private record SerializationInput(String rootName, List<FieldEntry> entries) {}
 }

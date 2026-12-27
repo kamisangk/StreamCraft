@@ -7,6 +7,8 @@ import com.streamcraft.core.model.DataEntity;
 import com.streamcraft.core.model.PipelineNode;
 import com.streamcraft.core.runtime.transform.TransformFactory;
 import com.streamcraft.core.runtime.transform.TransformOutputs;
+import com.streamcraft.shared.transforms.CodecTransformConfig;
+import com.streamcraft.shared.transforms.CodecTransformConfig.OnError;
 import java.io.StringReader;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -14,8 +16,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
 import javax.xml.parsers.DocumentBuilderFactory;
-import org.apache.flink.api.common.functions.OpenContext;
-import org.apache.flink.api.common.functions.RichMapFunction;
 import org.apache.flink.streaming.api.datastream.DataStream;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
@@ -24,6 +24,8 @@ import org.w3c.dom.NodeList;
 import org.xml.sax.InputSource;
 
 public class DeserializeTransformFactory implements TransformFactory {
+
+    private static final ObjectMapper JSON = new ObjectMapper();
 
     @Override
     public TransformOutputs apply(DataStream<DataEntity> input, PipelineNode node) {
@@ -34,32 +36,32 @@ public class DeserializeTransformFactory implements TransformFactory {
         List<String> fieldNames = new ArrayList<>();
         node.config().path("fieldNames").forEach(item -> fieldNames.add(item.asText()));
 
-        return TransformOutputs.single(input.map(new RichMapFunction<DataEntity, DataEntity>() {
-            private static final long serialVersionUID = 1L;
-            private transient ObjectMapper objectMapper;
+        OnError policy = CodecTransformConfig.parseDeserialize(node.config());
+        return TransformOutputs.single(input.map(entity ->
+                map(entity, field, targetField, format, fieldNames, delimiter, policy)).name(node.name()));
+    }
 
-            @Override
-            public void open(OpenContext openContext) {
-                objectMapper = new ObjectMapper();
+    static DataEntity map(DataEntity entity, String field, String targetField, String format,
+            List<String> fieldNames, String delimiter, OnError policy) {
+        Object value = entity.fields().get(field);
+        if (value == null) {
+            return entity;
+        }
+        Object parsed = null;
+        if (value instanceof String text) {
+            try {
+                parsed = parseValue(text, format, fieldNames, delimiter);
+            } catch (Exception malformed) {
+                // Both parser exceptions and unsupported shapes follow the same policy below.
             }
-
-            @Override
-            public DataEntity map(DataEntity entity) throws Exception {
-                Object value = entity.fields().get(field);
-                if (!(value instanceof String stringValue)) {
-                    return entity;
-                }
-                try {
-                    Object parsed = parseValue(stringValue, format, fieldNames, delimiter);
-                    if (parsed == null) {
-                        return entity;
-                    }
-                    return entity.withField(targetField, parsed);
-                } catch (Exception exception) {
-                    return entity;
-                }
-            }
-        }).name(node.name()));
+        }
+        if (parsed != null || policy == OnError.SET_NULL) {
+            return entity.withField(targetField, parsed);
+        }
+        if (policy == OnError.FAIL) {
+            throw new IllegalArgumentException("DESERIALIZE cannot parse field '" + field + "' as " + format);
+        }
+        return entity;
     }
 
     private static Object parseValue(String value, String format, List<String> fieldNames, String delimiter)
@@ -74,12 +76,11 @@ public class DeserializeTransformFactory implements TransformFactory {
     }
 
     private static Map<String, Object> parseJsonObject(String value) throws Exception {
-        ObjectMapper objectMapper = new ObjectMapper();
-        JsonNode json = objectMapper.readTree(value);
+        JsonNode json = JSON.readTree(value);
         if (!json.isObject()) {
             return null;
         }
-        return objectMapper.convertValue(json, new TypeReference<Map<String, Object>>() {});
+        return JSON.convertValue(json, new TypeReference<Map<String, Object>>() {});
     }
 
     private static Map<String, Object> parseKv(String value) {

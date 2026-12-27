@@ -40,6 +40,7 @@ import com.streamcraft.shared.transforms.SqlTransformConfig;
 import com.streamcraft.shared.transforms.MetadataConfig;
 import com.streamcraft.shared.transforms.FieldMapperConfig;
 import com.streamcraft.shared.transforms.JsonPathConfig;
+import com.streamcraft.shared.transforms.CodecTransformConfig;
 import com.streamcraft.shared.transforms.FilterErrorPolicy;
 import com.streamcraft.shared.transforms.GrokConfig;
 import com.streamcraft.shared.transforms.PutConfig;
@@ -67,7 +68,7 @@ public final class PipelineNodeConfigValidationSupport {
     private static final Set<String> SUPPORTED_CUSTOM_CODE_ERROR_STRATEGIES =
             Set.of("KEEP_ORIGINAL", "SKIP", "FAIL");
     private static final Set<String> SUPPORTED_CAST_TARGET_TYPES =
-            Set.of("STRING", "INT", "INTEGER", "LONG", "DOUBLE", "FLOAT", "BOOLEAN");
+            Set.of("STRING", "INT", "INTEGER", "LONG", "DOUBLE", "FLOAT", "BOOLEAN", "DATE");
 
     private PipelineNodeConfigValidationSupport() {
     }
@@ -421,12 +422,14 @@ public final class PipelineNodeConfigValidationSupport {
         if ("CSV".equals(format)) {
             requireNonEmptyArray(config, "fieldNames", error);
         }
+        validateParsedConfig("DESERIALIZE", config, error, CodecTransformConfig::parseDeserialize);
     }
 
     private static void validateSerialize(JsonNode config, ValidationErrorFactory error) {
         requireNonEmptyArray(config, "sourceFields", error);
         requireText(config, "targetField", error);
         validateTransformSerdeFormat(config, error);
+        validateParsedConfig("SERIALIZE", config, error, CodecTransformConfig::parseSerialize);
     }
 
     private static void validateGrok(JsonNode config, ValidationErrorFactory error) {
@@ -440,6 +443,7 @@ public final class PipelineNodeConfigValidationSupport {
         requireText(config, "inputField", error);
         requireText(config, "outputField", error);
         validateCastTargetType(pathText(config, "targetType"), error);
+        validateParsedConfig("CAST", config, error, CodecTransformConfig::parseCast);
     }
 
     private static void validateRename(JsonNode config, ValidationErrorFactory error) {
@@ -507,7 +511,7 @@ public final class PipelineNodeConfigValidationSupport {
         if (!SUPPORTED_CAST_TARGET_TYPES.contains(normalized)) {
             throw error.apply(new ValidationError(
                     "pipeline.validation.targetType.oneOf",
-                    "Node config targetType must be one of: STRING, INT, INTEGER, LONG, DOUBLE, FLOAT, BOOLEAN"));
+                    "Node config targetType must be one of: STRING, INT, INTEGER, LONG, DOUBLE, FLOAT, BOOLEAN, DATE"));
         }
     }
 
