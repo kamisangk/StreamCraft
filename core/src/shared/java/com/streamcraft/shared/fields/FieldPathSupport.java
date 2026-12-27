@@ -8,6 +8,12 @@ public final class FieldPathSupport {
     private FieldPathSupport() {
     }
 
+    /** A name with an empty segment can only address a literal key. */
+    public static boolean isNestedPath(String path) {
+        return path != null && path.contains(".")
+                && !path.startsWith(".") && !path.endsWith(".") && !path.contains("..");
+    }
+
     public static Lookup lookup(Map<String, Object> fields, String path) {
         if (fields == null || path == null || path.isBlank()) {
             return Lookup.notFound();
@@ -15,13 +21,13 @@ public final class FieldPathSupport {
         if (fields.containsKey(path)) {
             return Lookup.found(fields.get(path));
         }
-        if (!path.contains(".")) {
+        if (!isNestedPath(path)) {
             return Lookup.notFound();
         }
 
         Object current = fields;
         for (String segment : path.split("\\.", -1)) {
-            if (segment.isEmpty() || !(current instanceof Map<?, ?> currentMap)) {
+            if (!(current instanceof Map<?, ?> currentMap)) {
                 return Lookup.notFound();
             }
             if (!currentMap.containsKey(segment)) {
@@ -35,7 +41,7 @@ public final class FieldPathSupport {
     /** A nested write also replaces any non-object parent along its path. */
     public static boolean wouldOverwrite(Map<String, Object> fields, String path) {
         if (fields.containsKey(path)) return true;
-        if (!path.contains(".")) return false;
+        if (!isNestedPath(path)) return false;
         Object current = fields;
         for (String key : path.split("\\.", -1)) {
             if (!(current instanceof Map<?, ?> parent)) return true;
@@ -50,7 +56,7 @@ public final class FieldPathSupport {
         if (path == null || path.isBlank()) {
             return copy;
         }
-        if (!path.contains(".")) {
+        if (copy.containsKey(path) || !isNestedPath(path)) {
             copy.put(path, value);
             return copy;
         }

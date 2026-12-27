@@ -1,5 +1,6 @@
 package com.streamcraft.core.model;
 
+import com.streamcraft.shared.fields.FieldPathSupport;
 import java.io.Serializable;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -29,7 +30,7 @@ public record DataEntity(
 
     @SuppressWarnings("unchecked")
     private static void putNestedValue(Map<String, Object> fields, String key, Object value) {
-        if (key == null || key.isBlank() || !key.contains(".")) {
+        if (fields.containsKey(key) || !FieldPathSupport.isNestedPath(key)) {
             fields.put(key, value);
             return;
         }
@@ -52,16 +53,11 @@ public record DataEntity(
         current.put(path[path.length - 1], value);
     }
 
-    @SuppressWarnings("unchecked")
     private static void removeNestedValue(Map<String, Object> fields, String key) {
         if (key == null || key.isBlank()) {
             return;
         }
-        if (!key.contains(".")) {
-            fields.remove(key);
-            return;
-        }
-        if (fields.containsKey(key)) {
+        if (fields.containsKey(key) || !FieldPathSupport.isNestedPath(key)) {
             fields.remove(key);
             return;
         }

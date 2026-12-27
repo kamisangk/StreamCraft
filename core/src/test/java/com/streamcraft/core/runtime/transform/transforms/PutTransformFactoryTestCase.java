@@ -40,6 +40,20 @@ class PutTransformFactoryTestCase {
     }
 
     @Test
+    void putRespectsOverwriteForNullDottedKeyAndReadsBackTheNewValue() {
+        Map<String, Object> fields = new LinkedHashMap<>();
+        fields.put("a.b", null);
+        DataEntity input = new DataEntity("id", 1L, fields, Map.of());
+        var config = new ObjectMapper().createObjectNode().put("field", "a.b").put("value", "new");
+
+        assertSame(input, PutTransformFactory.put(input, PutConfig.parse(config.put("overwrite", false))));
+        DataEntity updated = PutTransformFactory.put(input, PutConfig.parse(config.put("overwrite", true)));
+        assertEquals(Map.of("a.b", "new"), updated.fields());
+        assertEquals("new", PutTransformFactory.resolveValue(updated, "${a.b}"));
+        assertEquals(fields, input.fields());
+    }
+
+    @Test
     void convertsTypedLiteralsAndResolvedReferences() {
         var config = new ObjectMapper().createObjectNode().put("field", "out").put("value", "${a.b}");
         var entity = entityWithNestedValue();
