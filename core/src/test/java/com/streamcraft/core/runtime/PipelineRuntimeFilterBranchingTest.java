@@ -83,6 +83,25 @@ class PipelineRuntimeFilterBranchingTest {
     }
 
     @Test
+    void skipsOnlyExpressionFailuresWhenConfigured() throws Exception {
+        var env = StreamExecutionEnvironment.getExecutionEnvironment();
+        env.setParallelism(1);
+        CAPTURED_RECORDS.clear();
+        var sink = new CapturingKafkaSinkFactory();
+        var runtime = pipelineRuntime(env, new KafkaSourceFactory(), new MockSourceFactory(), sink,
+                new TransformOperatorFactory(), true);
+        var pipeline = definitionWithTrueAndFalseSinks();
+        var filter = pipeline.nodes().stream().filter(node -> node.operator() == PipelineOperator.FILTER)
+                .findFirst().orElseThrow();
+        ((ObjectNode) filter.config()).put("condition", "['status'] == 'active' && (1 / 0 > 0)").put("onError", "SKIP");
+        runtime.run(pipeline);
+        env.execute("filter-skip-failure");
+        assertEquals(0, sink.recordsFor("sink-true").size());
+        assertEquals(1, sink.recordsFor("sink-false").size());
+        assertEquals("inactive", sink.recordsFor("sink-false").get(0).get("status"));
+    }
+
+    @Test
     void allowsUnconnectedFilterFalseBranchAndDropsUnmatchedRecords() throws Exception {
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
         env.setParallelism(1);

@@ -94,6 +94,7 @@ class PipelineRuntimeDataQualityTransformTest {
                                 {
                                   "mode": "MARK_ERROR",
                                   "errorField": "quality.errors",
+                                  "includeRuleName": true,
                                   "rules": [
                                     {
                                       "field": "amount",
@@ -114,6 +115,7 @@ class PipelineRuntimeDataQualityTransformTest {
                                       "ruleType": "LENGTH",
                                       "minLength": 2,
                                       "maxLength": 4,
+                                      "ruleName": "status-length",
                                       "customMessage": "status length is invalid"
                                     }
                                   ]
@@ -133,7 +135,7 @@ class PipelineRuntimeDataQualityTransformTest {
         assertEquals("ok", records.get(0).get("status"));
         assertEquals(List.of(), records.get(0).getOrDefault("quality", List.of()));
         assertNotNull(records.get(1).get("quality"));
-        assertTrue(qualityErrors(records.get(1)).contains("status length is invalid"));
+        assertTrue(qualityErrors(records.get(1)).contains("[status-length] status length is invalid"));
     }
 
     @Test

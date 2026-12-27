@@ -6,6 +6,7 @@ import com.streamcraft.shared.expression.SafeExpressionSupport;
 import com.streamcraft.core.runtime.transform.TransformFactory;
 import com.streamcraft.core.runtime.transform.TransformOutputs;
 import com.streamcraft.shared.port.RuntimePortContract;
+import com.streamcraft.shared.transforms.FilterErrorPolicy;
 import java.util.Map;
 import org.apache.flink.api.common.functions.OpenContext;
 import org.apache.flink.streaming.api.datastream.SingleOutputStreamOperator;
@@ -23,6 +24,7 @@ public class FilterTransformFactory implements TransformFactory {
     @Override
     public TransformOutputs apply(DataStream<DataEntity> input, PipelineNode node) {
         String condition = node.config().path("condition").asText();
+        FilterErrorPolicy policy = FilterErrorPolicy.parse(node.config());
         OutputTag<DataEntity> rejectedOutputTag = new OutputTag<>(node.id() + "-rejected") {
             private static final long serialVersionUID = 1L;
         };
@@ -44,12 +46,12 @@ public class FilterTransformFactory implements TransformFactory {
                 Boolean result;
                 try {
                     result = compiledCondition.evaluateBoolean(entity.fields());
-                } catch (Exception exception) {
-                    LOG.warn(
-                            "Routing Filter transform record '{}' to rejected branch because {}",
-                            entity.id(),
-                            exception.getMessage());
-                    context.output(rejectedOutputTag, entity);
+                } catch (RuntimeException exception) {
+                    if (policy == FilterErrorPolicy.FAIL) throw exception;
+                    if (policy == FilterErrorPolicy.REJECT) {
+                        LOG.warn("Routing Filter record '{}' to rejected after expression failure", entity.id());
+                        context.output(rejectedOutputTag, entity);
+                    }
                     return;
                 }
                 if (result != null && result) {

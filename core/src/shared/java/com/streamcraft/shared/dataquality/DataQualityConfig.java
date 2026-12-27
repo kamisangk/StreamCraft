@@ -6,7 +6,8 @@ import java.util.List;
 public record DataQualityConfig(
         List<Rule> rules,
         Mode mode,
-        String errorField) implements Serializable {
+        String errorField,
+        boolean includeRuleName) implements Serializable {
 
     public static final String DEFAULT_ERROR_FIELD = "_streamcraft_quality_errors";
 
@@ -53,13 +54,15 @@ public record DataQualityConfig(
             Integer maxLength,
             List<String> enumValues,
             String pattern,
-            String customMessage) implements Serializable {
+            String customMessage,
+            String ruleName) implements Serializable {
 
         public Rule {
             field = field == null ? "" : field.trim();
             ruleType = ruleType == null ? RuleType.NOT_NULL : ruleType;
             enumValues = enumValues == null ? List.of() : List.copyOf(enumValues);
             pattern = pattern == null ? "" : pattern.trim();
+            ruleName = ruleName == null || ruleName.isBlank() ? ruleType.name() : ruleName.trim();
             customMessage = customMessage == null ? "" : customMessage.trim();
         }
     }

@@ -40,6 +40,7 @@ import com.streamcraft.shared.transforms.SqlTransformConfig;
 import com.streamcraft.shared.transforms.MetadataConfig;
 import com.streamcraft.shared.transforms.FieldMapperConfig;
 import com.streamcraft.shared.transforms.JsonPathConfig;
+import com.streamcraft.shared.transforms.FilterErrorPolicy;
 import com.streamcraft.shared.transforms.PutConfig;
 import com.streamcraft.shared.transforms.RenameConfig;
 import com.streamcraft.shared.transforms.RegexExtractConfig;
@@ -100,8 +101,10 @@ public final class PipelineNodeConfigValidationSupport {
             case "JDBC_LOOKUP" -> validateParsedConfig(operator, config, error, JdbcLookupConfig::parse);
             case "DESERIALIZE" -> validateDeserialize(safeConfig, error);
             case "SERIALIZE" -> validateSerialize(safeConfig, error);
-            case "FILTER" -> SafeExpressionSupport.validate(
-                    pathText(safeConfig, "condition"), "Filter condition");
+            case "FILTER" -> {
+                SafeExpressionSupport.validate(pathText(safeConfig, "condition"), "Filter condition");
+                validateParsedConfig(operator, config, error, FilterErrorPolicy::parse);
+            }
             case "GROK" -> validateGrok(safeConfig, error);
             case "CAST" -> validateCast(safeConfig, error);
             case "PUT" -> validateParsedConfig(operator, config, error, PutConfig::parse);

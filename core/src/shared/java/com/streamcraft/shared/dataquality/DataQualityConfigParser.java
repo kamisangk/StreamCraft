@@ -28,7 +28,10 @@ public final class DataQualityConfigParser {
         if (rules.isEmpty()) {
             throw error.apply(ValidationError.rulesRequired());
         }
-        return new DataQualityConfig(rules, mode, errorField);
+        if (safeConfig.hasNonNull("includeRuleName") && !safeConfig.get("includeRuleName").isBoolean()) {
+            throw error.apply(ValidationError.unsupportedValue("includeRuleName", safeConfig.get("includeRuleName").asText()));
+        }
+        return new DataQualityConfig(rules, mode, errorField, safeConfig.path("includeRuleName").asBoolean(false));
     }
 
     private static List<Rule> rules(JsonNode config, ValidationErrorFactory error) {
@@ -71,7 +74,8 @@ public final class DataQualityConfigParser {
                     maxLength,
                     enumValues,
                     pattern,
-                    text(item, "customMessage", "")));
+                    text(item, "customMessage", ""),
+                    text(item, "ruleName", "")));
         }
         return result;
     }

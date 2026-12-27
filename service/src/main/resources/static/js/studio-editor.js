@@ -644,7 +644,9 @@ const OPERATOR_CATALOG = {
         operator: "FILTER",
         defaultName: t("studio.operator.filter", "Filter"),
         runnableInRuntime: true,
-        defaultConfig: { condition: "", note: "" }
+        defaultConfig: { condition: "", onError: "REJECT", note: "" },
+        extraControls: [{ key: "onError", label: "transformError", options: ["REJECT", "SKIP", "FAIL"],
+            optionLabels: { REJECT: "rejectRecord", SKIP: "skipRecord", FAIL: "failRecord" } }]
     },
     grok: {
         type: "TRANSFORMER",
@@ -754,7 +756,9 @@ const OPERATOR_CATALOG = {
         operator: "DATA_QUALITY",
         defaultName: t("studio.operator.dataQuality", "Data validation"),
         runnableInRuntime: true,
-        defaultConfig: { mode: "DIRTY_PORT", errorField: "_streamcraft_quality_errors", rules: [{ field: "", ruleType: "NOT_NULL", valueType: "STRING", min: "", max: "", minLength: "", maxLength: "", enumValues: "", pattern: "", customMessage: "" }], note: "" }
+        defaultConfig: { mode: "DIRTY_PORT", errorField: "_streamcraft_quality_errors", includeRuleName: false,
+            rules: [defaultDataQualityRule()], note: "" },
+        extraControls: [{ key: "includeRuleName", type: "checkbox" }]
     },
     timeDerive: {
         type: "TRANSFORMER",
@@ -1970,6 +1974,7 @@ function normalizeDataQualityRules(rules) {
         maxLength: item?.maxLength == null ? "" : String(item.maxLength),
         enumValues: Array.isArray(item?.enumValues) ? item.enumValues.join(",") : String(item?.enumValues || ""),
         pattern: item?.pattern == null ? "" : String(item.pattern),
+        ruleName: String(item?.ruleName ?? ""),
         customMessage: item?.customMessage == null ? "" : String(item.customMessage)
     })).filter(item => item.field || item.ruleType || item.valueType || item.min || item.max || item.minLength || item.maxLength || item.enumValues || item.pattern || item.customMessage);
     return rows.length > 0 ? rows : [defaultDataQualityRule()];
@@ -2012,6 +2017,7 @@ function renderDataQualityRules(rules) {
         const maxLengthInput = fragment.querySelector("[data-role='data-quality-rule-max-length']");
         const enumInput = fragment.querySelector("[data-role='data-quality-rule-enum-values']");
         const patternInput = fragment.querySelector("[data-role='data-quality-rule-pattern']");
+        fragment.querySelector("[data-role='data-quality-rule-name']").value = item.ruleName || "";
         const customMessageInput = fragment.querySelector("[data-role='data-quality-rule-message']");
         const removeButton = fragment.querySelector("[data-role='remove-data-quality-rule']");
         if (fieldInput) fieldInput.value = item.field || "";
@@ -2050,6 +2056,7 @@ function collectDataQualityRules() {
             maxLength: item.querySelector("[data-role='data-quality-rule-max-length']")?.value?.trim?.() || "",
             enumValues: (item.querySelector("[data-role='data-quality-rule-enum-values']")?.value || "").trim(),
             pattern: item.querySelector("[data-role='data-quality-rule-pattern']")?.value?.trim?.() || "",
+            ruleName: item.querySelector("[data-role='data-quality-rule-name']")?.value.trim() || "",
             customMessage: item.querySelector("[data-role='data-quality-rule-message']")?.value?.trim?.() || ""
         }))
         .filter(item => item.field || item.ruleType || item.valueType || item.min || item.max || item.minLength || item.maxLength || item.enumValues || item.pattern || item.customMessage);
@@ -3344,6 +3351,7 @@ function syncSelectedNodeConfigFromInspector() {
                     const nextRule = {
                         field: rule.field,
                         ruleType: rule.ruleType || "NOT_NULL",
+                        ruleName: rule.ruleName,
                         customMessage: rule.customMessage || ""
                     };
                     if (rule.ruleType === "TYPE") {
@@ -7243,6 +7251,7 @@ function bindInspectorInputs() {
                 && !event.target.matches("[data-role='data-quality-rule-max-length']")
                 && !event.target.matches("[data-role='data-quality-rule-enum-values']")
                 && !event.target.matches("[data-role='data-quality-rule-pattern']")
+                && !event.target.matches("[data-role='data-quality-rule-name']")
                 && !event.target.matches("[data-role='data-quality-rule-message']")) {
             return;
         }

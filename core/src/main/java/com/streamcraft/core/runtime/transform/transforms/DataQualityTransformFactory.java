@@ -84,7 +84,9 @@ public class DataQualityTransformFactory implements TransformFactory {
         private List<String> validate(DataEntity entity, List<CompiledRule> rules) {
             List<String> violations = new ArrayList<>();
             for (CompiledRule rule : rules) {
-                violations.addAll(rule.validate(entity));
+                for (String message : rule.validate(entity)) {
+                    violations.add(config.includeRuleName() ? "[" + rule.rule.ruleName() + "] " + message : message);
+                }
             }
             return violations;
         }
