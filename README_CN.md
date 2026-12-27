@@ -180,6 +180,10 @@ Connector/J，`fetchSize` 默认 1000。全量分片使用 `partitionNum`、
 | `INFLUXDB_SINK` | 写入 InfluxDB 点数据 |
 | `HDFS_FILE_SINK` | 写入 HDFS 文件 |
 
+将 `KAFKA_SINK` 的 `deliveryGuarantee` 设为 `EXACTLY_ONCE` 时，需启用 Flink 检查点，保持 DSL 的 `pipelineId` 稳定，并设置 `STREAMCRAFT_DEPLOYMENT_NAMESPACE`。共享同一 Kafka 集群的独立部署应使用不同的命名空间。
+
+`transactionTimeoutMs` 默认值为 `600000`（10 分钟）。请将其设为大于预计的检查点与恢复总耗时，且不超过 Kafka Broker 的 `transaction.max.timeout.ms`。下游消费者应设置 `isolation.level=read_committed`，只读取已提交的事务。
+
 `MYSQL_SINK` 需要配置 `url`、`table` 和 `fields`。可以用 `database` 覆盖
 JDBC URL 中的默认数据库，并填写 `username` 和 `password`。`batchSize` 默认为
 1000，`batchIntervalMs` 默认为 5000。写入端收到记录时检查批次间隔，checkpoint
@@ -205,6 +209,8 @@ JDBC URL 中的默认数据库，并填写 `username` 和 `password`。`batchSiz
 | `streamcraft.flink.core-jar-path` | `../core/target/streamcraft-core.jar` | Core JAR 路径 |
 | `streamcraft.flink.connect-timeout` | `2s` | Flink REST 连接超时 |
 | `streamcraft.flink.read-timeout` | `3s` | Flink REST 读取超时 |
+| `streamcraft.flink.checkpoint-storage` | 空 | 远程提交必填。设置 Flink 集群可读写的持久化检查点存储 URI，可通过 `STREAMCRAFT_CHECKPOINT_STORAGE` 指定 |
+| `streamcraft.deployment.namespace` | 空 | Kafka `EXACTLY_ONCE` 必填。可通过 `STREAMCRAFT_DEPLOYMENT_NAMESPACE` 指定稳定的部署命名空间 |
 | `streamcraft.runtime-target.validation-interval` | `5000` | 运行目标健康检查间隔（毫秒） |
 | `streamcraft.pipeline.runtime.service-base-url` | `http://localhost:8080` | Flink 作业回访 Service 的基础 URL |
 | `streamcraft.pipeline.runtime.parallelism` | `1` | 默认流水线并行度 |
@@ -257,7 +263,7 @@ streamcraft-<version>-bin/
 | `GET` | `/api/pipelines/{id}/definition` | 运行时流水线定义 |
 | `POST` | `/api/pipelines/preview` | 预览流水线 |
 | `POST` | `/api/pipelines/{id}/run` | 运行流水线 |
-| `POST` | `/api/pipelines/{id}/stop` | 停止流水线 |
+| `POST` | `/api/pipelines/{id}/stop` | 请求异步停止流水线 |
 | `DELETE` | `/api/pipelines/{id}` | 删除流水线 |
 | `GET` | `/api/pipelines/{id}/metrics` | 查询 Flink 指标 |
 | `GET` | `/api/pipelines/monitor` | 全局任务监控数据 |
@@ -265,6 +271,11 @@ streamcraft-<version>-bin/
 | `GET` | `/api/runtime-target` | 查询 Flink 目标 |
 | `PUT` | `/api/runtime-target/standalone` | 保存 Flink 目标 |
 | `POST` | `/api/settings/password` | 修改管理员密码 |
+
+### 停止与重试
+
+- 调用 `/stop` 后，若 `lastRunStatus` 仍为 `RUNNING`，请通过 `GET /api/pipelines/{id}` 刷新状态。确认作业结束后再删除或重跑。Flink 的 `FINISHED` 和 `CANCELED` 均显示为 `STOPPED`。
+- Kafka `EXACTLY_ONCE` 流水线提交超时或中断后，请从发起提交时算起等待至少 2 分钟再重试。重试时，Service 会按原 JobID 查询 Flink。只有确认作业已结束或 Flink 返回 404 时，才会释放旧的运行锁。若查询失败，请先恢复与 Flink 的连接。
 
 ## 许可证
 

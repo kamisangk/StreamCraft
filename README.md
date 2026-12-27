@@ -43,12 +43,6 @@ Source → Transform → Sink processing runs in the Flink cluster and connects 
 
 ## Screenshots
 
-Kafka sinks using `EXACTLY_ONCE` require checkpointing and a stable deployment
-identity. The optional DSL field `transactionTimeoutMs` defaults to `600000`
-(10 minutes). Set it above the expected checkpoint and recovery duration, and
-no higher than the broker's `transaction.max.timeout.ms`. Downstream consumers
-must use `isolation.level=read_committed` to hide uncommitted transactions.
-
 <p align="center">
   <img src=".github/docs/assets/monitor-dark.png" alt="Task monitoring (dark mode)" width="100%">
   <img src=".github/docs/assets/dag-dark.png" alt="DAG Studio (dark mode)" width="100%">
@@ -191,6 +185,10 @@ be an integer column in the query result. With `readMode: INCREMENTAL`, use
 | `INFLUXDB_SINK` | Write points to InfluxDB |
 | `HDFS_FILE_SINK` | Write files to HDFS |
 
+When you set `deliveryGuarantee` to `EXACTLY_ONCE` on `KAFKA_SINK`, enable Flink checkpointing, keep the DSL `pipelineId` stable, and set `STREAMCRAFT_DEPLOYMENT_NAMESPACE`. Use a distinct namespace for each independent deployment sharing a Kafka cluster.
+
+`transactionTimeoutMs` defaults to `600000` (10 minutes). Set it above the expected checkpoint and recovery duration and no higher than the broker's `transaction.max.timeout.ms`. Downstream consumers must use `isolation.level=read_committed` to hide uncommitted transactions.
+
 For `MYSQL_SINK`, set `url`, `table` and `fields`. You can set `database` to
 override the default database in the JDBC URL, and supply `username` and
 `password`. `batchSize` defaults to 1000 and `batchIntervalMs` defaults to 5000.
@@ -218,6 +216,8 @@ Common properties (`conf/application.properties`):
 | `streamcraft.flink.core-jar-path` | `../core/target/streamcraft-core.jar` | Core JAR path |
 | `streamcraft.flink.connect-timeout` | `2s` | Flink REST connection timeout |
 | `streamcraft.flink.read-timeout` | `3s` | Flink REST read timeout |
+| `streamcraft.flink.checkpoint-storage` | Unset | Required for remote submission. Set `STREAMCRAFT_CHECKPOINT_STORAGE` to a durable checkpoint URI the Flink cluster can read and write. |
+| `streamcraft.deployment.namespace` | Unset | Required for Kafka `EXACTLY_ONCE`. Set `STREAMCRAFT_DEPLOYMENT_NAMESPACE` to a stable deployment namespace. |
 | `streamcraft.runtime-target.validation-interval` | `5000` | Runtime target health-check interval in milliseconds |
 | `streamcraft.pipeline.runtime.service-base-url` | `http://localhost:8080` | Base URL used by Flink jobs to call the service |
 | `streamcraft.pipeline.runtime.parallelism` | `1` | Default pipeline parallelism |
@@ -270,7 +270,7 @@ streamcraft-<version>-bin/
 | `GET` | `/api/pipelines/{id}/definition` | Read runtime pipeline definition |
 | `POST` | `/api/pipelines/preview` | Preview pipeline |
 | `POST` | `/api/pipelines/{id}/run` | Run pipeline |
-| `POST` | `/api/pipelines/{id}/stop` | Stop pipeline |
+| `POST` | `/api/pipelines/{id}/stop` | Request asynchronous cancellation |
 | `DELETE` | `/api/pipelines/{id}` | Delete pipeline |
 | `GET` | `/api/pipelines/{id}/metrics` | Read Flink metrics |
 | `GET` | `/api/pipelines/monitor` | Read global task monitor data |
@@ -278,6 +278,11 @@ streamcraft-<version>-bin/
 | `GET` | `/api/runtime-target` | Read the Flink target |
 | `PUT` | `/api/runtime-target/standalone` | Save the Flink target |
 | `POST` | `/api/settings/password` | Change the admin password |
+
+### Stopping and retrying a pipeline
+
+- If `/stop` returns `lastRunStatus: RUNNING`, refresh the status with `GET /api/pipelines/{id}`. Wait for the job to end before deleting or rerunning the pipeline. StreamCraft displays both `FINISHED` and `CANCELED` Flink jobs as `STOPPED`.
+- If a Kafka `EXACTLY_ONCE` submission times out or is interrupted, wait at least 2 minutes from the start of submission before retrying. On retry, the service checks the original JobID with Flink. It releases the previous claim only when Flink confirms a terminal state or returns 404. If the lookup fails, restore connectivity to Flink first.
 
 ## License
 
