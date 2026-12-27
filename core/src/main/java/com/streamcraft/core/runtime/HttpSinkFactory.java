@@ -10,25 +10,34 @@ import com.streamcraft.shared.fields.FieldPathSupport;
 import com.streamcraft.shared.http.HttpSinkConfig;
 import java.io.IOException;
 import java.util.Map;
+import java.util.concurrent.ScheduledFuture;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.apache.flink.api.common.functions.OpenContext;
+import org.apache.flink.runtime.state.FunctionInitializationContext;
+import org.apache.flink.runtime.state.FunctionSnapshotContext;
+import org.apache.flink.streaming.api.checkpoint.CheckpointedFunction;
 import org.apache.flink.streaming.api.datastream.DataStream;
 import org.apache.flink.streaming.api.functions.sink.legacy.RichSinkFunction;
+import org.apache.flink.streaming.api.operators.StreamingRuntimeContext;
 
 public final class HttpSinkFactory {
     public void attach(DataStream<DataEntity> input, PipelineNode node) {
         input.addSink(new HttpSinkFunction(HttpSinkConfig.parse(node.config()))).name(node.name());
     }
 
-    /** Synchronous per-record writes may replay after a restart. */
-    static final class HttpSinkFunction extends RichSinkFunction<DataEntity> {
+    /** At-least-once writes. A snapshot can only succeed after the server acknowledges the batch. */
+    static final class HttpSinkFunction extends RichSinkFunction<DataEntity> implements CheckpointedFunction {
         private static final long serialVersionUID = 1L;
         private static final ObjectMapper JSON = new ObjectMapper();
         private static final Pattern REFERENCE = Pattern.compile("\\$\\{([^{}]+)}");
         private final HttpSinkConfig config;
         private transient HttpTransport transport;
         private transient JsonNode template;
+        private transient StringBuilder batch;
+        private transient int rows;
+        private transient boolean pending;
+        private transient ScheduledFuture<?> timer;
 
         HttpSinkFunction(HttpSinkConfig config) {
             this.config = config;
@@ -38,6 +47,15 @@ public final class HttpSinkFactory {
         public void open(OpenContext context) throws IOException {
             transport = new HttpTransport(config.request());
             template = config.bodyTemplate() == null ? null : JSON.readTree(config.bodyTemplate());
+            if (config.batchSize() > 1) {
+                batch = new StringBuilder();
+                rows = 0;
+                pending = false;
+                if (context != null && getRuntimeContext() instanceof StreamingRuntimeContext streaming) {
+                    int interval = config.flushIntervalMillis();
+                    timer = streaming.getProcessingTimeService().scheduleWithFixedDelay(time -> flush(), interval, interval);
+                }
+            }
         }
 
         @Override
@@ -49,7 +67,54 @@ public final class HttpSinkFactory {
             } catch (IOException | IllegalArgumentException invalid) {
                 throw new IOException("HTTP sink could not serialize record as JSON.");
             }
-            transport.send(Map.of(), body, idempotencyHeader(fields), false);
+            if (config.batchSize() == 1) {
+                transport.send(Map.of(), body, idempotencyHeader(fields), false);
+                return;
+            }
+            if (pending) {
+                // Retry a failed snapshot with the same batch before accepting more records.
+                flush();
+            }
+            batch.append(rows == 0 ? '[' : ',').append(body);
+            if (++rows == config.batchSize()) {
+                flush();
+            }
+        }
+
+        @Override
+        public void initializeState(FunctionInitializationContext context) {
+            // Upstream replay restores records after the last completed snapshot.
+        }
+
+        @Override
+        public void snapshotState(FunctionSnapshotContext context) throws Exception {
+            flush();
+        }
+
+        @Override
+        public void finish() throws Exception {
+            flush();
+        }
+
+        @Override
+        public void close() throws Exception {
+            if (timer != null) {
+                timer.cancel(false);
+            }
+            if (!pending) {
+                flush();
+            }
+        }
+
+        private void flush() throws IOException, InterruptedException {
+            if (rows == 0) {
+                return;
+            }
+            pending = true;
+            transport.send(Map.of(), batch + "]", Map.of(), false);
+            batch.setLength(0);
+            rows = 0;
+            pending = false;
         }
 
         private Map<String, String> idempotencyHeader(Map<String, Object> fields) {

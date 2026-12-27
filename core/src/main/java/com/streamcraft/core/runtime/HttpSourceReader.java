@@ -161,8 +161,8 @@ final class HttpSourceReader implements SourceReader<DataEntity, Split> {
         List<Map<String, Object>> rows = rows(result);
         int nextIndex = request.pageIndex() + 1;
         Position next = nextPoll(request);
-        if (nextIndex < config.maxPages()) {
-            if (config.paginationMode() == PaginationMode.PAGE_NUMBER && rows.size() >= config.pageSize()) {
+        if (nextIndex < config.maxPages() && hasMore(document, rows.size())) {
+            if (config.paginationMode() == PaginationMode.PAGE_NUMBER) {
                 next = new Position(request.poll(), nextIndex, "");
             } else if (config.paginationMode() == PaginationMode.CURSOR) {
                 String cursor = nextCursor(document);
@@ -190,6 +190,22 @@ final class HttpSourceReader implements SourceReader<DataEntity, Split> {
             return (List<Map<String, Object>>) items;
         }
         throw new IOException("HTTP resultPath must select an object or an array of objects.");
+    }
+
+    private boolean hasMore(Object document, int rowCount) throws IOException {
+        if (config.hasMorePath().isEmpty()) {
+            return config.paginationMode() == PaginationMode.CURSOR
+                    || (config.paginationMode() == PaginationMode.PAGE_NUMBER && rowCount >= config.pageSize());
+        }
+        try {
+            Object value = JsonPath.compile(config.hasMorePath()).read(document, PATHS);
+            if (value instanceof Boolean more) {
+                return more;
+            }
+        } catch (RuntimeException invalid) {
+            throw new IOException("HTTP hasMorePath lookup failed.");
+        }
+        throw new IOException("HTTP hasMorePath must select a boolean.");
     }
 
     private String nextCursor(Object document) throws IOException {

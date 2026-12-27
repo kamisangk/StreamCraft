@@ -4,8 +4,12 @@ import com.fasterxml.jackson.databind.JsonNode;
 import java.io.Serializable;
 import java.util.Set;
 
-public record HttpSinkConfig(HttpRequestConfig request, String bodyTemplate, String idempotencyKeyField)
-        implements Serializable {
+public record HttpSinkConfig(
+        HttpRequestConfig request,
+        String bodyTemplate,
+        String idempotencyKeyField,
+        int batchSize,
+        int flushIntervalMillis) implements Serializable {
 
     public static HttpSinkConfig parse(JsonNode config) {
         HttpRequestConfig request = HttpRequestConfig.parse(config, "POST", Set.of("POST", "PUT", "PATCH"));
@@ -14,7 +18,12 @@ public record HttpSinkConfig(HttpRequestConfig request, String bodyTemplate, Str
         if (!key.isEmpty() && request.headers().keySet().stream().anyMatch("Idempotency-Key"::equalsIgnoreCase)) {
             throw new IllegalArgumentException("HTTP idempotencyKeyField conflicts with the Idempotency-Key header.");
         }
-        return new HttpSinkConfig(request, template == null ? null : template.toString(), key);
+        int batchSize = HttpRequestConfig.number(config, "batchSize", 1, 1, 10000);
+        if (batchSize > 1 && !key.isEmpty()) {
+            throw new IllegalArgumentException("HTTP idempotencyKeyField requires batchSize 1.");
+        }
+        return new HttpSinkConfig(request, template == null ? null : template.toString(), key, batchSize,
+                HttpRequestConfig.number(config, "flushIntervalMillis", 1000, 1));
     }
 
     @Override

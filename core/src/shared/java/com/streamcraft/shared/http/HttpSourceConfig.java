@@ -19,6 +19,7 @@ public record HttpSourceConfig(
         String pageSizeParam,
         int pageSize,
         int maxPages,
+        String hasMorePath,
         String cursorParam,
         String nextCursorPath,
         String initialCursor,
@@ -46,9 +47,13 @@ public record HttpSourceConfig(
         if (mode == PaginationMode.PAGE_NUMBER && pageParam.equals(sizeParam)) {
             throw new IllegalArgumentException("HTTP pageParam and pageSizeParam must differ.");
         }
+        String hasMorePath = path(config, "hasMorePath", "");
+        if (mode == PaginationMode.NONE && !hasMorePath.isEmpty()) {
+            throw new IllegalArgumentException("HTTP hasMorePath requires PAGE_NUMBER or CURSOR pagination.");
+        }
         return new HttpSourceConfig(request, body == null ? null : body.toString(), path(config, "resultPath", "$"),
                 mode, pageParam, number(config, "startPage", 1, 0), sizeParam, number(config, "pageSize", 100, 1),
-                number(config, "maxPages", 1000, 1), text(config, "cursorParam", "cursor"),
+                number(config, "maxPages", 1000, 1), hasMorePath, text(config, "cursorParam", "cursor"),
                 path(config, "nextCursorPath", "$.nextCursor"), text(config, "initialCursor", ""),
                 number(config, "pollIntervalMillis", 5000, 1), number(config, "maxPolls", 1, 0),
                 text(config, "idField", ""), text(config, "timestampField", ""));
@@ -56,6 +61,9 @@ public record HttpSourceConfig(
 
     private static String path(JsonNode config, String key, String fallback) {
         String path = text(config, key, fallback);
+        if (path.isEmpty()) {
+            return path;
+        }
         try {
             if (!path.startsWith("$") || path.endsWith("[")) {
                 throw new IllegalArgumentException();

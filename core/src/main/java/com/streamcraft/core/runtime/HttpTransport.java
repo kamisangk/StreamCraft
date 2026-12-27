@@ -7,14 +7,16 @@ import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.StringJoiner;
-import java.util.concurrent.ExecutionException;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.Flow;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 
 /** One client per reader or writer. Rate limiting includes retries. */
 final class HttpTransport {
@@ -40,7 +42,7 @@ final class HttpTransport {
             try {
                 response = execute(request, readResponse);
             } catch (IOException failure) {
-                if (attempt >= config.maxRetries()) {
+                if (failure instanceof ResponseTooLargeException || attempt >= config.maxRetries()) {
                     throw failure;
                 }
                 continue;
@@ -49,7 +51,7 @@ final class HttpTransport {
             if (status >= 200 && status < 300) {
                 return response.body();
             }
-            if (attempt >= config.maxRetries() || (status != 429 && (status < 500 || status >= 600))) {
+            if (attempt >= config.maxRetries() || !config.isRetryable(status)) {
                 throw new IOException("HTTP request failed with status " + status + ".");
             }
         }
@@ -57,16 +59,72 @@ final class HttpTransport {
 
     private HttpResponse<String> execute(HttpRequest request, boolean readResponse)
             throws InterruptedException, IOException {
-        // Include stalled response bodies in the deadline on JDK 17.
-        var pending = client.<String>sendAsync(request, info -> readResponse && info.statusCode() / 100 == 2
-                ? HttpResponse.BodySubscribers.ofString(StandardCharsets.UTF_8)
-                : HttpResponse.BodySubscribers.replacing(""));
         try {
-            return pending.get(config.requestTimeoutMillis(), TimeUnit.MILLISECONDS);
-        } catch (ExecutionException | TimeoutException failure) {
+            return HttpRequestDeadline.send(client, request, config.requestTimeoutMillis(), info -> responseBody(info, readResponse));
+        } catch (ResponseTooLargeException tooLarge) {
+            throw tooLarge;
+        } catch (IOException | IllegalStateException failure) {
             throw new IOException("HTTP request failed or timed out.");
-        } finally {
-            pending.cancel(true);
+        }
+    }
+
+    private HttpResponse.BodySubscriber<String> responseBody(HttpResponse.ResponseInfo info, boolean readResponse) {
+        var subscriber = readResponse && info.statusCode() / 100 == 2
+                ? HttpResponse.BodySubscribers.ofString(StandardCharsets.UTF_8)
+                : HttpResponse.BodySubscribers.replacing("");
+        return config.maxResponseBytes() == 0 ? subscriber
+                : new LimitedSubscriber(subscriber, config.maxResponseBytes());
+    }
+
+    private static final class ResponseTooLargeException extends IOException {
+        ResponseTooLargeException() {
+            super("HTTP response exceeds maxResponseBytes.");
+        }
+    }
+
+    // Count bytes before decoding, including chunked responses without a Content-Length header.
+    private static final class LimitedSubscriber implements HttpResponse.BodySubscriber<String> {
+        private final HttpResponse.BodySubscriber<String> delegate;
+        private Flow.Subscription subscription;
+        private int remaining;
+
+        LimitedSubscriber(HttpResponse.BodySubscriber<String> delegate, int limit) {
+            this.delegate = delegate;
+            remaining = limit;
+        }
+
+        @Override
+        public CompletionStage<String> getBody() {
+            return delegate.getBody();
+        }
+
+        @Override
+        public void onSubscribe(Flow.Subscription subscription) {
+            this.subscription = subscription;
+            delegate.onSubscribe(subscription);
+        }
+
+        @Override
+        public void onNext(List<ByteBuffer> buffers) {
+            for (ByteBuffer buffer : buffers) {
+                if (buffer.remaining() > remaining) {
+                    delegate.onError(new ResponseTooLargeException());
+                    subscription.cancel();
+                    return;
+                }
+                remaining -= buffer.remaining();
+            }
+            delegate.onNext(buffers);
+        }
+
+        @Override
+        public void onError(Throwable failure) {
+            delegate.onError(failure);
+        }
+
+        @Override
+        public void onComplete() {
+            delegate.onComplete();
         }
     }
 

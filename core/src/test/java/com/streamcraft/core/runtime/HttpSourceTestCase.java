@@ -156,6 +156,92 @@ class HttpSourceTestCase {
         assertEquals(List.of("assignSplit", "signalNoMoreSplits", "assignSplit", "signalNoMoreSplits"), calls);
     }
 
+    @Test
+    void explicitFlagContinuesShortPageAndStopsFullPageBeforeRestoringUnreadRows() throws Exception {
+        AtomicInteger requests = new AtomicInteger();
+        server.createContext("/", exchange -> respond(exchange, 200, requests.incrementAndGet() == 1
+                ? "{\"items\":[{\"id\":1}],\"more\":true}"
+                : "{\"items\":[{\"id\":2},{\"id\":3}],\"more\":false}"));
+        config.put("paginationMode", "PAGE_NUMBER").put("pageSize", 2).put("resultPath", "$.items")
+                .put("hasMorePath", "$.more");
+        Split split;
+        try (var reader = reader(initial())) {
+            assertEquals(InputStatus.MORE_AVAILABLE, next(reader));
+            assertEquals(InputStatus.MORE_AVAILABLE, next(reader));
+            split = reader.snapshotState(1).get(0);
+            assertEquals(1, split.position().poll());
+            assertEquals(1, split.unread().size());
+        }
+        try (var restored = reader(split)) {
+            drain(restored);
+        }
+        assertEquals(List.of("1", "2", "3"), output.stream().map(DataEntity::id).toList());
+        assertEquals(2, requests.get());
+    }
+
+    @Test
+    void falseFlagStopsBeforeRepeatedCursorAndInvalidFlagFailsWithoutAdvancing() throws Exception {
+        AtomicInteger requests = new AtomicInteger();
+        server.createContext("/", exchange -> respond(exchange, 200, requests.incrementAndGet() == 1
+                ? "{\"items\":[],\"nextCursor\":\"same\",\"more\":false}"
+                : "{\"items\":[],\"more\":\"secret\"}"));
+        config.put("hasMorePath", "$.more");
+        assertThrows(IllegalArgumentException.class, () -> HttpSourceConfig.parse(config));
+        config.put("paginationMode", "CURSOR").put("initialCursor", "same").put("resultPath", "$.items");
+        assertThrows(IllegalArgumentException.class, () -> HttpSourceConfig.parse(config.deepCopy().put("hasMorePath", "$[")));
+        try (var reader = reader(initial())) {
+            drain(reader);
+        }
+        assertEquals(1, requests.get());
+        Split start = initial();
+        try (var reader = reader(start)) {
+            var error = assertThrows(IOException.class, () -> next(reader));
+            assertTrue(error.getCause().getMessage().contains("hasMorePath"));
+            assertFalse(error.getCause().toString().contains("secret"));
+            assertEquals(List.of(start), reader.snapshotState(1));
+        }
+    }
+
+    @Test
+    void limitsChunkedResponsesByUtf8BytesAndDoesNotRetrySizeFailures() throws Exception {
+        AtomicInteger requests = new AtomicInteger();
+        byte[] bytes = "{\"id\":\"\u00e9\"}".getBytes(StandardCharsets.UTF_8);
+        server.createContext("/", exchange -> {
+            try (exchange) {
+                requests.incrementAndGet();
+                exchange.sendResponseHeaders(200, 0);
+                exchange.getResponseBody().write(bytes, 0, 4);
+                exchange.getResponseBody().flush();
+                exchange.getResponseBody().write(bytes, 4, bytes.length - 4);
+            }
+        });
+        config.put("maxResponseBytes", bytes.length);
+        try (var reader = reader(initial())) {
+            drain(reader);
+        }
+        assertEquals("\u00e9", output.get(0).id());
+        config.put("maxResponseBytes", bytes.length - 1);
+        try (var reader = reader(initial())) {
+            var error = assertThrows(IOException.class, () -> next(reader));
+            assertTrue(error.getCause().getMessage().contains("maxResponseBytes"));
+        }
+        assertEquals(2, requests.get());
+    }
+
+    @Test
+    void emptyRetryListDisables429Retry() throws Exception {
+        AtomicInteger requests = new AtomicInteger();
+        server.createContext("/", exchange -> {
+            requests.incrementAndGet();
+            respond(exchange, 429, "slow down");
+        });
+        config.putArray("retryStatusCodes");
+        try (var reader = reader(initial())) {
+            assertThrows(IOException.class, () -> next(reader));
+        }
+        assertEquals(1, requests.get());
+    }
+
     private Split initial() throws Exception {
         return new HttpSource(HttpSourceConfig.parse(config)).createEnumerator(null).snapshotState(0).split();
     }

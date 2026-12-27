@@ -117,6 +117,72 @@ class HttpSinkTestCase {
         assertEquals("42", requests.get(0).key());
     }
 
+    @Test
+    void rendersEachBatchItemAndFlushesPartialArraysAtSnapshotAndFinish() throws Exception {
+        config.put("batchSize", 2).put("bodyTemplate", "{\"n\":\"${value}\"}");
+        var writer = sink();
+        var one = new DataEntity("id", 1, Map.of("value", 1), Map.of());
+        writer.invoke(one, null);
+        assertTrue(requests.isEmpty());
+        writer.invoke(one.withField("value", 2), null);
+        assertEquals("[{\"n\":1},{\"n\":2}]", requests.get(0).body());
+        writer.invoke(one, null);
+        writer.snapshotState(null);
+        assertEquals("[{\"n\":1}]", requests.get(1).body());
+        writer.invoke(one.withField("value", 3), null);
+        writer.finish();
+        assertEquals("[{\"n\":3}]", requests.get(2).body());
+        writer.close();
+        assertEquals(3, requests.size());
+    }
+
+    @Test
+    void failedSnapshotKeepsBatchIntactAndExplicitRetryCodesReplaceDefaults() throws Exception {
+        firstStatus = 503;
+        config.put("batchSize", 3).putArray("retryStatusCodes").add(409);
+        var writer = sink();
+        var row = new DataEntity("id", 1, Map.of("value", 1), Map.of());
+        writer.invoke(row, null);
+        assertThrows(IOException.class, () -> writer.snapshotState(null));
+        assertEquals(1, requests.size());
+        writer.invoke(row.withField("value", 2), null);
+        writer.close();
+        assertEquals(3, requests.size());
+        assertEquals(requests.get(0), requests.get(1));
+        assertEquals("[{\"value\":2}]", requests.get(2).body());
+    }
+
+    @Test
+    void retriesConfiguredConflictWithIdenticalBatchAndRejectsOversizeAckWithoutRetry() throws Exception {
+        firstStatus = 409;
+        config.put("batchSize", 2).put("retryStatusCodes", "[409]");
+        var row = new DataEntity("id", 1, Map.of("value", 1), Map.of());
+        var writer = sink();
+        writer.invoke(row, null);
+        writer.invoke(row, null);
+        assertEquals(2, requests.size());
+        assertEquals(requests.get(0), requests.get(1));
+        config.put("maxResponseBytes", 3);
+        var limited = sink();
+        limited.invoke(row, null);
+        var error = assertThrows(IOException.class, () -> limited.snapshotState(null));
+        assertTrue(error.getMessage().contains("maxResponseBytes"));
+        assertFalse(error.getMessage().contains("private-response"));
+        limited.close();
+        assertEquals(3, requests.size());
+    }
+
+    @Test
+    void rejectsIncompatibleBatchKeysAndInvalidLimits() {
+        for (var invalid : List.of(config.deepCopy().put("batchSize", 2).put("idempotencyKeyField", "id"),
+                config.deepCopy().put("batchSize", 0), config.deepCopy().put("batchSize", 10001),
+                config.deepCopy().put("flushIntervalMillis", 0), config.deepCopy().put("maxResponseBytes", -1),
+                config.deepCopy().put("retryStatusCodes", "[399]"), config.deepCopy().put("retryStatusCodes", "[600]"),
+                config.deepCopy().put("retryStatusCodes", "[429.5]"), config.deepCopy().put("retryStatusCodes", "429"))) {
+            assertThrows(IllegalArgumentException.class, () -> HttpSinkConfig.parse(invalid));
+        }
+    }
+
     private HttpSinkFunction sink() throws IOException {
         HttpSinkFunction sink = new HttpSinkFunction(HttpSinkConfig.parse(config));
         sink.open(null);

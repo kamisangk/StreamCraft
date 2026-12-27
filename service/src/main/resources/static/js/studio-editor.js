@@ -81,7 +81,8 @@ const HTTP_CONTROLS = [
     { key: "bearerToken", type: "password", visible: config => config.authType === "BEARER" },
     { key: "connectTimeoutMillis", type: "number" }, { key: "requestTimeoutMillis", type: "number" },
     { key: "requestIntervalMillis", type: "number" }, { key: "maxRetries", type: "number" },
-    { key: "retryBackoffMillis", type: "number" }
+    { key: "retryBackoffMillis", type: "number" }, { key: "retryStatusCodes", type: "jsonText" },
+    { key: "maxResponseBytes", type: "number", min: 0 }
 ];
 
 const WAREHOUSE_DEFAULTS = {
@@ -222,6 +223,7 @@ const OPERATOR_CATALOG = {
             "requestIntervalMillis": 0,
             "maxRetries": 2,
             "retryBackoffMillis": 500,
+            "maxResponseBytes": 0,
             "body": "",
             "resultPath": "$",
             "paginationMode": "NONE",
@@ -248,7 +250,11 @@ const OPERATOR_CATALOG = {
             } },
             { key: "body", type: "jsonText", visible: config => config.method === "POST" },
             ...HTTP_CONTROLS,
-            { key: "resultPath" }, { key: "paginationMode", options: ["NONE", "PAGE_NUMBER", "CURSOR"] },
+            { key: "resultPath" },
+            { key: "paginationMode", options: ["NONE", "PAGE_NUMBER", "CURSOR"], onChange: config => {
+                if (config.paginationMode === "NONE") config.hasMorePath = "";
+            } },
+            { key: "hasMorePath", visible: config => config.paginationMode !== "NONE" },
             { key: "pageParam", visible: config => config.paginationMode === "PAGE_NUMBER" },
             { key: "startPage", type: "number", visible: config => config.paginationMode === "PAGE_NUMBER" },
             { key: "pageSizeParam", visible: config => config.paginationMode === "PAGE_NUMBER" },
@@ -852,13 +858,18 @@ const OPERATOR_CATALOG = {
             "requestIntervalMillis": 0,
             "maxRetries": 2,
             "retryBackoffMillis": 500,
+            "maxResponseBytes": 0,
             "bodyTemplate": "",
-            "idempotencyKeyField": ""
+            "idempotencyKeyField": "",
+            "batchSize": 1,
+            "flushIntervalMillis": 1000
         },
         controls: [
             { key: "url", label: "httpUrl" }, { key: "method", options: ["POST", "PUT", "PATCH"] },
             ...HTTP_CONTROLS,
-            { key: "bodyTemplate", type: "jsonText" }, { key: "idempotencyKeyField" }
+            { key: "bodyTemplate", type: "jsonText" }, { key: "idempotencyKeyField" },
+            { key: "batchSize", label: "httpBatchSize", type: "number", min: 1, max: 10000 },
+            { key: "flushIntervalMillis", type: "number", min: 1 }
         ]
     },
     postgresqlSink: {
@@ -6064,6 +6075,20 @@ function validateSaveDefinition(definition) {
             if (!Number.isInteger(value) || value < control.min || value > max) {
                 return { ok: false, message: t("studio.validation.integerRange", "{0}: {1} must be an integer from {2} to {3}.",
                     [name, t(`studio.record.${control.label ?? control.key}`, control.key), control.min, max]) };
+            }
+        }
+        if (operator === "HTTP_SOURCE" || operator === "HTTP_SINK") {
+            const raw = config.retryStatusCodes;
+            if (raw != null && !(typeof raw === "string" && !raw.trim())) {
+                const codes = typeof raw === "string" ? parseJsonValue(raw, null) : raw;
+                if (!Array.isArray(codes) || codes.some(code => !Number.isInteger(code) || code < 400 || code > 599)) {
+                    return { ok: false, message: t("studio.validation.httpRetryCodes",
+                        "{0}: enter a JSON array of HTTP status codes from 400 to 599.", [name]) };
+                }
+            }
+            if (operator === "HTTP_SINK" && config.batchSize > 1 && config.idempotencyKeyField?.trim()) {
+                return { ok: false, message: t("studio.validation.httpBatchKey",
+                    "{0}: set batch size to 1 to use an idempotency key field.", [name]) };
             }
         }
         if (operator === "MYSQL_CDC_SOURCE" && (!config.includeOperations?.length

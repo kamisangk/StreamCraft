@@ -10,6 +10,7 @@ import java.net.http.HttpRequest;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -24,7 +25,9 @@ public record HttpRequestConfig(
         int requestTimeoutMillis,
         int requestIntervalMillis,
         int maxRetries,
-        int retryBackoffMillis) implements Serializable {
+        int retryBackoffMillis,
+        Set<Integer> retryStatusCodes,
+        int maxResponseBytes) implements Serializable {
 
     private static final ObjectMapper JSON = new ObjectMapper().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
 
@@ -77,7 +80,32 @@ public record HttpRequestConfig(
                 Collections.unmodifiableMap(parameters(config, "queryParams")),
                 number(config, "connectTimeoutMillis", 10000, 1), number(config, "requestTimeoutMillis", 30000, 1),
                 number(config, "requestIntervalMillis", 0, 0), number(config, "maxRetries", 2, 0, 10),
-                number(config, "retryBackoffMillis", 500, 0));
+                number(config, "retryBackoffMillis", 500, 0), retryStatusCodes(config),
+                number(config, "maxResponseBytes", 0, 0));
+    }
+
+    private static Set<Integer> retryStatusCodes(JsonNode config) {
+        JsonNode values = json(config, "retryStatusCodes");
+        if (values == null) {
+            return null;
+        }
+        if (!values.isArray()) {
+            throw new IllegalArgumentException("HTTP retryStatusCodes must be a JSON array.");
+        }
+        Set<Integer> codes = new HashSet<>();
+        for (JsonNode value : values) {
+            if (!value.isIntegralNumber() || !value.canConvertToInt()
+                    || value.intValue() < 400 || value.intValue() > 599) {
+                throw new IllegalArgumentException("HTTP retryStatusCodes requires integers from 400 to 599.");
+            }
+            codes.add(value.intValue());
+        }
+        return Set.copyOf(codes);
+    }
+
+    public boolean isRetryable(int status) {
+        // An explicit empty list disables status retries, unlike an omitted configuration.
+        return retryStatusCodes == null ? status == 429 || status / 100 == 5 : retryStatusCodes.contains(status);
     }
 
     private static Map<String, String> parameters(JsonNode config, String key) {
@@ -140,7 +168,7 @@ public record HttpRequestConfig(
         return number(config, key, fallback, minimum, Integer.MAX_VALUE);
     }
 
-    private static int number(JsonNode config, String key, int fallback, int minimum, int maximum) {
+    static int number(JsonNode config, String key, int fallback, int minimum, int maximum) {
         if (!config.hasNonNull(key)) {
             return fallback;
         }
