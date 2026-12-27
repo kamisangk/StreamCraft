@@ -29,7 +29,8 @@ final class HdfsFileEnumerator implements SplitEnumerator<HdfsFileSourceSplit, H
     private final Set<Integer> noMoreSignaled = new HashSet<>();
     private final Pattern include;
     private final Pattern exclude;
-    private boolean boundedDiscoveryComplete;
+    private volatile boolean boundedDiscoveryComplete;
+    private int completedPolls;
 
     HdfsFileEnumerator(SplitEnumeratorContext<HdfsFileSourceSplit> context, HdfsFileSourceConfig config,
             HdfsFileEnumeratorState state) {
@@ -37,6 +38,7 @@ final class HdfsFileEnumerator implements SplitEnumerator<HdfsFileSourceSplit, H
         this.config = config;
         include = config.fileFilterPattern().isBlank() ? null : Pattern.compile(config.fileFilterPattern());
         exclude = config.fileExcludePattern().isBlank() ? null : Pattern.compile(config.fileExcludePattern());
+        completedPolls = state.completedPolls();
         known.addAll(state.knownSplitIds());
         state.pendingSplits().forEach(split -> pending.put(split.splitId(), split));
     }
@@ -44,12 +46,16 @@ final class HdfsFileEnumerator implements SplitEnumerator<HdfsFileSourceSplit, H
     @Override
     public void start() {
         if (config.readMode() == ReadMode.INCREMENTAL) {
+            if (config.maxPolls() > 0 && completedPolls >= config.maxPolls()) {
+                boundedDiscoveryComplete = true;
+                assign();
+                return;
+            }
             context.callAsync(this::discoverFiles, this::handleDiscovery, 0L, config.pollIntervalMillis());
             return;
         }
         try {
             List<HdfsFileSourceSplit> files = discoverFiles();
-            boundedDiscoveryComplete = true;
             handleDiscovery(files, null);
         } catch (IOException exception) {
             throw new IllegalStateException("HDFS File Source discovery failed: " + exception.getMessage(), exception);
@@ -82,13 +88,14 @@ final class HdfsFileEnumerator implements SplitEnumerator<HdfsFileSourceSplit, H
 
     @Override
     public HdfsFileEnumeratorState snapshotState(long checkpointId) {
-        return new HdfsFileEnumeratorState(new ArrayList<>(pending.values()), known);
+        return new HdfsFileEnumeratorState(new ArrayList<>(pending.values()), known, completedPolls);
     }
 
     @Override
     public void close() { }
 
     private List<HdfsFileSourceSplit> discoverFiles() throws IOException {
+        if (boundedDiscoveryComplete) return List.of();
         Path root = HdfsFileRuntimeSupport.resolvePath(config.defaultFs(), config.path());
         FileSystem fs = root.getFileSystem();
         FileStatus status = fs.getFileStatus(root);
@@ -143,8 +150,15 @@ final class HdfsFileEnumerator implements SplitEnumerator<HdfsFileSourceSplit, H
     }
 
     private void handleDiscovery(List<HdfsFileSourceSplit> discovered, Throwable error) {
+        if (boundedDiscoveryComplete) return;
         if (error != null) {
             throw new IllegalStateException("HDFS File Source discovery failed: " + error.getMessage(), error);
+        }
+        // A poll is a complete directory scan, including scans for which all files were excluded.
+        if (config.readMode() == ReadMode.FULL) {
+            boundedDiscoveryComplete = true;
+        } else if (config.maxPolls() > 0) {
+            boundedDiscoveryComplete = ++completedPolls >= config.maxPolls();
         }
         // Only the coordinator thread may advance known and pending together relative to a checkpoint.
         for (HdfsFileSourceSplit split : discovered) {

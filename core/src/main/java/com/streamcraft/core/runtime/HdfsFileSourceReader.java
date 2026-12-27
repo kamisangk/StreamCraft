@@ -35,10 +35,8 @@ final class HdfsFileSourceReader implements SourceReader<DataEntity, HdfsFileSou
     private final ObjectMapper objectMapper = new ObjectMapper();
     private HdfsFileSourceSplit split;
     private boolean started;
-    private boolean exhausted;
-    private boolean batchFullyRead;
-    private int polls;
-    private long nextPoll;
+    private boolean noMoreSplits;
+    private CompletableFuture<Void> available = new CompletableFuture<>();
 
     HdfsFileSourceReader(SourceReaderContext context, HdfsFileSourceConfig config) {
         this.context = context;
@@ -55,43 +53,16 @@ final class HdfsFileSourceReader implements SourceReader<DataEntity, HdfsFileSou
     public InputStatus pollNext(ReaderOutput<DataEntity> output) throws Exception {
         synchronized (lock) {
             if (!started) return InputStatus.NOTHING_AVAILABLE;
-            if (split == null) return exhausted ? InputStatus.END_OF_INPUT : InputStatus.NOTHING_AVAILABLE;
-            if (split.state().completed()) {
-                if (!pendingSplits.isEmpty()) {
-                    split = pendingSplits.removeFirst();
-                    batchFullyRead = false;
-                } else {
-                if (config.readMode() == HdfsFileSourceConfig.ReadMode.FULL
-                        || (config.maxPolls() > 0 && polls >= config.maxPolls())) {
-                    exhausted = true;
-                    return InputStatus.END_OF_INPUT;
-                }
-                if (System.currentTimeMillis() < nextPoll) return InputStatus.NOTHING_AVAILABLE;
-                polls++;
-                nextPoll = System.currentTimeMillis() + config.pollIntervalMillis();
-                context.sendSplitRequest();
-                return InputStatus.NOTHING_AVAILABLE;
-                }
+            if ((split == null || split.state().completed()) && !pendingSplits.isEmpty()) {
+                split = pendingSplits.removeFirst();
             }
-            if (!records.isEmpty()) {
-                emit(output);
-                return records.isEmpty() ? InputStatus.NOTHING_AVAILABLE : InputStatus.MORE_AVAILABLE;
+            if (split != null && !split.state().completed()) {
+                if (records.isEmpty()) read();
+                if (!records.isEmpty()) emit(output);
             }
-            if (exhausted) return InputStatus.END_OF_INPUT;
-            if (System.currentTimeMillis() < nextPoll) return InputStatus.NOTHING_AVAILABLE;
-            read();
-            if (!records.isEmpty()) {
-                emit(output);
-                return records.isEmpty() ? InputStatus.NOTHING_AVAILABLE : InputStatus.MORE_AVAILABLE;
-            }
-            if (!pendingSplits.isEmpty()) {
-                return InputStatus.MORE_AVAILABLE;
-            }
-            if (config.readMode() == HdfsFileSourceConfig.ReadMode.FULL) {
-                exhausted = true;
-                return InputStatus.END_OF_INPUT;
-            }
-            nextPoll = System.currentTimeMillis() + config.pollIntervalMillis();
+            if (!pendingSplits.isEmpty() || !records.isEmpty()) return InputStatus.MORE_AVAILABLE;
+            if (noMoreSplits) return InputStatus.END_OF_INPUT;
+            if (available.isDone()) available = new CompletableFuture<>();
             return InputStatus.NOTHING_AVAILABLE;
         }
     }
@@ -109,7 +80,9 @@ final class HdfsFileSourceReader implements SourceReader<DataEntity, HdfsFileSou
 
     @Override
     public CompletableFuture<Void> isAvailable() {
-        return CompletableFuture.completedFuture(null);
+        synchronized (lock) {
+            return available;
+        }
     }
 
     @Override
@@ -123,23 +96,24 @@ final class HdfsFileSourceReader implements SourceReader<DataEntity, HdfsFileSou
                     pendingSplits.addLast(candidate);
                 }
             }
-            exhausted = false;
+            if (!splits.isEmpty()) available.complete(null);
         }
     }
 
     @Override
     public void notifyNoMoreSplits() {
         synchronized (lock) {
-            if (split == null) {
-                exhausted = true;
-            }
+            noMoreSplits = true;
+            available.complete(null);
         }
     }
 
-    @Override public void close() { exhausted = true; }
+    @Override
+    public void close() {
+        notifyNoMoreSplits();
+    }
 
     private void read() throws Exception {
-        batchFullyRead = false;
         HdfsFileSourceSplit current = split;
         Path path = new Path(current.state().path());
         FileStatus status = path.getFileSystem().getFileStatus(path);
@@ -199,8 +173,6 @@ final class HdfsFileSourceReader implements SourceReader<DataEntity, HdfsFileSou
                 path.toString(), fingerprint, status.getLen(), lineNumber,
                     config.fileFormatType().name(), headerSeen, true));
         }
-        batchFullyRead = true;
-        polls++;
     }
 
     private List<String> readCsvHeader(Path path) throws Exception {
@@ -226,7 +198,7 @@ final class HdfsFileSourceReader implements SourceReader<DataEntity, HdfsFileSou
         HdfsFileSourceState state = split.state();
         split = new HdfsFileSourceSplit(split.splitId(), new HdfsFileSourceState(
                 state.path(), state.fingerprint(), record.byteOffset(), record.lineNumber(),
-                state.format(), state.headerSeen(), records.isEmpty() && batchFullyRead));
+                state.format(), state.headerSeen(), records.isEmpty()));
     }
 
     private DataEntity toEntity(Path path, long line, Map<String, Object> fields) {

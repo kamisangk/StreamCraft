@@ -1,4 +1,76 @@
 package com.streamcraft.core.runtime;
-import java.io.*; import java.util.*; import org.apache.flink.core.io.SimpleVersionedSerializer;
-final class HdfsFileEnumeratorStateSerializer implements SimpleVersionedSerializer<HdfsFileEnumeratorState>{private static final int VERSION=1;private final HdfsFileSourceSplitSerializer ss=new HdfsFileSourceSplitSerializer();public int getVersion(){return VERSION;}public byte[] serialize(HdfsFileEnumeratorState s)throws IOException{ByteArrayOutputStream b=new ByteArrayOutputStream();try(DataOutputStream o=new DataOutputStream(b)){o.writeByte(VERSION);List<HdfsFileSourceSplit> p=s==null?List.of():s.pendingSplits();o.writeInt(p.size());for(HdfsFileSourceSplit x:p){byte[]z=ss.serialize(x);o.writeInt(z.length);o.write(z);}List<String> k=s==null?List.of():s.knownSplitIds().stream().sorted().toList();o.writeInt(k.size());for(String x:k){byte[]z=x.getBytes(java.nio.charset.StandardCharsets.UTF_8);o.writeInt(z.length);o.write(z);}}return b.toByteArray();}public HdfsFileEnumeratorState deserialize(int v,byte[]d)throws IOException{if(v!=VERSION||d==null)throw new IOException("Invalid HDFS enumerator state.");try(DataInputStream i=new DataInputStream(new ByteArrayInputStream(d))){if(i.readUnsignedByte()!=VERSION)throw new IOException("Invalid HDFS enumerator marker.");int n=i.readInt();if(n<0||n>i.available())throw new IOException("Invalid HDFS split count.");List<HdfsFileSourceSplit>p=new ArrayList<>();for(int k=0;k<n;k++){int z=i.readInt();if(z<0||z>i.available())throw new IOException("Invalid HDFS split length.");byte[]x=i.readNBytes(z);if(x.length!=z)throw new IOException("Truncated HDFS split.");p.add(ss.deserialize(1,x));}int m=i.readInt();if(m<0||m>i.available())throw new IOException("Invalid HDFS known count.");Set<String> known=new LinkedHashSet<>();for(int k=0;k<m;k++)known.add(IncrementalSourceStateSerializerSupport.readString(i,"HDFS known split id"));if(i.available()!=0)throw new IOException("Trailing bytes in HDFS enumerator state.");return new HdfsFileEnumeratorState(p,known);}}
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+import org.apache.flink.core.io.SimpleVersionedSerializer;
+
+final class HdfsFileEnumeratorStateSerializer implements SimpleVersionedSerializer<HdfsFileEnumeratorState> {
+    private static final int VERSION = 2;
+    private final HdfsFileSourceSplitSerializer splitSerializer = new HdfsFileSourceSplitSerializer();
+
+    @Override
+    public int getVersion() {
+        return VERSION;
+    }
+
+    @Override
+    public byte[] serialize(HdfsFileEnumeratorState state) throws IOException {
+        if (state == null) state = new HdfsFileEnumeratorState(List.of(), Set.of());
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (DataOutputStream output = new DataOutputStream(bytes)) {
+            output.writeByte(VERSION);
+            output.writeInt(state.pendingSplits().size());
+            for (HdfsFileSourceSplit split : state.pendingSplits()) {
+                writeBytes(output, splitSerializer.serialize(split));
+            }
+            output.writeInt(state.knownSplitIds().size());
+            for (String id : state.knownSplitIds().stream().sorted().toList()) {
+                writeBytes(output, id.getBytes(StandardCharsets.UTF_8));
+            }
+            output.writeInt(state.completedPolls());
+        }
+        return bytes.toByteArray();
+    }
+
+    private static void writeBytes(DataOutputStream output, byte[] bytes) throws IOException {
+        output.writeInt(bytes.length);
+        output.write(bytes);
+    }
+
+    @Override
+    public HdfsFileEnumeratorState deserialize(int version, byte[] data) throws IOException {
+        if ((version != 1 && version != VERSION) || data == null) {
+            throw new IOException("Invalid HDFS enumerator state.");
+        }
+        try (DataInputStream input = new DataInputStream(new ByteArrayInputStream(data))) {
+            if (input.readUnsignedByte() != version) throw new IOException("Invalid HDFS enumerator marker.");
+            List<HdfsFileSourceSplit> pending = new ArrayList<>();
+            int splitCount = readLength(input);
+            for (int i = 0; i < splitCount; i++) {
+                pending.add(splitSerializer.deserialize(1, input.readNBytes(readLength(input))));
+            }
+            Set<String> known = new LinkedHashSet<>();
+            int knownCount = readLength(input);
+            for (int i = 0; i < knownCount; i++) {
+                known.add(IncrementalSourceStateSerializerSupport.readString(input, "HDFS known split id"));
+            }
+            int completedPolls = version == 1 ? 0 : input.readInt();
+            if (completedPolls < 0 || input.available() != 0) throw new IOException("Invalid HDFS enumerator state.");
+            return new HdfsFileEnumeratorState(pending, known, completedPolls);
+        }
+    }
+
+    private static int readLength(DataInputStream input) throws IOException {
+        int length = input.readInt();
+        if (length < 0 || length > input.available()) throw new IOException("Invalid HDFS enumerator length.");
+        return length;
+    }
 }

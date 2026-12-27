@@ -1,3 +1,52 @@
 package com.streamcraft.core.runtime;
-import com.streamcraft.core.model.DataEntity; import com.streamcraft.shared.file.HdfsFileSourceConfig; import org.apache.flink.api.connector.source.*; import org.apache.flink.core.io.SimpleVersionedSerializer;
-final class HdfsFileSource implements Source<DataEntity,HdfsFileSourceSplit,HdfsFileEnumeratorState>{private static final long serialVersionUID=1L;private final HdfsFileSourceConfig config;HdfsFileSource(HdfsFileSourceConfig c){config=c;}public Boundedness getBoundedness(){return config.readMode()==HdfsFileSourceConfig.ReadMode.FULL?Boundedness.BOUNDED:Boundedness.CONTINUOUS_UNBOUNDED;}public SourceReader<DataEntity,HdfsFileSourceSplit> createReader(SourceReaderContext c){return new HdfsFileSourceReader(c,config);}public SplitEnumerator<HdfsFileSourceSplit,HdfsFileEnumeratorState> createEnumerator(SplitEnumeratorContext<HdfsFileSourceSplit> c)throws Exception{return new HdfsFileEnumerator(c,config,new HdfsFileEnumeratorState(java.util.List.of(),java.util.Set.of()));}public SplitEnumerator<HdfsFileSourceSplit,HdfsFileEnumeratorState> restoreEnumerator(SplitEnumeratorContext<HdfsFileSourceSplit> c,HdfsFileEnumeratorState s)throws Exception{return new HdfsFileEnumerator(c,config,s);}public SimpleVersionedSerializer<HdfsFileSourceSplit> getSplitSerializer(){return new HdfsFileSourceSplitSerializer();}public SimpleVersionedSerializer<HdfsFileEnumeratorState> getEnumeratorCheckpointSerializer(){return new HdfsFileEnumeratorStateSerializer();}}
+
+import com.streamcraft.core.model.DataEntity;
+import com.streamcraft.shared.file.HdfsFileSourceConfig;
+import java.util.List;
+import java.util.Set;
+import org.apache.flink.api.connector.source.Boundedness;
+import org.apache.flink.api.connector.source.Source;
+import org.apache.flink.api.connector.source.SourceReaderContext;
+import org.apache.flink.api.connector.source.SplitEnumeratorContext;
+import org.apache.flink.core.io.SimpleVersionedSerializer;
+
+final class HdfsFileSource implements Source<DataEntity, HdfsFileSourceSplit, HdfsFileEnumeratorState> {
+    private static final long serialVersionUID = 1L;
+    private final HdfsFileSourceConfig config;
+
+    HdfsFileSource(HdfsFileSourceConfig config) {
+        this.config = config;
+    }
+
+    @Override
+    public Boundedness getBoundedness() {
+        return config.readMode() == HdfsFileSourceConfig.ReadMode.INCREMENTAL && config.maxPolls() == 0
+                ? Boundedness.CONTINUOUS_UNBOUNDED : Boundedness.BOUNDED;
+    }
+
+    @Override
+    public HdfsFileSourceReader createReader(SourceReaderContext context) {
+        return new HdfsFileSourceReader(context, config);
+    }
+
+    @Override
+    public HdfsFileEnumerator createEnumerator(SplitEnumeratorContext<HdfsFileSourceSplit> context) {
+        return restoreEnumerator(context, new HdfsFileEnumeratorState(List.of(), Set.of()));
+    }
+
+    @Override
+    public HdfsFileEnumerator restoreEnumerator(SplitEnumeratorContext<HdfsFileSourceSplit> context,
+            HdfsFileEnumeratorState state) {
+        return new HdfsFileEnumerator(context, config, state);
+    }
+
+    @Override
+    public SimpleVersionedSerializer<HdfsFileSourceSplit> getSplitSerializer() {
+        return new HdfsFileSourceSplitSerializer();
+    }
+
+    @Override
+    public SimpleVersionedSerializer<HdfsFileEnumeratorState> getEnumeratorCheckpointSerializer() {
+        return new HdfsFileEnumeratorStateSerializer();
+    }
+}

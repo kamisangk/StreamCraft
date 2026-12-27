@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.streamcraft.core.model.DataEntity;
 import com.streamcraft.core.model.PipelineDefinition;
 import com.streamcraft.core.model.PipelineEdge;
@@ -22,6 +23,7 @@ import org.apache.flink.streaming.api.datastream.DataStream;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
 import org.apache.flink.streaming.api.functions.sink.legacy.RichSinkFunction;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 
 class PipelineRuntimeHdfsFileSourceExecutionTest {
@@ -51,6 +53,17 @@ class PipelineRuntimeHdfsFileSourceExecutionTest {
         assertEquals(12.5, records.get(0).get("amount"));
         assertEquals("20260521", records.get(0).get("dt"));
         assertEquals("o-2", records.get(1).get("id"));
+    }
+
+    @Test
+    @Timeout(30)
+    void incrementalSourceFinishesAfterAllFilesAreExcluded() throws Exception {
+        var input = Files.writeString(tempDir.resolve("orders.json"), "{}");
+        Files.setLastModifiedTime(input, java.nio.file.attribute.FileTime.fromMillis(1000L));
+        var pipeline = definitionWithHdfsFileSource(tempDir.toUri().toString(), "filtered");
+        ((ObjectNode) pipeline.nodes().get(0).config()).put("readMode", "INCREMENTAL")
+                .put("pollIntervalMillis", 25).put("maxPolls", 2).put("file_exclude_pattern", "orders[.]json");
+        assertEquals(List.of(), execute("filtered", pipeline, "filtered-hdfs-polls"));
     }
 
     private List<Map<String, Object>> execute(String sinkId, PipelineDefinition definition, String jobName)

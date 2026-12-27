@@ -250,6 +250,21 @@ class HdfsFileSourceNativeExecutionTest {
         assertEquals(discovered, snapshot.pendingSplits());
     }
 
+    @Test
+    void restoredPollLimitSignalsCompletionWithoutStartingAnotherScan() throws Exception {
+        var options = sourceOptions().put("readMode", "INCREMENTAL").put("maxPolls", 2);
+        var source = new HdfsFileSource(HdfsFileSourceConfigParser.parse(options, IllegalArgumentException::new));
+        var serializer = source.getEnumeratorCheckpointSerializer();
+        var legacy = serializer.deserialize(1, new byte[] {1, 0, 0, 0, 0, 0, 0, 0, 0});
+        assertEquals(0, legacy.completedPolls());
+        var state = new HdfsFileEnumeratorState(List.of(), Set.of("seen"), 2);
+        var restored = serializer.deserialize(serializer.getVersion(), serializer.serialize(state));
+        assertEquals(state, restored);
+        List<Integer> finished = new ArrayList<>();
+        source.restoreEnumerator(enumeratorContext(new ArrayList<>(), finished), restored).start();
+        assertEquals(List.of(0, 1), finished);
+    }
+
     private ObjectNode sourceOptions() {
         return new ObjectMapper().createObjectNode().put("fs.defaultFS", "file:///")
                 .put("path", temp.toUri().toString()).put("file_format_type", "json");
