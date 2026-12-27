@@ -95,6 +95,11 @@ const OPERATOR_CATALOG = {
             topics: [],
             groupId: "",
             consumeMode: "earliest",
+            startupTimestampMillis: null,
+            isolationLevel: "READ_UNCOMMITTED",
+            maxPollRecords: 500,
+            fetchMaxBytes: 52428800,
+            partitionDiscoveryIntervalMs: 30000,
             commitOnCheckpoint: true,
             authType: "NONE",
             username: "",
@@ -102,7 +107,15 @@ const OPERATOR_CATALOG = {
             scramMechanism: "SCRAM-SHA-512",
             format: "JSON",
             sampleData: [""]
-        }
+        },
+        extraControls: [
+            { key: "startupTimestampMillis", type: "number", min: 0, max: Number.MAX_SAFE_INTEGER,
+                visible: config => config.consumeMode === "timestamp" },
+            { key: "isolationLevel", options: ["READ_UNCOMMITTED", "READ_COMMITTED"] },
+            { key: "maxPollRecords", type: "number", min: 1, max: 2000 },
+            { key: "fetchMaxBytes", type: "number", min: 1 },
+            { key: "partitionDiscoveryIntervalMs", type: "number", min: 1, max: Number.MAX_SAFE_INTEGER }
+        ]
     },
     jdbcSource: {
         type: "SOURCE",
@@ -726,8 +739,14 @@ const OPERATOR_CATALOG = {
             password: "",
             scramMechanism: "SCRAM-SHA-512",
             format: "JSON",
-            messageField: "_streamcraft_message"
-        }
+            messageField: "_streamcraft_message",
+            keyField: "", compressionType: "NONE", batchSizeBytes: 16384, lingerMs: 0, requestTimeoutMs: 30000
+        },
+        extraControls: [
+            { key: "keyField" }, { key: "compressionType", options: ["NONE", "GZIP", "SNAPPY", "LZ4", "ZSTD"] },
+            { key: "batchSizeBytes", type: "number", min: 0 }, { key: "lingerMs", type: "number", min: 0 },
+            { key: "requestTimeoutMs", type: "number", min: 1 }
+        ]
     },
     jdbcSink: {
         type: "SINK",
@@ -2849,6 +2868,14 @@ function readKafkaAuthConfig(authTypeSelectId, usernameInputId, passwordInputId,
 }
 
 // Controls edit the selected node directly, including ordered, repeatable mapping rows.
+function renderConnectorControls(node, panelId) {
+    const entry = catalogEntryForOperator(node.operator);
+    const controls = entry?.controls ?? entry?.extraControls;
+    byId(panelId)?.classList.toggle("hidden", !controls);
+    if (controls) renderOperatorControls(node, controls, panelId);
+    return Boolean(entry?.controls);
+}
+
 function renderOperatorControls(node, controls, panelId) {
     const panel = byId(panelId);
     if (!panel) return;
@@ -2881,6 +2908,7 @@ function renderOperatorControls(node, controls, panelId) {
         const input = document.createElement(options ? "select" : multiline ? "textarea" : "input");
         input.dataset.field = key;
         if (control.min != null) input.min = control.min;
+        if (control.max != null) input.max = control.max;
         if (options) {
             for (const option of options) {
                 const optionLabel = control.optionLabels?.[option];
@@ -3414,12 +3442,7 @@ function fillInspectorFromSelectedNode() {
     if (selectedNode.type === "SOURCE") {
         renderSourceSampleInputs(selectedNode.config.sampleData || [""]);
         updateSourceConfigSections(selectedNode.operator);
-        const sourceControls = catalogEntryForOperator(selectedNode.operator)?.controls;
-        byId("record-source-config")?.classList.toggle("hidden", !sourceControls);
-        if (sourceControls) {
-            renderOperatorControls(selectedNode, sourceControls, "record-source-config");
-            return;
-        }
+        if (renderConnectorControls(selectedNode, "record-source-config")) return;
         if (byId("source-bootstrap-servers")) {
             byId("source-bootstrap-servers").value = selectedNode.config.bootstrapServers || "";
         }
@@ -4122,12 +4145,7 @@ function fillInspectorFromSelectedNode() {
         }
     } else if (selectedNode.type === "SINK") {
         updateSinkConfigSections(selectedNode.operator);
-        const sinkControls = catalogEntryForOperator(selectedNode.operator)?.controls;
-        byId("record-sink-config")?.classList.toggle("hidden", !sinkControls);
-        if (sinkControls) {
-            renderOperatorControls(selectedNode, sinkControls, "record-sink-config");
-            return;
-        }
+        if (renderConnectorControls(selectedNode, "record-sink-config")) return;
         const mysqlSink = selectedNode.operator === "MYSQL_SINK";
         if (byId("sink-bootstrap-servers")) {
             byId("sink-bootstrap-servers").value = selectedNode.config.bootstrapServers || "";
@@ -5938,12 +5956,13 @@ function validateSaveDefinition(definition) {
 
     for (const { operator, config, name } of definition.nodes) {
         const entry = catalogEntryForOperator(operator);
-        for (const control of entry?.controls ?? []) {
+        for (const control of entry?.controls ?? entry?.extraControls ?? []) {
             if (control.min == null || (control.visible && !control.visible(config))) continue;
             const value = config[control.key];
-            if (!Number.isInteger(value) || value < control.min || value > 2147483647) {
-                return { ok: false, message: t("studio.validation.integerRange", "{0}: {1} must be an integer from {2} to 2147483647.",
-                    [name, t(`studio.record.${control.label ?? control.key}`, control.key), control.min]) };
+            const max = control.max ?? 2147483647;
+            if (!Number.isInteger(value) || value < control.min || value > max) {
+                return { ok: false, message: t("studio.validation.integerRange", "{0}: {1} must be an integer from {2} to {3}.",
+                    [name, t(`studio.record.${control.label ?? control.key}`, control.key), control.min, max]) };
             }
         }
         if (operator === "MYSQL_CDC_SOURCE" && (!config.includeOperations?.length
@@ -6791,6 +6810,11 @@ function bindInspectorInputs() {
 
         element.addEventListener("input", handler);
         element.addEventListener("change", handler);
+    });
+
+    byId("source-consume-mode")?.addEventListener("change", () => {
+        const node = findNodeById(state.selectedNodeId);
+        if (node?.operator === "KAFKA_SOURCE") renderConnectorControls(node, "record-source-config");
     });
 
     byId("add-source-sample-button")?.addEventListener("click", () => {

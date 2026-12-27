@@ -1,8 +1,10 @@
 package com.streamcraft.core.runtime;
 
+import com.streamcraft.shared.kafka.KafkaOptions;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
@@ -53,7 +55,6 @@ interface KafkaSourceFetcherClient extends AutoCloseable {
 final class KafkaSourceFetcher implements KafkaSourceFetcherClient {
 
     private static final Logger LOG = LoggerFactory.getLogger(KafkaSourceFetcher.class);
-    private static final int MAX_POLL_RECORDS = 500;
 
     record FetchedRecord(String key, long timestamp, String topic, int partition, long offset, String value) {}
 
@@ -63,7 +64,7 @@ final class KafkaSourceFetcher implements KafkaSourceFetcherClient {
 
     private final KafkaSourceConfig config;
     private final ConcurrentLinkedQueue<KafkaPartitionSplit> splitAssignments = new ConcurrentLinkedQueue<>();
-    private final ArrayBlockingQueue<FetchedRecord> records = new ArrayBlockingQueue<>(2_000);
+    private final ArrayBlockingQueue<FetchedRecord> records = new ArrayBlockingQueue<>(KafkaOptions.FETCH_QUEUE_CAPACITY);
     private final ConcurrentHashMap<TopicPartition, Long> recordFloorOffsets = new ConcurrentHashMap<>();
     private final ConcurrentLinkedQueue<CommitRequest> commitRequests = new ConcurrentLinkedQueue<>();
     private final ConcurrentLinkedQueue<CommitResult> commitResults = new ConcurrentLinkedQueue<>();
@@ -201,7 +202,7 @@ final class KafkaSourceFetcher implements KafkaSourceFetcherClient {
                         continue;
                     }
                     // Keep polling paused partitions so commit callbacks and control requests progress.
-                    if (records.remainingCapacity() < MAX_POLL_RECORDS) {
+                    if (records.remainingCapacity() < config.options().maxPollRecords()) {
                         createdConsumer.pause(createdConsumer.assignment());
                     } else {
                         createdConsumer.resume(createdConsumer.assignment());
@@ -247,14 +248,17 @@ final class KafkaSourceFetcher implements KafkaSourceFetcherClient {
         }
     }
 
-    private Properties consumerProperties() {
+    Properties consumerProperties() {
         Properties properties = new Properties();
         properties.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, config.bootstrapServers());
         properties.put(ConsumerConfig.GROUP_ID_CONFIG, config.groupId());
         properties.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class.getName());
         properties.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class.getName());
         properties.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, config.autoOffsetReset());
-        properties.put(ConsumerConfig.MAX_POLL_RECORDS_CONFIG, Integer.toString(MAX_POLL_RECORDS));
+        KafkaOptions.Source options = config.options();
+        properties.put(ConsumerConfig.MAX_POLL_RECORDS_CONFIG, Integer.toString(options.maxPollRecords()));
+        properties.put(ConsumerConfig.FETCH_MAX_BYTES_CONFIG, Integer.toString(options.fetchMaxBytes()));
+        properties.put(ConsumerConfig.ISOLATION_LEVEL_CONFIG, options.isolationLevel().toLowerCase(Locale.ROOT));
         properties.put(
                 ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG,
                 Boolean.toString(!config.commitOnCheckpoint()));

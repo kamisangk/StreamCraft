@@ -24,6 +24,34 @@ class KafkaSinkFactoryContractTest {
     }
 
     @Test
+    void appliesBatchAndCompressionOptionsWithoutChangingExactlyOnceSettings() throws Exception {
+        var config = KafkaSinkConfig.from(objectMapper.readTree("""
+                {"bootstrapServers":"broker:9092","topic":"out","deliveryGuarantee":"EXACTLY_ONCE",
+                 "compressionType":"ZSTD","batchSizeBytes":32768,"lingerMs":25,"requestTimeoutMs":45000}
+                """));
+        var properties = KafkaSinkFactory.buildProducerProperties(config);
+        assertEquals("all", properties.getProperty("acks"));
+        assertEquals("600000", properties.getProperty("transaction.timeout.ms"));
+        assertEquals("zstd", properties.getProperty("compression.type"));
+        assertEquals("32768", properties.getProperty("batch.size"));
+        assertEquals("25", properties.getProperty("linger.ms"));
+        assertEquals("45000", properties.getProperty("request.timeout.ms"));
+        assertThrows(IllegalArgumentException.class,
+                () -> KafkaSinkFactory.requireCheckpointingForExactlyOnce(config, false));
+    }
+
+    @Test
+    void raisesDeliveryTimeoutWhenBatchingAndRequestTimeoutExceedTheKafkaDefault() {
+        var json = objectMapper.createObjectNode().put("bootstrapServers", "broker:9092").put("topic", "out")
+                .put("deliveryGuarantee", "EXACTLY_ONCE").put("requestTimeoutMs", 120000).put("lingerMs", 25);
+        var properties = KafkaSinkFactory.buildProducerProperties(KafkaSinkConfig.from(json));
+        assertEquals("120025", properties.getProperty("delivery.timeout.ms"));
+        assertEquals("600000", properties.getProperty("transaction.timeout.ms"));
+        json.put("requestTimeoutMs", Integer.MAX_VALUE);
+        assertThrows(IllegalArgumentException.class, () -> KafkaSinkConfig.from(json));
+    }
+
+    @Test
     void rejectsInvalidTransactionTimeout() throws Exception {
         for (String value : new String[]{"0", "-1", "2147483648", "1.5", "\"1000\"", "true"}) {
             var json = objectMapper.readTree("""
@@ -63,6 +91,11 @@ class KafkaSinkFactoryContractTest {
 
         java.util.Properties properties = KafkaSinkFactory.buildProducerProperties(config);
 
+        assertEquals("none", properties.getProperty("compression.type"));
+        assertEquals("16384", properties.getProperty("batch.size"));
+        assertEquals("0", properties.getProperty("linger.ms"));
+        assertEquals("30000", properties.getProperty("request.timeout.ms"));
+        assertEquals("120000", properties.getProperty("delivery.timeout.ms"));
         assertEquals("0", properties.getProperty("acks"));
         assertEquals("false", properties.getProperty("enable.idempotence"));
         assertEquals(DeliveryGuarantee.NONE, config.deliveryGuarantee());

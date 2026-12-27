@@ -1,6 +1,8 @@
 package com.streamcraft.core.runtime;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.streamcraft.shared.kafka.KafkaOptions;
 import java.io.Serializable;
 import java.util.Locale;
 import java.util.Set;
@@ -24,6 +26,7 @@ final class KafkaSinkConfig implements Serializable {
     private final String password;
     private final String scramMechanism;
     private final int transactionTimeoutMs;
+    private final KafkaOptions.Sink options;
 
     private KafkaSinkConfig(
             String bootstrapServers,
@@ -35,7 +38,8 @@ final class KafkaSinkConfig implements Serializable {
             String username,
             String password,
             String scramMechanism,
-            int transactionTimeoutMs) {
+            int transactionTimeoutMs,
+            KafkaOptions.Sink options) {
         this.bootstrapServers = bootstrapServers;
         this.topic = topic;
         this.deliveryGuarantee = deliveryGuarantee;
@@ -46,6 +50,7 @@ final class KafkaSinkConfig implements Serializable {
         this.password = password;
         this.scramMechanism = scramMechanism;
         this.transactionTimeoutMs = transactionTimeoutMs;
+        this.options = options;
     }
 
     static KafkaSinkConfig from(JsonNode config) {
@@ -85,12 +90,13 @@ final class KafkaSinkConfig implements Serializable {
                 config.path("username").asText(),
                 config.path("password").asText(),
                 scramMechanism,
-                readTransactionTimeout(config));
+                readTransactionTimeout(config),
+                KafkaOptions.parseSink(config));
     }
 
     static KafkaSinkConfig fromPreview(JsonNode config) {
         JsonNode safeConfig = config == null || !config.isObject()
-                ? com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode()
+                ? JsonNodeFactory.instance.objectNode()
                 : config;
         String format = safeConfig.path("format").asText("JSON").trim().toUpperCase(Locale.ROOT);
         if (!SUPPORTED_FORMATS.contains(format)) {
@@ -100,6 +106,8 @@ final class KafkaSinkConfig implements Serializable {
         if ("TEXT".equals(format) && messageField.isBlank()) {
             throw new IllegalArgumentException("Kafka Sink TEXT format requires messageField.");
         }
+        var previewOptions = JsonNodeFactory.instance.objectNode();
+        previewOptions.set("keyField", safeConfig.get("keyField"));
         return new KafkaSinkConfig(
                 safeConfig.path("bootstrapServers").asText("preview"),
                 safeConfig.path("topic").asText("preview"),
@@ -110,7 +118,12 @@ final class KafkaSinkConfig implements Serializable {
                 "",
                 "",
                 "",
-                600_000);
+                600_000,
+                KafkaOptions.parseSink(previewOptions));
+    }
+
+    KafkaOptions.Sink options() {
+        return options;
     }
 
     String bootstrapServers() {

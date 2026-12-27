@@ -7,11 +7,14 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.AdminClient;
 import org.apache.kafka.clients.admin.AdminClientConfig;
+import org.apache.kafka.clients.admin.ListOffsetsOptions;
 import org.apache.kafka.clients.admin.OffsetSpec;
 import org.apache.kafka.clients.admin.TopicDescription;
 import org.apache.kafka.clients.consumer.OffsetAndMetadata;
+import org.apache.kafka.common.IsolationLevel;
 import org.apache.kafka.common.TopicPartition;
 
 final class KafkaAdminMetadataClient implements KafkaMetadataClient {
@@ -33,14 +36,15 @@ final class KafkaAdminMetadataClient implements KafkaMetadataClient {
                         .map(partition -> new TopicPartition(topic.name(), partition.partition())))
                 .sorted(Comparator.comparing(TopicPartition::topic).thenComparingInt(TopicPartition::partition))
                 .toList();
-        Map<TopicPartition, Long> offsets = resolveStartOffsets(config, partitions);
+        Map<TopicPartition, Long> offsets = resolveStartOffsets(adminClient, config, partitions);
         return partitions.stream()
                 .map(partition -> new KafkaPartitionSplit(
                         partition.topic(), partition.partition(), offsets.get(partition)))
                 .toList();
     }
 
-    private Map<TopicPartition, Long> resolveStartOffsets(KafkaSourceConfig config, List<TopicPartition> partitions)
+    static Map<TopicPartition, Long> resolveStartOffsets(
+            Admin adminClient, KafkaSourceConfig config, List<TopicPartition> partitions)
             throws Exception {
         if ("committed".equals(config.consumeMode())) {
             Map<TopicPartition, OffsetAndMetadata> committed = adminClient
@@ -60,17 +64,29 @@ final class KafkaAdminMetadataClient implements KafkaMetadataClient {
             return offsets;
         }
 
+        ListOffsetsOptions options = new ListOffsetsOptions(IsolationLevel.valueOf(config.options().isolationLevel()));
+        if ("timestamp".equals(config.consumeMode())) {
+            // Capture the fallback first so records arriving during the lookup cannot be skipped.
+            Map<TopicPartition, Long> ends = listOffsets(adminClient, partitions, OffsetSpec.latest(), options);
+            OffsetSpec timestamp = OffsetSpec.forTimestamp(config.options().startupTimestampMillis());
+            Map<TopicPartition, Long> offsets = listOffsets(adminClient, partitions, timestamp, options);
+            offsets.replaceAll((partition, offset) -> offset == -1L ? ends.get(partition) : offset);
+            return offsets;
+        }
         OffsetSpec spec = "earliest".equals(config.consumeMode()) ? OffsetSpec.earliest() : OffsetSpec.latest();
+        return listOffsets(adminClient, partitions, spec, options);
+    }
+
+    private static Map<TopicPartition, Long> listOffsets(
+            Admin adminClient, List<TopicPartition> partitions, OffsetSpec spec, ListOffsetsOptions options)
+            throws Exception {
         Map<TopicPartition, OffsetSpec> requests = new HashMap<>();
         for (TopicPartition partition : partitions) {
             requests.put(partition, spec);
         }
-        Map<TopicPartition, org.apache.kafka.clients.admin.ListOffsetsResult.ListOffsetsResultInfo> result =
-                adminClient.listOffsets(requests).all().get();
+        var result = adminClient.listOffsets(requests, options).all().get();
         Map<TopicPartition, Long> offsets = new HashMap<>();
-        for (TopicPartition partition : partitions) {
-            offsets.put(partition, result.get(partition).offset());
-        }
+        result.forEach((partition, info) -> offsets.put(partition, info.offset()));
         return offsets;
     }
 

@@ -1,6 +1,7 @@
 package com.streamcraft.core.runtime;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.streamcraft.shared.kafka.KafkaOptions;
 import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.List;
@@ -19,6 +20,7 @@ final class KafkaSourceConfig implements Serializable {
     private final List<String> topics;
     private final String groupId;
     private final String consumeMode;
+    private final KafkaOptions.Source options;
     private final String format;
     private final boolean commitOnCheckpoint;
     private final String authType;
@@ -31,6 +33,7 @@ final class KafkaSourceConfig implements Serializable {
             List<String> topics,
             String groupId,
             String consumeMode,
+            KafkaOptions.Source options,
             String format,
             boolean commitOnCheckpoint,
             String authType,
@@ -41,6 +44,7 @@ final class KafkaSourceConfig implements Serializable {
         this.topics = List.copyOf(topics);
         this.groupId = groupId;
         this.consumeMode = consumeMode;
+        this.options = options;
         this.format = format;
         this.commitOnCheckpoint = commitOnCheckpoint;
         this.authType = authType;
@@ -72,12 +76,15 @@ final class KafkaSourceConfig implements Serializable {
         String authType = readAuthType(config);
         String scramMechanism = validateAuth(config, authType);
         String format = readFormat(config);
+        String consumeMode = normalizeConsumeMode(config.path("consumeMode").asText());
+        autoOffsetResetFor(consumeMode);
 
         return new KafkaSourceConfig(
                 bootstrapServers,
                 topics,
                 groupId,
-                validateConsumeMode(normalizeConsumeMode(config.path("consumeMode").asText())),
+                consumeMode,
+                KafkaOptions.parseSource(config),
                 format,
                 resolveCommitOnCheckpoint(config),
                 authType,
@@ -100,6 +107,10 @@ final class KafkaSourceConfig implements Serializable {
 
     String consumeMode() {
         return consumeMode;
+    }
+
+    KafkaOptions.Source options() {
+        return options;
     }
 
     String format() {
@@ -143,20 +154,13 @@ final class KafkaSourceConfig implements Serializable {
         return switch (normalizedMode) {
             case "earliest" -> "earliest";
             case "latest" -> "latest";
-            case "committed" -> "none";
+            case "committed", "timestamp" -> "none";
             default -> throw new IllegalArgumentException("Unsupported consumeMode: " + consumeMode);
         };
     }
 
     private static String normalizeConsumeMode(String consumeMode) {
         return consumeMode == null ? "" : consumeMode.trim().toLowerCase(Locale.ROOT);
-    }
-
-    private static String validateConsumeMode(String consumeMode) {
-        if (!"earliest".equals(consumeMode) && !"latest".equals(consumeMode) && !"committed".equals(consumeMode)) {
-            throw new IllegalArgumentException("Unsupported consumeMode: " + consumeMode);
-        }
-        return consumeMode;
     }
 
     private static String readFormat(JsonNode config) {

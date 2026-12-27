@@ -3,11 +3,13 @@ package com.streamcraft.core.runtime;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.streamcraft.core.model.DataEntity;
 import com.streamcraft.core.model.PipelineNode;
+import com.streamcraft.shared.kafka.KafkaOptions;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
+import java.util.Locale;
 import java.util.Properties;
 import java.util.function.Consumer;
 import org.apache.flink.api.common.functions.OpenContext;
@@ -26,6 +28,7 @@ import org.slf4j.LoggerFactory;
 /** Attaches the official Flink Kafka Sink and its checkpoint-aware delivery guarantee. */
 public class KafkaSinkFactory implements KafkaSinkAttacher {
 
+    private static final int DEFAULT_DELIVERY_TIMEOUT_MS = 120_000;
     private static final int MAX_TRANSACTIONAL_ID_PREFIX_LENGTH = 180;
     private static final int TRANSACTIONAL_ID_HASH_LENGTH = 16;
     private static final Logger LOG = LoggerFactory.getLogger(KafkaSinkFactory.class);
@@ -84,6 +87,13 @@ public class KafkaSinkFactory implements KafkaSinkAttacher {
 
         Properties properties = new Properties();
         properties.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, config.bootstrapServers());
+        KafkaOptions.Sink options = config.options();
+        properties.put(ProducerConfig.COMPRESSION_TYPE_CONFIG, options.compressionType().toLowerCase(Locale.ROOT));
+        properties.put(ProducerConfig.BATCH_SIZE_CONFIG, Integer.toString(options.batchSizeBytes()));
+        properties.put(ProducerConfig.LINGER_MS_CONFIG, Integer.toString(options.lingerMs()));
+        properties.put(ProducerConfig.REQUEST_TIMEOUT_MS_CONFIG, Integer.toString(options.requestTimeoutMs()));
+        int deliveryTimeout = Math.max(DEFAULT_DELIVERY_TIMEOUT_MS, options.lingerMs() + options.requestTimeoutMs());
+        properties.put(ProducerConfig.DELIVERY_TIMEOUT_MS_CONFIG, Integer.toString(deliveryTimeout));
         properties.put(ProducerConfig.TRANSACTION_TIMEOUT_CONFIG, Integer.toString(config.transactionTimeoutMs()));
         properties.put(
                 ProducerConfig.ACKS_CONFIG,
@@ -192,7 +202,7 @@ public class KafkaSinkFactory implements KafkaSinkAttacher {
         @Override
         public void flatMap(DataEntity value, Collector<KafkaPayloadRecord> out) throws Exception {
             try {
-                out.collect(new KafkaPayloadRecord(value.id(), KafkaPayloadCodec.encode(config, value, objectMapper)));
+                out.collect(KafkaPayloadCodec.encodeRecord(config, value, objectMapper));
             } catch (Exception exception) {
                 if (config.deliveryGuarantee() != DeliveryGuarantee.EXACTLY_ONCE
                         && "TEXT".equals(config.format())) {

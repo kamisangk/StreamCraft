@@ -10,6 +10,20 @@ final class KafkaPayloadCodec {
 
     private KafkaPayloadCodec() {}
 
+    static KafkaPayloadRecord encodeRecord(KafkaSinkConfig config, DataEntity value, ObjectMapper objectMapper)
+            throws IOException {
+        String payload = encode(config, value, objectMapper);
+        String keyField = config.options().keyField();
+        if (keyField.isEmpty()) {
+            return new KafkaPayloadRecord(value.id(), payload);
+        }
+        Object key = resolveMessageFieldValue(value.fields(), keyField);
+        if (key == null) {
+            throw new IllegalArgumentException("Kafka Sink requires a non-null keyField value for " + keyField + ".");
+        }
+        return new KafkaPayloadRecord(encodeField(key, objectMapper), payload);
+    }
+
     static String encode(KafkaSinkConfig config, DataEntity value, ObjectMapper objectMapper) throws IOException {
         if (config == null) {
             throw new IllegalArgumentException("Kafka Sink config is required.");
@@ -17,24 +31,7 @@ final class KafkaPayloadCodec {
         if (value == null) {
             throw new IllegalArgumentException("Kafka Sink cannot encode a null record.");
         }
-        if (objectMapper == null) {
-            throw new IllegalArgumentException("Kafka Sink object mapper is required.");
-        }
-        if ("JSON".equals(config.format())) {
-            return objectMapper.writeValueAsString(value.fields());
-        }
-
-        Object fieldValue = resolveMessageFieldValue(value.fields(), config.messageField());
-        if (fieldValue == null) {
-            throw new IllegalArgumentException("Kafka Sink TEXT format requires a non-null messageField value.");
-        }
-        if (fieldValue instanceof String stringValue) {
-            return stringValue;
-        }
-        if (fieldValue instanceof Number || fieldValue instanceof Boolean) {
-            return String.valueOf(fieldValue);
-        }
-        return objectMapper.writeValueAsString(fieldValue);
+        return encode(config.format(), config.messageField(), value, objectMapper);
     }
 
     static String encode(String format, String messageField, DataEntity value, ObjectMapper objectMapper)
@@ -52,6 +49,10 @@ final class KafkaPayloadCodec {
         if (fieldValue == null) {
             throw new IllegalArgumentException("Kafka Sink TEXT format requires a non-null messageField value.");
         }
+        return encodeField(fieldValue, objectMapper);
+    }
+
+    private static String encodeField(Object fieldValue, ObjectMapper objectMapper) throws IOException {
         if (fieldValue instanceof String stringValue) {
             return stringValue;
         }

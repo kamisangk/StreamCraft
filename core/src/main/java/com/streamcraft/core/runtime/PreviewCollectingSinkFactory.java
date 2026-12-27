@@ -82,7 +82,7 @@ public class PreviewCollectingSinkFactory implements KafkaSinkAttacher {
         @Override
         public void invoke(DataEntity value, Context context) throws Exception {
             try {
-                String payload = KafkaPayloadCodec.encode(config, value, objectMapper);
+                String payload = KafkaPayloadCodec.encodeRecord(config, value, objectMapper).value();
                 RECORDS_BY_RUN_ID.computeIfAbsent(runId, ignored -> new ConcurrentHashMap<>())
                         .computeIfAbsent(sinkId, ignored -> Collections.synchronizedList(new ArrayList<>()))
                         .add(payload);

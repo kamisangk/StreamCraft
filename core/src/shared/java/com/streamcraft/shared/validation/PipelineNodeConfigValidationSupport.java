@@ -19,6 +19,7 @@ import com.streamcraft.shared.influxdb.InfluxDbSourceConfigParser;
 import com.streamcraft.shared.jdbc.JdbcSinkConfigParser;
 import com.streamcraft.shared.jdbc.JdbcSourceConfigParser;
 import com.streamcraft.shared.jdbc.MysqlConnectorConfig;
+import com.streamcraft.shared.kafka.KafkaOptions;
 import com.streamcraft.shared.lookup.LookupEnrichConfigParser;
 import com.streamcraft.shared.lookupjoin.LookupJoinConfigParser;
 import com.streamcraft.shared.maskhash.MaskHashConfigParser;
@@ -50,7 +51,7 @@ import java.util.Locale;
 
 public final class PipelineNodeConfigValidationSupport {
 
-    private static final Set<String> SUPPORTED_CONSUME_MODES = Set.of("earliest", "latest", "committed");
+    private static final Set<String> SUPPORTED_CONSUME_MODES = Set.of("earliest", "latest", "committed", "timestamp");
     private static final Set<String> SUPPORTED_FORMATS = Set.of("JSON", "TEXT");
     private static final Set<String> SUPPORTED_DELIVERY_GUARANTEES =
             Set.of("NONE", "AT_LEAST_ONCE", "EXACTLY_ONCE");
@@ -246,7 +247,11 @@ public final class PipelineNodeConfigValidationSupport {
         if (!"KAFKA_SINK".equals(operator)) {
             return;
         }
-        if (config == null || config.isMissingNode() || config.isNull() || !config.hasNonNull("format")) {
+        if (config == null || config.isMissingNode() || config.isNull()) {
+            return;
+        }
+        validateParsedConfig(operator, config, error, KafkaOptions::parseKeyField);
+        if (!config.hasNonNull("format")) {
             return;
         }
         String format = validateFormat(pathText(config, "format"), error);
@@ -265,6 +270,7 @@ public final class PipelineNodeConfigValidationSupport {
         }
         requireText(config, "groupId", error);
         validateConsumeMode(requireText(config, "consumeMode", error), error);
+        validateParsedConfig("KAFKA_SOURCE", config, error, KafkaOptions::parseSource);
         validateKafkaAuth(config, "Kafka Source", error);
         validateFormat(requireText(config, "format", error), error);
     }
@@ -287,6 +293,7 @@ public final class PipelineNodeConfigValidationSupport {
                     "Kafka Sink deliveryGuarantee must be one of: NONE, AT_LEAST_ONCE, EXACTLY_ONCE.",
                     "NONE, AT_LEAST_ONCE, EXACTLY_ONCE"));
         }
+        validateParsedConfig("KAFKA_SINK", config, error, KafkaOptions::parseSink);
         validateKafkaAuth(config, "Kafka Sink", error);
         String format = validateFormat(requireText(config, "format", error), error);
         if ("TEXT".equals(format)) {

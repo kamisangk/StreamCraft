@@ -17,7 +17,6 @@ import org.slf4j.LoggerFactory;
 final class KafkaSplitEnumerator implements SplitEnumerator<KafkaPartitionSplit, KafkaEnumeratorState> {
 
     private static final Logger LOG = LoggerFactory.getLogger(KafkaSplitEnumerator.class);
-    private static final long DISCOVERY_INTERVAL_MILLIS = 30_000L;
 
     private final SplitEnumeratorContext<KafkaPartitionSplit> context;
     private final KafkaSourceConfig config;
@@ -44,7 +43,7 @@ final class KafkaSplitEnumerator implements SplitEnumerator<KafkaPartitionSplit,
                 () -> metadataClient.discover(config),
                 this::handleDiscovery,
                 0L,
-                DISCOVERY_INTERVAL_MILLIS);
+                config.options().partitionDiscoveryIntervalMs());
     }
 
     @Override

@@ -38,6 +38,54 @@ class PipelineNodeConfigValidationSupportTest {
     }
 
     @Test
+    void validatesKafkaSourceBoundsAndTimestampBeforeSubmission() {
+        var config = objectMapper.createObjectNode().put("bootstrapServers", "broker:9092").put("groupId", "workers")
+                .put("consumeMode", "timestamp").put("format", "JSON").put("authType", "NONE");
+        config.putArray("topics").add("orders");
+        assertInvalidKafkaSource(config, "startupTimestampMillis");
+        assertInvalidKafkaSource(config.put("startupTimestampMillis", -1), "startupTimestampMillis");
+        config.put("startupTimestampMillis", 0).put("isolationLevel", "READ_COMMITTED").put("maxPollRecords", 2000);
+        assertDoesNotThrow(() -> PipelineNodeConfigValidationSupport.validateSourceConfig("KAFKA_SOURCE", config,
+                issue -> new IllegalArgumentException(issue.defaultMessage())));
+        assertInvalidKafkaSource(config.deepCopy().put("isolationLevel", "UNSAFE"), "isolationLevel");
+        assertInvalidKafkaSource(config.deepCopy().put("maxPollRecords", 2001), "maxPollRecords");
+        assertInvalidKafkaSource(config.deepCopy().put("maxPollRecords", 0), "maxPollRecords");
+        assertInvalidKafkaSource(config.deepCopy().put("fetchMaxBytes", 2147483648L), "fetchMaxBytes");
+        assertInvalidKafkaSource(config.deepCopy().put("partitionDiscoveryIntervalMs", 0), "partitionDiscoveryIntervalMs");
+    }
+
+    private void assertInvalidKafkaSource(JsonNode config, String field) {
+        var exception = assertThrows(IllegalArgumentException.class,
+                () -> PipelineNodeConfigValidationSupport.validateSourceConfig("KAFKA_SOURCE", config,
+                        issue -> new IllegalArgumentException(issue.defaultMessage())));
+        assertTrue(exception.getMessage().contains(field), exception::getMessage);
+    }
+
+    @Test
+    void validatesKafkaSinkClientOptionsBeforeSubmission() {
+        var config = objectMapper.createObjectNode().put("bootstrapServers", "broker:9092").put("topic", "out")
+                .put("deliveryGuarantee", "EXACTLY_ONCE").put("format", "JSON").put("authType", "NONE")
+                .put("compressionType", "GZIP").put("keyField", "order.id").put("batchSizeBytes", 0).put("lingerMs", 0);
+        assertDoesNotThrow(() -> PipelineNodeConfigValidationSupport.validateSinkConfig("KAFKA_SINK", config,
+                issue -> new IllegalArgumentException(issue.defaultMessage())));
+        assertInvalidKafkaSink(config.deepCopy().put("keyField", "order..id"), "keyField");
+        assertInvalidKafkaSink(config.deepCopy().put("compressionType", "BROTLI"), "compressionType");
+        assertInvalidKafkaSink(config.deepCopy().put("batchSizeBytes", -1), "batchSizeBytes");
+        assertInvalidKafkaSink(config.deepCopy().put("lingerMs", 0.5), "lingerMs");
+        assertInvalidKafkaSink(config.deepCopy().put("requestTimeoutMs", "1200"), "requestTimeoutMs");
+        assertInvalidKafkaSink(config.deepCopy().put("requestTimeoutMs", 0), "requestTimeoutMs");
+        assertInvalidKafkaSink(config.deepCopy().put("requestTimeoutMs", Integer.MAX_VALUE).put("lingerMs", 1),
+                "requestTimeoutMs");
+    }
+
+    private void assertInvalidKafkaSink(JsonNode config, String field) {
+        var exception = assertThrows(IllegalArgumentException.class,
+                () -> PipelineNodeConfigValidationSupport.validateSinkConfig("KAFKA_SINK", config,
+                        issue -> new IllegalArgumentException(issue.defaultMessage())));
+        assertTrue(exception.getMessage().contains(field), exception::getMessage);
+    }
+
+    @Test
     void rejectsDeserializeCsvWithoutFieldNames() throws Exception {
         JsonNode config = objectMapper.readTree("""
                 {

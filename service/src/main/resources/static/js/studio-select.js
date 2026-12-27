@@ -7,7 +7,8 @@
             options: {
                 earliest: { description: t("studio.select.consume.earliest", "Consume from the earliest available offset."), badge: "EARLY" },
                 latest: { description: t("studio.select.consume.latest", "Consume only new messages after startup."), badge: "LIVE" },
-                committed: { description: t("studio.select.consume.committed", "Require a committed offset; otherwise fail."), badge: "GROUP" }
+                committed: { description: t("studio.select.consume.committed", "Require a committed offset; otherwise fail."), badge: "GROUP" },
+                timestamp: { description: t("studio.select.consume.timestamp", "Start at the first record at or after the specified time."), badge: "TIME" }
             }
         },
         "source-auth-type": {
