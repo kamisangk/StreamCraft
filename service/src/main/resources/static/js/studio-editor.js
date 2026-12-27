@@ -961,6 +961,7 @@ const OPERATOR_CATALOG = {
             fields: [],
             batchSize: 100,
             maxRetries: 3,
+            maxBatchBytes: 0,
             retryBackoffMultiplierMillis: 100,
             maxRetryBackoffMillis: 1000,
             connectTimeoutMillis: 10000,
@@ -968,7 +969,11 @@ const OPERATOR_CATALOG = {
             precision: "ms",
             username: "",
             password: ""
-        }
+        },
+        extraControls: [
+            { key: "requestTimeoutMillis", label: "influxRequestTimeout", type: "number", min: 1, optional: true },
+            { key: "maxBatchBytes", type: "number", min: 0 }
+        ]
     },
     hdfsFileSink: {
         type: "SINK",

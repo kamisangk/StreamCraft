@@ -4,7 +4,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.streamcraft.core.model.DataEntity;
+import com.streamcraft.shared.influxdb.InfluxDbSinkConfigParser;
 import com.streamcraft.shared.influxdb.InfluxDbSinkConfig;
 import com.sun.net.httpserver.HttpServer;
 import java.net.InetSocketAddress;
@@ -19,6 +21,32 @@ import org.apache.flink.runtime.state.FunctionSnapshotContext;
 import org.junit.jupiter.api.Test;
 
 class InfluxDbSinkCheckpointTest {
+
+    @Test
+    void boundsUtf8LinesAndInheritsTheLegacyTimeoutUnlessOverridden() throws Exception {
+        try (TestServer server = new TestServer(204)) {
+            var options = new ObjectMapper().createObjectNode().put("url", server.url()).put("database", "db")
+                    .put("measurement", "orders").put("connectTimeoutMillis", 4567);
+            var defaults = InfluxDbSinkConfigParser.parse(options, IllegalArgumentException::new);
+            assertEquals(4567, defaults.requestTimeoutMillis());
+            assertEquals(0, defaults.maxBatchBytes());
+            String line = "orders name=\"中文\" 1\n";
+            int bytes = line.getBytes(StandardCharsets.UTF_8).length;
+            options.put("requestTimeoutMillis", 2000).put("maxBatchBytes", bytes);
+            var config = InfluxDbSinkConfigParser.parse(options, IllegalArgumentException::new);
+            assertEquals(2000, config.requestTimeoutMillis());
+            var sink = new InfluxDbSinkFactory.InfluxDbSinkFunction(config);
+            sink.open(null);
+            sink.invoke(entity(1L, "中文"), null);
+            assertEquals(List.of(line), server.bodies());
+            assertThrows(IllegalArgumentException.class, () -> sink.invoke(entity(2L, "中文x"), null));
+            assertEquals(0, sink.bufferedRecordCount());
+            assertThrows(IllegalArgumentException.class, () -> InfluxDbSinkConfigParser.parse(
+                    options.deepCopy().put("maxBatchBytes", 1.5), IllegalArgumentException::new));
+            assertThrows(IllegalArgumentException.class, () -> InfluxDbSinkConfigParser.parse(
+                    options.deepCopy().put("requestTimeoutMillis", 0), IllegalArgumentException::new));
+        }
+    }
 
     @Test
     void lowVolumeRecordsAreDurableBeforeSnapshotReturns() throws Exception {
@@ -178,6 +206,8 @@ class InfluxDbSinkCheckpointTest {
                 1L,
                 1L,
                 1_000,
+                1_000,
+                0,
                 60_000L,
                 "ms",
                 "",

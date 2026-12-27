@@ -85,6 +85,8 @@ public final class InfluxDbSinkConfigParser {
         if (connectTimeoutMillis <= 0) {
             throw error.apply(ValidationError.positive("connectTimeoutMillis"));
         }
+        int requestTimeoutMillis = limit(safeConfig, "requestTimeoutMillis", connectTimeoutMillis, 1, error);
+        int maxBatchBytes = limit(safeConfig, "maxBatchBytes", 0, 0, error);
         long flushIntervalMillis = longValue(
                 safeConfig,
                 "flushIntervalMillis",
@@ -109,10 +111,21 @@ public final class InfluxDbSinkConfigParser {
                 retryBackoffMultiplierMillis,
                 maxRetryBackoffMillis,
                 connectTimeoutMillis,
+                requestTimeoutMillis,
+                maxBatchBytes,
                 flushIntervalMillis,
                 precision,
                 text(safeConfig, "username", ""),
                 text(safeConfig, "password", ""));
+    }
+
+    private static int limit(JsonNode config, String field, int fallback, int minimum, ValidationErrorFactory error) {
+        if (!config.hasNonNull(field)) return fallback;
+        JsonNode value = config.get(field);
+        if (!value.isIntegralNumber() || !value.canConvertToInt() || value.intValue() < minimum) {
+            throw error.apply(minimum == 0 ? ValidationError.nonNegative(field) : ValidationError.positive(field));
+        }
+        return value.intValue();
     }
 
     private static String normalizeUrl(String url) {

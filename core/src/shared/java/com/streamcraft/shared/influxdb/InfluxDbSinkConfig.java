@@ -15,6 +15,8 @@ public record InfluxDbSinkConfig(
         long retryBackoffMultiplierMillis,
         long maxRetryBackoffMillis,
         int connectTimeoutMillis,
+        int requestTimeoutMillis,
+        int maxBatchBytes,
         long flushIntervalMillis,
         String precision,
         String username,

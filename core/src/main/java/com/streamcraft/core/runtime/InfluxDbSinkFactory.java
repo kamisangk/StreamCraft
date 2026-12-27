@@ -49,7 +49,7 @@ public class InfluxDbSinkFactory {
         private transient Counter writeRetries;
 
         InfluxDbSinkFunction(InfluxDbSinkConfig config) {
-            super(config.batchSize(), config.flushIntervalMillis());
+            super(config.batchSize(), config.flushIntervalMillis(), config.maxBatchBytes());
             this.config = config;
         }
 
@@ -65,6 +65,11 @@ public class InfluxDbSinkFactory {
         @Override
         void writeBatch(List<DataEntity> records) throws Exception {
             executeWriteWithRetry(lineProtocol(records));
+        }
+
+        @Override
+        int recordBytes(DataEntity record) {
+            return line(record).getBytes(StandardCharsets.UTF_8).length + 1;
         }
 
         private String lineProtocol(List<DataEntity> records) {
@@ -194,10 +199,10 @@ public class InfluxDbSinkFactory {
         private void executeWrite(String body) throws Exception {
             HttpRequest request = HttpRequest.newBuilder(writeUri())
                     .header("Content-Type", "text/plain; charset=utf-8")
-                    .timeout(Duration.ofMillis(config.connectTimeoutMillis()))
+                    .timeout(Duration.ofMillis(config.requestTimeoutMillis()))
                     .POST(HttpRequest.BodyPublishers.ofString(body))
                     .build();
-            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            HttpResponse<String> response = HttpRequestDeadline.send(httpClient, request, config.requestTimeoutMillis());
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
                 throw new InfluxWriteException(response.statusCode(), response.body());
             }

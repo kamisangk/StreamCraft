@@ -11,10 +11,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Base64;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 import org.apache.flink.api.common.functions.OpenContext;
 import org.apache.flink.runtime.state.FunctionInitializationContext;
 import org.apache.flink.runtime.state.FunctionSnapshotContext;
@@ -125,19 +122,11 @@ abstract class WarehouseJsonSink extends RichSinkFunction<DataEntity> implements
     }
 
     final HttpResponse<String> send(HttpRequest request) throws IOException, InterruptedException {
-        // JDK 17's request timeout alone does not cover a stalled response body.
-        var pendingResponse = client.sendAsync(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-        try {
-            HttpResponse<String> response = pendingResponse.get(write.requestTimeoutMillis(), TimeUnit.MILLISECONDS);
-            int status = response.statusCode();
-            if (status == 408 || status == 429 || status / 100 == 5) {
-                throw new IOException("Warehouse write failed with HTTP status " + status + ".");
-            }
-            return response;
-        } catch (ExecutionException | TimeoutException failure) {
-            throw new IOException("Warehouse write failed or timed out.", failure);
-        } finally {
-            pendingResponse.cancel(true);
+        HttpResponse<String> response = HttpRequestDeadline.send(client, request, write.requestTimeoutMillis());
+        int status = response.statusCode();
+        if (status == 408 || status == 429 || status / 100 == 5) {
+            throw new IOException("Warehouse write failed with HTTP status " + status + ".");
         }
+        return response;
     }
 }
