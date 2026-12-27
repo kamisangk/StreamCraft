@@ -41,8 +41,8 @@ public class GlobalTaskMonitorService {
     }
 
     public GlobalTaskMonitorResponse getMonitor() {
-        List<PipelineRuntimeSnapshot> pipelineRuntimeSnapshots = pipelineRuntimeQueryService.listRuntimeSnapshots();
         FlinkRuntimeTarget runtimeTarget = runtimeTargetService.findTarget().orElse(null);
+        List<PipelineRuntimeSnapshot> pipelineRuntimeSnapshots = pipelineRuntimeQueryService.listRuntimeSnapshots(runtimeTarget);
         int connectedRuntimeTargets = runtimeTarget != null && runtimeTarget.getStatus() == RuntimeTargetStatus.CONNECTED ? 1 : 0;
         int totalRuntimeTargets = runtimeTarget == null ? 0 : 1;
         int totalSlots = runtimeTarget == null ? 0 : safeInt(runtimeTarget.getTotalSlots());

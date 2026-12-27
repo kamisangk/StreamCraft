@@ -48,9 +48,8 @@ public class PipelineRuntimeQueryService {
                 .toList();
     }
 
-    public List<PipelineRuntimeSnapshot> listRuntimeSnapshots() {
+    public List<PipelineRuntimeSnapshot> listRuntimeSnapshots(FlinkRuntimeTarget runtimeTarget) {
         List<Pipeline> storedPipelines = repository.findAllByOrderByUpdatedAtDesc();
-        FlinkRuntimeTarget runtimeTarget = runtimeStateSupport.findRuntimeTarget();
 
         List<PipelineRuntimeSnapshot> snapshots = new ArrayList<>();
         for (Pipeline pipeline : storedPipelines) {

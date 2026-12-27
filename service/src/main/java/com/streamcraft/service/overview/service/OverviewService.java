@@ -31,7 +31,7 @@ public class OverviewService {
 
     public OverviewResponse getOverview() {
         FlinkRuntimeTarget runtimeTarget = runtimeTargetService.findTarget().orElse(null);
-        List<PipelineRuntimeSnapshot> pipelineRuntimeSnapshots = pipelineRuntimeQueryService.listRuntimeSnapshots();
+        List<PipelineRuntimeSnapshot> pipelineRuntimeSnapshots = pipelineRuntimeQueryService.listRuntimeSnapshots(runtimeTarget);
         OverviewPipelineStatistics statistics = new OverviewPipelineStatistics();
         List<OverviewResponse.PipelineRow> pipelineRows = buildPipelineRows(
                 pipelineRuntimeSnapshots,
