@@ -34,6 +34,25 @@ class DataEntityOrderTest {
         assertEquals(List.of("second", "third"), List.copyOf(withoutFirst.fields().keySet()));
     }
 
+    @Test
+    void fieldEditsReadPriorUpdatesAndIsolatePublishedRecords() {
+        var original = new DataEntity("event", 42L, Map.of("user", Map.of("id", 1), "x.y", 2), Map.of("h", "v"));
+        var edits = original.editFields();
+        assertSame(original, edits.build());
+        edits.put("user.name", "first");
+        edits.put("x.y", null);
+        assertEquals(FieldPathSupport.Lookup.found(null), edits.lookup("x.y"));
+        edits.put("copy", edits.lookup("user").value());
+        edits.remove("user.id");
+        var first = edits.build();
+        assertEquals(original.withField("user.name", "first").withField("x.y", null)
+                .withField("copy", Map.of("id", 1, "name", "first")).withoutField("user.id"), first);
+        edits.put("user.name", "second");
+        assertEquals(Map.of("name", "second"), edits.build().fields().get("user"));
+        assertEquals(Map.of("name", "first"), first.fields().get("user"));
+        assertEquals(Map.of("id", 1), original.fields().get("user"));
+    }
+
     @ParameterizedTest
     @NullSource
     @ValueSource(strings = "old")

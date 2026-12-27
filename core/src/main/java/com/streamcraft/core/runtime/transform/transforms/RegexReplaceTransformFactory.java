@@ -26,6 +26,6 @@ public class RegexReplaceTransformFactory implements TransformFactory {
         String result = config.replaceAll()
                 ? matcher.replaceAll(config.replacement())
                 : matcher.replaceFirst(config.replacement());
-        return TextTransformFields.write(entity, config.targetField(), result);
+        return entity.withField(config.targetField(), result);
     }
 }

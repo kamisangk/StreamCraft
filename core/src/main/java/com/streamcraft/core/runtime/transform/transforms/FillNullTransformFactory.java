@@ -21,7 +21,7 @@ public class FillNullTransformFactory implements TransformFactory {
     }
 
     static DataEntity transform(DataEntity entity, FillNullConfig config) {
-        DataEntity output = entity;
+        var output = entity.editFields();
         for (FillNullConfig.Rule rule : config.rules()) {
             FieldPathSupport.Lookup lookup = FieldPathSupport.lookup(entity.fields(), rule.field());
             boolean fill = lookup.found()
@@ -30,10 +30,10 @@ public class FillNullTransformFactory implements TransformFactory {
             if (fill) {
                 // Each record owns its default objects and arrays.
                 Object value = MAPPER.convertValue(rule.value(), Object.class);
-                output = TextTransformFields.write(output, rule.field(), value);
+                output.put(rule.field(), value);
             }
         }
-        return output;
+        return output.build();
     }
 
     private static boolean canCreatePath(Map<String, Object> fields, String path) {

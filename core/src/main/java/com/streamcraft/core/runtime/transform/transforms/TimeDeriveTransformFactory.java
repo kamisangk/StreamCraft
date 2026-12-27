@@ -77,12 +77,12 @@ public class TimeDeriveTransformFactory implements TransformFactory {
                 return handleParseFailure(entity, lookup.value());
             }
 
-            DataEntity result = entity;
+            var result = entity.editFields();
             for (Derivation derivation : derivations) {
                 Object value = derive(timestamp, derivation);
-                result = result.withField(derivation.outputField(), value);
+                result.put(derivation.outputField(), value);
             }
-            return result;
+            return result.build();
         }
 
         private DataEntity handleParseFailure(DataEntity entity, Object value) {
@@ -90,11 +90,11 @@ public class TimeDeriveTransformFactory implements TransformFactory {
                 throw new IllegalArgumentException("Failed to parse time field " + sourceField + ": " + value);
             }
             if (parseErrorStrategy == ParseErrorStrategy.SET_NULL) {
-                DataEntity result = entity;
+                var result = entity.editFields();
                 for (Derivation derivation : derivations) {
-                    result = result.withField(derivation.outputField(), null);
+                    result.put(derivation.outputField(), null);
                 }
-                return result;
+                return result.build();
             }
             return entity;
         }

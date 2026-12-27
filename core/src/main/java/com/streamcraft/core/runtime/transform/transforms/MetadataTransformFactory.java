@@ -16,7 +16,7 @@ public class MetadataTransformFactory implements TransformFactory {
     }
 
     static DataEntity transform(DataEntity entity, MetadataConfig config) {
-        DataEntity output = entity;
+        var output = entity.editFields();
         for (MetadataConfig.Mapping mapping : config.mappings()) {
             Object value = switch (mapping.source()) {
                 case ID -> entity.id();
@@ -33,8 +33,8 @@ public class MetadataTransformFactory implements TransformFactory {
                     throw new IllegalArgumentException("METADATA missing " + source + " for " + mapping.targetField());
                 }
             }
-            output = TextTransformFields.write(output, mapping.targetField(), value);
+            output.put(mapping.targetField(), value);
         }
-        return output;
+        return output.build();
     }
 }

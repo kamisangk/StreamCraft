@@ -58,12 +58,12 @@ public class JsonPathTransformFactory implements TransformFactory {
                     throw new IllegalArgumentException("JSON_PATH sourceField contains malformed JSON.");
                 }
             }
-            DataEntity output = entity;
+            var output = entity.editFields();
             for (int index = 0; index < paths.size(); index++) {
                 JsonPathConfig.Mapping mapping = config.mappings().get(index);
-                output = output.withField(mapping.targetField(), extract(document, index));
+                output.put(mapping.targetField(), extract(document, index));
             }
-            return output;
+            return output.build();
         }
 
         private Object extract(Object document, int index) {

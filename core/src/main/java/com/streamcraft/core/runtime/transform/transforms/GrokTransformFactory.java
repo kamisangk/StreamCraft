@@ -46,11 +46,11 @@ public class GrokTransformFactory implements TransformFactory {
         if (extracted.isEmpty() && config.onMismatch() == GrokConfig.OnMismatch.FAIL) {
             throw new IllegalArgumentException("GROK pattern did not match field " + config.inputField());
         }
-        DataEntity result = entity;
+        var result = entity.editFields();
         for (Map.Entry<String, String> entry : extracted.entrySet()) {
             String target = config.outputField().isBlank() ? entry.getKey() : config.outputField() + "." + entry.getKey();
-            result = result.withField(target, entry.getValue());
+            result.put(target, entry.getValue());
         }
-        return result;
+        return result.build();
     }
 }

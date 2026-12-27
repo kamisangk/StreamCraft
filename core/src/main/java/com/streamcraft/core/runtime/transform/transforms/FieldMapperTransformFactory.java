@@ -6,7 +6,6 @@ import com.streamcraft.core.runtime.transform.TransformFactory;
 import com.streamcraft.core.runtime.transform.TransformOutputs;
 import com.streamcraft.shared.fields.FieldPathSupport;
 import com.streamcraft.shared.transforms.FieldMapperConfig;
-import java.util.Map;
 import org.apache.flink.streaming.api.datastream.DataStream;
 
 public class FieldMapperTransformFactory implements TransformFactory {
@@ -18,13 +17,11 @@ public class FieldMapperTransformFactory implements TransformFactory {
     }
 
     static DataEntity map(DataEntity entity, FieldMapperConfig config) {
-        DataEntity output = entity;
+        var output = config.keepUnmappedFields() ? entity.editFields() : entity.projectFields();
         if (config.keepUnmappedFields()) {
             for (FieldMapperConfig.Mapping mapping : config.mappings()) {
-                output = output.withoutField(mapping.source());
+                output.remove(mapping.source());
             }
-        } else {
-            output = new DataEntity(entity.id(), entity.timestamp(), Map.of(), entity.headers());
         }
 
         // Read every source from the same snapshot, including for swaps and repeated sources.
@@ -38,8 +35,8 @@ public class FieldMapperTransformFactory implements TransformFactory {
                     throw new IllegalArgumentException("FIELD_MAPPER missing source field " + mapping.source());
                 }
             }
-            output = output.withField(mapping.target(), source.value());
+            output.put(mapping.target(), source.value());
         }
-        return output;
+        return output.build();
     }
 }

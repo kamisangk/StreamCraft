@@ -37,9 +37,9 @@ public class MaskHashTransformFactory implements TransformFactory {
 
         @Override
         public DataEntity map(DataEntity entity) {
-            DataEntity result = entity;
+            var result = entity.editFields();
             for (Rule rule : rules) {
-                FieldPathSupport.Lookup lookup = FieldPathSupport.lookup(result.fields(), rule.sourceField());
+                FieldPathSupport.Lookup lookup = result.lookup(rule.sourceField());
                 if (!lookup.found() || lookup.value() == null) {
                     continue;
                 }
@@ -48,9 +48,9 @@ public class MaskHashTransformFactory implements TransformFactory {
                 Object transformed = rule.action() == Action.HASH
                         ? hash(value, rule)
                         : mask(value, rule);
-                result = result.withField(rule.targetField(), transformed);
+                result.put(rule.targetField(), transformed);
             }
-            return result;
+            return result.build();
         }
 
         private String mask(String value, Rule rule) {

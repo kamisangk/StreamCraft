@@ -16,11 +16,11 @@ public class PruneTransformFactory implements TransformFactory {
         node.config().path("fields").forEach(f -> fields.add(f.asText()));
 
         return TransformOutputs.single(input.map(entity -> {
-            DataEntity result = entity;
+            var result = entity.editFields();
             for (String field : fields) {
-                result = result.withoutField(field);
+                result.remove(field);
             }
-            return result;
+            return result.build();
         }).name(node.name()));
     }
 }

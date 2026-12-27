@@ -99,12 +99,12 @@ public final class JdbcLookupTransformFactory implements TransformFactory {
                 emitMiss(entity, out);
                 return;
             }
-            DataEntity output = entity;
+            var output = entity.editFields();
             for (int i = 0; i < row.length; i++) {
                 Object value = row[i] instanceof byte[] bytes ? bytes.clone() : row[i];
-                output = output.withField(config.fields().get(i).targetField(), value);
+                output.put(config.fields().get(i).targetField(), value);
             }
-            out.collect(output);
+            out.collect(output.build());
         }
 
         private void emitMiss(DataEntity entity, Collector<DataEntity> out) {

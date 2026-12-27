@@ -23,8 +23,8 @@ public class StringProcessTransformFactory implements TransformFactory {
         if (value == null) {
             return switch (config.onNull()) {
                 case SKIP -> entity;
-                case SET_NULL -> TextTransformFields.write(entity, config.targetField(), null);
-                case DEFAULT -> TextTransformFields.write(entity, config.targetField(), config.defaultValue());
+                case SET_NULL -> entity.withField(config.targetField(), null);
+                case DEFAULT -> entity.withField(config.targetField(), config.defaultValue());
                 case FAIL -> throw new IllegalArgumentException(
                         "STRING_PROCESS missing or null source field " + config.sourceField());
             };
@@ -39,7 +39,7 @@ public class StringProcessTransformFactory implements TransformFactory {
             case RPAD -> text + padding(text, config);
             case CONCAT -> concat(entity, text, config);
         };
-        return TextTransformFields.write(entity, config.targetField(), result);
+        return entity.withField(config.targetField(), result);
     }
 
     private static String substring(String text, int start, int length) {

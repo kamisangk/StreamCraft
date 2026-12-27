@@ -7,8 +7,6 @@ import com.streamcraft.core.runtime.transform.TransformOutputs;
 import com.streamcraft.shared.fields.FieldPathSupport;
 import com.streamcraft.shared.transforms.RegexExtractConfig;
 import com.streamcraft.shared.transforms.TextFallbackPolicy;
-import java.util.LinkedHashMap;
-import java.util.Map;
 import java.util.regex.Matcher;
 import org.apache.flink.streaming.api.datastream.DataStream;
 
@@ -33,27 +31,11 @@ public class RegexExtractTransformFactory implements TransformFactory {
             }
         }
         String fallback = config.onMismatch() == TextFallbackPolicy.DEFAULT ? config.defaultValue() : null;
-        DataEntity result = entity;
+        var result = entity.editFields();
         for (RegexExtractConfig.Mapping mapping : config.mappings()) {
             String extracted = matched ? matcher.group(mapping.group()) : fallback;
-            result = TextTransformFields.write(result, mapping.targetField(), extracted);
+            result.put(mapping.targetField(), extracted);
         }
-        return result;
-    }
-}
-
-final class TextTransformFields {
-
-    private TextTransformFields() {
-    }
-
-    static DataEntity write(DataEntity entity, String path, Object value) {
-        // Match FieldPathSupport.lookup's precedence when a flat dotted key already exists.
-        if (path.contains(".") && entity.fields().containsKey(path)) {
-            Map<String, Object> fields = new LinkedHashMap<>(entity.fields());
-            fields.put(path, value);
-            return new DataEntity(entity.id(), entity.timestamp(), fields, entity.headers());
-        }
-        return entity.withField(path, value);
+        return result.build();
     }
 }

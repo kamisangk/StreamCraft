@@ -32,12 +32,12 @@ public class SplitTransformFactory implements TransformFactory {
             }
         }
         if (config.targetField() != null) {
-            return TextTransformFields.write(entity, config.targetField(), parts);
+            return entity.withField(config.targetField(), parts);
         }
-        DataEntity output = entity;
+        var output = entity.editFields();
         for (int i = 0; i < config.targetFields().size(); i++) {
-            output = TextTransformFields.write(output, config.targetFields().get(i), i < parts.size() ? parts.get(i) : null);
+            output.put(config.targetFields().get(i), i < parts.size() ? parts.get(i) : null);
         }
-        return output;
+        return output.build();
     }
 }

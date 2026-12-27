@@ -17,15 +17,63 @@ public record DataEntity(
     }
 
     public DataEntity withField(String key, Object value) {
-        Map<String, Object> newFields = new LinkedHashMap<>(fields);
-        putNestedValue(newFields, key, value);
-        return new DataEntity(id, timestamp, newFields, headers);
+        DataEntity result = new DataEntity(id, timestamp, fields, headers);
+        putNestedValue(result.fields, key, value);
+        return result;
     }
 
     public DataEntity withoutField(String key) {
-        Map<String, Object> newFields = new LinkedHashMap<>(fields);
-        removeNestedValue(newFields, key);
-        return new DataEntity(id, timestamp, newFields, headers);
+        DataEntity result = new DataEntity(id, timestamp, fields, headers);
+        removeNestedValue(result.fields, key);
+        return result;
+    }
+
+    public FieldEditor editFields() {
+        return new FieldEditor(this, false);
+    }
+
+    public FieldEditor projectFields() {
+        return new FieldEditor(new DataEntity(id, timestamp, null, headers), true);
+    }
+
+    /** Copy the record once on the first write. Nested paths still copy only their modified branches. */
+    public static final class FieldEditor {
+        private DataEntity current;
+        private boolean writable;
+
+        private FieldEditor(DataEntity current, boolean writable) {
+            this.current = current;
+            this.writable = writable;
+        }
+
+        public FieldPathSupport.Lookup lookup(String key) {
+            return FieldPathSupport.lookup(current.fields, key);
+        }
+
+        public boolean wouldOverwrite(String key) {
+            return FieldPathSupport.wouldOverwrite(current.fields, key);
+        }
+
+        public void put(String key, Object value) {
+            putNestedValue(writableFields(), key, value);
+        }
+
+        public void remove(String key) {
+            removeNestedValue(writableFields(), key);
+        }
+
+        public DataEntity build() {
+            writable = false;
+            return current;
+        }
+
+        private Map<String, Object> writableFields() {
+            if (!writable) {
+                current = new DataEntity(current.id, current.timestamp, current.fields, current.headers);
+                writable = true;
+            }
+            return current.fields;
+        }
     }
 
     @SuppressWarnings("unchecked")
@@ -40,15 +88,10 @@ public record DataEntity(
         for (int index = 0; index < path.length - 1; index++) {
             String segment = path[index];
             Object existing = current.get(segment);
-            if (!(existing instanceof Map<?, ?> existingMap)) {
-                Map<String, Object> nested = new LinkedHashMap<>();
-                current.put(segment, nested);
-                current = nested;
-                continue;
-            }
-            current = new LinkedHashMap<>((Map<String, Object>) existingMap);
-            fields.put(segment, current);
-            fields = current;
+            Map<String, Object> child = existing instanceof Map<?, ?> existingMap
+                    ? new LinkedHashMap<>((Map<String, Object>) existingMap) : new LinkedHashMap<>();
+            current.put(segment, child);
+            current = child;
         }
         current.put(path[path.length - 1], value);
     }
