@@ -8,6 +8,7 @@ import com.streamcraft.shared.timederive.TimeDeriveConfig.Derivation;
 import com.streamcraft.shared.timederive.TimeDeriveConfig.DerivationType;
 import com.streamcraft.shared.timederive.TimeDeriveConfig.ParseErrorStrategy;
 import com.streamcraft.shared.timederive.TimeDeriveConfig.SourceFormat;
+import com.streamcraft.shared.validation.ConfigValidationError;
 import java.time.DateTimeException;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -117,7 +118,8 @@ public final class TimeDeriveConfigParser {
         IllegalArgumentException apply(ValidationError error);
     }
 
-    public record ValidationError(String messageKey, String defaultMessage, Object... args) {
+    public record ValidationError(String messageKey, String defaultMessage, Object... args)
+            implements ConfigValidationError {
 
         static ValidationError sourceFieldRequired() {
             return new ValidationError(

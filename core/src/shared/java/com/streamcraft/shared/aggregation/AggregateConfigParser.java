@@ -17,6 +17,7 @@ import com.streamcraft.shared.aggregation.AggregateConfig.SortDirection;
 import com.streamcraft.shared.aggregation.AggregateConfig.TimeMode;
 import com.streamcraft.shared.aggregation.AggregateConfig.TimeUnit;
 import com.streamcraft.shared.aggregation.AggregateConfig.WindowType;
+import com.streamcraft.shared.validation.ConfigValidationError;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -162,7 +163,8 @@ public final class AggregateConfigParser {
         IllegalArgumentException apply(ValidationError error);
     }
 
-    public record ValidationError(String messageKey, String defaultMessage, Object... args) {
+    public record ValidationError(String messageKey, String defaultMessage, Object... args)
+            implements ConfigValidationError {
 
         static ValidationError unsupportedValue(String fieldName, String value) {
             return new ValidationError(

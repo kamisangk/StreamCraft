@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.streamcraft.shared.elasticsearch.ElasticsearchSourceConfig.AuthType;
 import com.streamcraft.shared.elasticsearch.ElasticsearchSourceConfig.CursorType;
 import com.streamcraft.shared.elasticsearch.ElasticsearchSourceConfig.ReadMode;
+import com.streamcraft.shared.validation.ConfigValidationError;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -237,7 +238,8 @@ public final class ElasticsearchSourceConfigParser {
         IllegalArgumentException apply(ValidationError error);
     }
 
-    public record ValidationError(String messageKey, String defaultMessage, Object... args) {
+    public record ValidationError(String messageKey, String defaultMessage, Object... args)
+            implements ConfigValidationError {
 
         static ValidationError required(String fieldName) {
             return new ValidationError(

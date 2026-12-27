@@ -1,6 +1,7 @@
 package com.streamcraft.shared.file;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.streamcraft.shared.validation.ConfigValidationError;
 import java.net.URI;
 import java.nio.charset.Charset;
 import java.util.ArrayList;
@@ -271,7 +272,8 @@ public final class HdfsFileSinkConfigParser {
         IllegalArgumentException apply(ValidationError error);
     }
 
-    public record ValidationError(String messageKey, String defaultMessage, Object... args) {
+    public record ValidationError(String messageKey, String defaultMessage, Object... args)
+            implements ConfigValidationError {
 
         static ValidationError required(String fieldName) {
             return new ValidationError(

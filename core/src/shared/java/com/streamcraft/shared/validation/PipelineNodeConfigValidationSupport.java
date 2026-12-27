@@ -114,31 +114,19 @@ public final class PipelineNodeConfigValidationSupport {
                 validateRename(safeConfig, error);
                 validateParsedConfig(operator, config, error, RenameConfig::parse);
             }
-            case "EVAL" -> EvalConfigParser.parseValidated(safeConfig, validationError -> error.apply(adapt(validationError)));
-            case "AGGREGATE" -> AggregateConfigParser.parseValidated(
-                    safeConfig, validationError -> error.apply(adapt(validationError)));
-            case "DEDUPLICATE" -> DeduplicateConfigParser.parseValidated(
-                    safeConfig, validationError -> error.apply(adapt(validationError)));
-            case "LOOKUP_ENRICH" -> LookupEnrichConfigParser.parseValidated(
-                    safeConfig, validationError -> error.apply(adapt(validationError)));
-            case "LOOKUP_JOIN" -> LookupJoinConfigParser.parseValidated(
-                    safeConfig, validationError -> error.apply(adapt(validationError)));
-            case "STREAM_JOIN" -> StreamJoinConfigParser.parseValidated(
-                    safeConfig, validationError -> error.apply(adapt(validationError)));
-            case "FLATTEN" -> FlattenConfigParser.parseValidated(
-                    safeConfig, validationError -> error.apply(adapt(validationError)));
-            case "EXPLODE" -> ExplodeConfigParser.parseValidated(
-                    safeConfig, validationError -> error.apply(adapt(validationError)));
-            case "DATA_QUALITY" -> DataQualityConfigParser.parseValidated(
-                    safeConfig, validationError -> error.apply(adapt(validationError)));
-            case "TIME_DERIVE" -> TimeDeriveConfigParser.parseValidated(
-                    safeConfig, validationError -> error.apply(adapt(validationError)));
-            case "MASK_HASH" -> MaskHashConfigParser.parseValidated(
-                    safeConfig, validationError -> error.apply(adapt(validationError)));
-            case "CASE_WHEN" -> CaseWhenConfigParser.parseValidated(
-                    safeConfig, validationError -> error.apply(adapt(validationError)));
-            case "ROUTE" -> RouteConfigParser.parseValidated(
-                    safeConfig, validationError -> error.apply(adapt(validationError)));
+            case "EVAL" -> EvalConfigParser.parseValidated(safeConfig, error::fromParser);
+            case "AGGREGATE" -> AggregateConfigParser.parseValidated(safeConfig, error::fromParser);
+            case "DEDUPLICATE" -> DeduplicateConfigParser.parseValidated(safeConfig, error::fromParser);
+            case "LOOKUP_ENRICH" -> LookupEnrichConfigParser.parseValidated(safeConfig, error::fromParser);
+            case "LOOKUP_JOIN" -> LookupJoinConfigParser.parseValidated(safeConfig, error::fromParser);
+            case "STREAM_JOIN" -> StreamJoinConfigParser.parseValidated(safeConfig, error::fromParser);
+            case "FLATTEN" -> FlattenConfigParser.parseValidated(safeConfig, error::fromParser);
+            case "EXPLODE" -> ExplodeConfigParser.parseValidated(safeConfig, error::fromParser);
+            case "DATA_QUALITY" -> DataQualityConfigParser.parseValidated(safeConfig, error::fromParser);
+            case "TIME_DERIVE" -> TimeDeriveConfigParser.parseValidated(safeConfig, error::fromParser);
+            case "MASK_HASH" -> MaskHashConfigParser.parseValidated(safeConfig, error::fromParser);
+            case "CASE_WHEN" -> CaseWhenConfigParser.parseValidated(safeConfig, error::fromParser);
+            case "ROUTE" -> RouteConfigParser.parseValidated(safeConfig, error::fromParser);
             case "CUSTOM_CODE" -> validateCustomCode(safeConfig, error);
             default -> {
             }
@@ -154,32 +142,12 @@ public final class PipelineNodeConfigValidationSupport {
             case "REDIS_SOURCE" -> validateParsedConfig(operator, config, error, RedisSourceConfig::parse);
             case "HTTP_SOURCE" -> validateParsedConfig(operator, config, error, HttpSourceConfig::parse);
             case "POSTGRESQL_SOURCE" -> validateParsedConfig(operator, config, error, PostgresqlConnectorConfig::parseSource);
-            case "MYSQL_CDC_SOURCE" -> MysqlCdcSourceConfigParser.parseValidated(
-                    config, issue -> error.apply(new ValidationError(
-                            issue.messageKey(), issue.defaultMessage(), issue.args())));
-            case "MYSQL_SOURCE" -> MysqlConnectorConfig.parseSourceValidated(
-                    config, issue -> error.apply(new ValidationError(
-                            issue.messageKey(), issue.defaultMessage(), issue.args())));
-            case "JDBC_SOURCE" -> JdbcSourceConfigParser.parseValidated(
-                    config, validationError -> error.apply(new ValidationError(
-                            validationError.messageKey(),
-                            validationError.defaultMessage(),
-                            validationError.args())));
-            case "ELASTICSEARCH_SOURCE" -> ElasticsearchSourceConfigParser.parseValidated(
-                    config, validationError -> error.apply(new ValidationError(
-                            validationError.messageKey(),
-                            validationError.defaultMessage(),
-                            validationError.args())));
-            case "INFLUXDB_SOURCE" -> InfluxDbSourceConfigParser.parseValidated(
-                    config, validationError -> error.apply(new ValidationError(
-                            validationError.messageKey(),
-                            validationError.defaultMessage(),
-                            validationError.args())));
-            case "HDFS_FILE_SOURCE" -> HdfsFileSourceConfigParser.parseValidated(
-                    config, validationError -> error.apply(new ValidationError(
-                            validationError.messageKey(),
-                            validationError.defaultMessage(),
-                            validationError.args())));
+            case "MYSQL_CDC_SOURCE" -> MysqlCdcSourceConfigParser.parseValidated(config, error::fromParser);
+            case "MYSQL_SOURCE" -> MysqlConnectorConfig.parseSourceValidated(config, error::fromParser);
+            case "JDBC_SOURCE" -> JdbcSourceConfigParser.parseValidated(config, error::fromParser);
+            case "ELASTICSEARCH_SOURCE" -> ElasticsearchSourceConfigParser.parseValidated(config, error::fromParser);
+            case "INFLUXDB_SOURCE" -> InfluxDbSourceConfigParser.parseValidated(config, error::fromParser);
+            case "HDFS_FILE_SOURCE" -> HdfsFileSourceConfigParser.parseValidated(config, error::fromParser);
             default -> throw error.apply(new ValidationError(
                     "pipeline.validation.source.unsupported",
                     "Unsupported source operator: " + operator,
@@ -198,29 +166,11 @@ public final class PipelineNodeConfigValidationSupport {
             case "POSTGRESQL_SINK" -> validateParsedConfig(operator, config, error, PostgresqlConnectorConfig::parseSink);
             case "CLICKHOUSE_SINK" -> validateParsedConfig(operator, config, error, ClickHouseSinkConfig::parse);
             case "DORIS_SINK" -> validateParsedConfig(operator, config, error, DorisSinkConfig::parse);
-            case "MYSQL_SINK" -> MysqlConnectorConfig.parseSinkValidated(
-                    config, issue -> error.apply(new ValidationError(
-                            issue.messageKey(), issue.defaultMessage(), issue.args())));
-            case "JDBC_SINK" -> JdbcSinkConfigParser.parseValidated(
-                    config, validationError -> error.apply(new ValidationError(
-                            validationError.messageKey(),
-                            validationError.defaultMessage(),
-                            validationError.args())));
-            case "ELASTICSEARCH_SINK" -> ElasticsearchSinkConfigParser.parseValidated(
-                    config, validationError -> error.apply(new ValidationError(
-                            validationError.messageKey(),
-                            validationError.defaultMessage(),
-                            validationError.args())));
-            case "INFLUXDB_SINK" -> InfluxDbSinkConfigParser.parseValidated(
-                    config, validationError -> error.apply(new ValidationError(
-                            validationError.messageKey(),
-                            validationError.defaultMessage(),
-                            validationError.args())));
-            case "HDFS_FILE_SINK" -> HdfsFileSinkConfigParser.parseValidated(
-                    config, validationError -> error.apply(new ValidationError(
-                            validationError.messageKey(),
-                            validationError.defaultMessage(),
-                            validationError.args())));
+            case "MYSQL_SINK" -> MysqlConnectorConfig.parseSinkValidated(config, error::fromParser);
+            case "JDBC_SINK" -> JdbcSinkConfigParser.parseValidated(config, error::fromParser);
+            case "ELASTICSEARCH_SINK" -> ElasticsearchSinkConfigParser.parseValidated(config, error::fromParser);
+            case "INFLUXDB_SINK" -> InfluxDbSinkConfigParser.parseValidated(config, error::fromParser);
+            case "HDFS_FILE_SINK" -> HdfsFileSinkConfigParser.parseValidated(config, error::fromParser);
             default -> throw error.apply(new ValidationError(
                     "pipeline.validation.sink.unsupported",
                     "Unsupported sink operator: " + operator,
@@ -582,71 +532,6 @@ public final class PipelineNodeConfigValidationSupport {
         return values.stream().sorted().collect(java.util.stream.Collectors.joining(", "));
     }
 
-    private static ValidationError adapt(
-            com.streamcraft.shared.eval.EvalConfigParser.ValidationError error) {
-        return new ValidationError(error.messageKey(), error.defaultMessage(), error.args());
-    }
-
-    private static ValidationError adapt(
-            com.streamcraft.shared.aggregation.AggregateConfigParser.ValidationError error) {
-        return new ValidationError(error.messageKey(), error.defaultMessage(), error.args());
-    }
-
-    private static ValidationError adapt(
-            com.streamcraft.shared.deduplication.DeduplicateConfigParser.ValidationError error) {
-        return new ValidationError(error.messageKey(), error.defaultMessage(), error.args());
-    }
-
-    private static ValidationError adapt(
-            com.streamcraft.shared.lookup.LookupEnrichConfigParser.ValidationError error) {
-        return new ValidationError(error.messageKey(), error.defaultMessage(), error.args());
-    }
-
-    private static ValidationError adapt(
-            com.streamcraft.shared.lookupjoin.LookupJoinConfigParser.ValidationError error) {
-        return new ValidationError(error.messageKey(), error.defaultMessage(), error.args());
-    }
-
-    private static ValidationError adapt(
-            com.streamcraft.shared.streamjoin.StreamJoinConfigParser.ValidationError error) {
-        return new ValidationError(error.messageKey(), error.defaultMessage(), error.args());
-    }
-
-    private static ValidationError adapt(
-            com.streamcraft.shared.flatten.FlattenConfigParser.ValidationError error) {
-        return new ValidationError(error.messageKey(), error.defaultMessage(), error.args());
-    }
-
-    private static ValidationError adapt(
-            com.streamcraft.shared.explode.ExplodeConfigParser.ValidationError error) {
-        return new ValidationError(error.messageKey(), error.defaultMessage(), error.args());
-    }
-
-    private static ValidationError adapt(
-            com.streamcraft.shared.dataquality.DataQualityConfigParser.ValidationError error) {
-        return new ValidationError(error.messageKey(), error.defaultMessage(), error.args());
-    }
-
-    private static ValidationError adapt(
-            com.streamcraft.shared.timederive.TimeDeriveConfigParser.ValidationError error) {
-        return new ValidationError(error.messageKey(), error.defaultMessage(), error.args());
-    }
-
-    private static ValidationError adapt(
-            com.streamcraft.shared.maskhash.MaskHashConfigParser.ValidationError error) {
-        return new ValidationError(error.messageKey(), error.defaultMessage(), error.args());
-    }
-
-    private static ValidationError adapt(
-            com.streamcraft.shared.casewhen.CaseWhenConfigParser.ValidationError error) {
-        return new ValidationError(error.messageKey(), error.defaultMessage(), error.args());
-    }
-
-    private static ValidationError adapt(
-            com.streamcraft.shared.route.RouteConfigParser.ValidationError error) {
-        return new ValidationError(error.messageKey(), error.defaultMessage(), error.args());
-    }
-
     public record ValidationError(
             String messageKey,
             String defaultMessage,
@@ -661,5 +546,9 @@ public final class PipelineNodeConfigValidationSupport {
     @FunctionalInterface
     public interface ValidationErrorFactory {
         IllegalArgumentException apply(ValidationError error);
+
+        default IllegalArgumentException fromParser(ConfigValidationError error) {
+            return apply(new ValidationError(error.messageKey(), error.defaultMessage(), error.args()));
+        }
     }
 }

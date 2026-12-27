@@ -10,6 +10,7 @@ import com.streamcraft.shared.dataquality.DataQualityConfig.Mode;
 import com.streamcraft.shared.dataquality.DataQualityConfig.Rule;
 import com.streamcraft.shared.dataquality.DataQualityConfig.RuleType;
 import com.streamcraft.shared.dataquality.DataQualityConfig.ValueType;
+import com.streamcraft.shared.validation.ConfigValidationError;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.BiFunction;
@@ -182,7 +183,8 @@ public final class DataQualityConfigParser {
         IllegalArgumentException apply(ValidationError error);
     }
 
-    public record ValidationError(String messageKey, String defaultMessage, Object... args) {
+    public record ValidationError(String messageKey, String defaultMessage, Object... args)
+            implements ConfigValidationError {
 
         static ValidationError rulesRequired() {
             return new ValidationError(

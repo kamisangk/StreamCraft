@@ -4,6 +4,7 @@ import static com.streamcraft.shared.transforms.TransformConfigValues.booleanVal
 import static com.streamcraft.shared.transforms.TransformConfigValues.text;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.streamcraft.shared.validation.ConfigValidationError;
 import java.util.function.Function;
 
 public final class FlattenConfigParser {
@@ -39,7 +40,8 @@ public final class FlattenConfigParser {
         IllegalArgumentException apply(ValidationError error);
     }
 
-    public record ValidationError(String messageKey, String defaultMessage, Object... args) {
+    public record ValidationError(String messageKey, String defaultMessage, Object... args)
+            implements ConfigValidationError {
 
         static ValidationError sourceFieldRequired() {
             return new ValidationError(

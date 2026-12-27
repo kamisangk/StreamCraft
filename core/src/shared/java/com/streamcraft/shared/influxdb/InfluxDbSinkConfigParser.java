@@ -1,6 +1,7 @@
 package com.streamcraft.shared.influxdb;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.streamcraft.shared.validation.ConfigValidationError;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
@@ -232,7 +233,8 @@ public final class InfluxDbSinkConfigParser {
         IllegalArgumentException apply(ValidationError error);
     }
 
-    public record ValidationError(String messageKey, String defaultMessage, Object... args) {
+    public record ValidationError(String messageKey, String defaultMessage, Object... args)
+            implements ConfigValidationError {
 
         static ValidationError required(String fieldName) {
             return new ValidationError(

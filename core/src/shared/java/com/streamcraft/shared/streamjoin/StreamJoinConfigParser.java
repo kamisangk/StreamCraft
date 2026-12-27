@@ -10,6 +10,7 @@ import com.streamcraft.shared.streamjoin.StreamJoinConfig.JoinType;
 import com.streamcraft.shared.streamjoin.StreamJoinConfig.MissingStrategy;
 import com.streamcraft.shared.streamjoin.StreamJoinConfig.TimeMode;
 import com.streamcraft.shared.streamjoin.StreamJoinConfig.TimeUnit;
+import com.streamcraft.shared.validation.ConfigValidationError;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 
@@ -103,7 +104,8 @@ public final class StreamJoinConfigParser {
         IllegalArgumentException apply(ValidationError error);
     }
 
-    public record ValidationError(String messageKey, String defaultMessage, Object... args) {
+    public record ValidationError(String messageKey, String defaultMessage, Object... args)
+            implements ConfigValidationError {
 
         static ValidationError leftKeyFieldRequired() {
             return new ValidationError(

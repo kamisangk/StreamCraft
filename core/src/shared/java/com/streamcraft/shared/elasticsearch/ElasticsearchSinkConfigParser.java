@@ -3,6 +3,7 @@ package com.streamcraft.shared.elasticsearch;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.streamcraft.shared.elasticsearch.ElasticsearchSinkConfig.AuthType;
 import com.streamcraft.shared.elasticsearch.ElasticsearchSinkConfig.WriteMode;
+import com.streamcraft.shared.validation.ConfigValidationError;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -251,7 +252,8 @@ public final class ElasticsearchSinkConfigParser {
         IllegalArgumentException apply(ValidationError error);
     }
 
-    public record ValidationError(String messageKey, String defaultMessage, Object... args) {
+    public record ValidationError(String messageKey, String defaultMessage, Object... args)
+            implements ConfigValidationError {
 
         static ValidationError required(String fieldName) {
             return new ValidationError(

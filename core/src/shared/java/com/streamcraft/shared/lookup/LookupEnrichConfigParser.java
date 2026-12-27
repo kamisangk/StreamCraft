@@ -10,6 +10,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.streamcraft.shared.lookup.LookupEnrichConfig.LookupEnrichEntry;
 import com.streamcraft.shared.lookup.LookupEnrichConfig.MissingStrategy;
 import com.streamcraft.shared.lookup.LookupEnrichConfig.ValueType;
+import com.streamcraft.shared.validation.ConfigValidationError;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -195,7 +196,8 @@ public final class LookupEnrichConfigParser {
         IllegalArgumentException apply(ValidationError error);
     }
 
-    public record ValidationError(String messageKey, String defaultMessage, Object... args) {
+    public record ValidationError(String messageKey, String defaultMessage, Object... args)
+            implements ConfigValidationError {
 
         static ValidationError sourceFieldRequired() {
             return new ValidationError(

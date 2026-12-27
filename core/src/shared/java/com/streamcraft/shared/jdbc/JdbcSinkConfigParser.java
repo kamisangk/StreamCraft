@@ -2,6 +2,7 @@ package com.streamcraft.shared.jdbc;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.streamcraft.shared.jdbc.JdbcSinkConfig.WriteMode;
+import com.streamcraft.shared.validation.ConfigValidationError;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -191,7 +192,8 @@ public final class JdbcSinkConfigParser {
         IllegalArgumentException apply(ValidationError error);
     }
 
-    public record ValidationError(String messageKey, String defaultMessage, Object... args) {
+    public record ValidationError(String messageKey, String defaultMessage, Object... args)
+            implements ConfigValidationError {
 
         static ValidationError required(String fieldName) {
             return new ValidationError(

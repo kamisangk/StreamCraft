@@ -1,6 +1,8 @@
 package com.streamcraft.shared.validation;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -11,6 +13,34 @@ import org.junit.jupiter.api.Test;
 class PipelineNodeConfigValidationSupportTest {
 
     private final ObjectMapper objectMapper = new ObjectMapper();
+
+    @Test
+    void parserErrorsKeepTheirMessageKeysDefaultTextAndArgumentOrder() {
+        var invalid = objectMapper.createObjectNode().put("mode", "unknown");
+        var transform = assertThrows(IllegalArgumentException.class, () ->
+                PipelineNodeConfigValidationSupport.validateTransformConfig("AGGREGATE", invalid, issue -> {
+                    assertEquals("pipeline.validation.aggregate.unsupportedValue", issue.messageKey());
+                    assertArrayEquals(new Object[] {"mode", "unknown"}, issue.args());
+                    return new IllegalArgumentException(issue.defaultMessage());
+                }));
+        assertEquals("Aggregate config mode has unsupported value: unknown", transform.getMessage());
+
+        var empty = objectMapper.createObjectNode();
+        var source = assertThrows(IllegalArgumentException.class, () ->
+                PipelineNodeConfigValidationSupport.validateSourceConfig("JDBC_SOURCE", empty, issue -> {
+                    assertEquals("pipeline.validation.jdbcSource.required", issue.messageKey());
+                    assertArrayEquals(new Object[] {"url"}, issue.args());
+                    return new IllegalArgumentException(issue.defaultMessage());
+                }));
+        assertEquals("JDBC Source config url is required.", source.getMessage());
+        var sink = assertThrows(IllegalArgumentException.class, () ->
+                PipelineNodeConfigValidationSupport.validateSinkConfig("JDBC_SINK", empty, issue -> {
+                    assertEquals("pipeline.validation.jdbcSink.required", issue.messageKey());
+                    assertArrayEquals(new Object[] {"url"}, issue.args());
+                    return new IllegalArgumentException(issue.defaultMessage());
+                }));
+        assertEquals("JDBC Sink config url is required.", sink.getMessage());
+    }
 
     @Test
     void acceptsKafkaTransactionTimeoutWhenOmittedOrNull() throws Exception {

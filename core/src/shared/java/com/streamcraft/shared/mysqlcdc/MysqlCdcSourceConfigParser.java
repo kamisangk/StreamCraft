@@ -3,6 +3,7 @@ package com.streamcraft.shared.mysqlcdc;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.MissingNode;
 import com.streamcraft.shared.mysqlcdc.MysqlCdcSourceConfig.StartupMode;
+import com.streamcraft.shared.validation.ConfigValidationError;
 import java.time.DateTimeException;
 import java.time.ZoneId;
 import java.util.HashSet;
@@ -172,6 +173,7 @@ public final class MysqlCdcSourceConfigParser {
         IllegalArgumentException apply(ValidationError error);
     }
 
-    public record ValidationError(String messageKey, String defaultMessage, Object... args) {
+    public record ValidationError(String messageKey, String defaultMessage, Object... args)
+            implements ConfigValidationError {
     }
 }

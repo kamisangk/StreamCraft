@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.streamcraft.shared.casewhen.CaseWhenConfig.CaseRule;
 import com.streamcraft.shared.casewhen.CaseWhenConfig.ValueSpec;
 import com.streamcraft.shared.expression.SafeExpressionSupport;
+import com.streamcraft.shared.validation.ConfigValidationError;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -156,7 +157,8 @@ public final class CaseWhenConfigParser {
         IllegalArgumentException apply(ValidationError error);
     }
 
-    public record ValidationError(String messageKey, String defaultMessage, Object... args) {
+    public record ValidationError(String messageKey, String defaultMessage, Object... args)
+            implements ConfigValidationError {
 
         static ValidationError targetFieldRequired() {
             return new ValidationError(

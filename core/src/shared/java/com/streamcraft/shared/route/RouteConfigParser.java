@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.streamcraft.shared.expression.SafeExpressionSupport;
 import com.streamcraft.shared.route.RouteConfig.MatchMode;
 import com.streamcraft.shared.route.RouteConfig.RouteRule;
+import com.streamcraft.shared.validation.ConfigValidationError;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -82,7 +83,8 @@ public final class RouteConfigParser {
         IllegalArgumentException apply(ValidationError error);
     }
 
-    public record ValidationError(String messageKey, String defaultMessage, Object... args) {
+    public record ValidationError(String messageKey, String defaultMessage, Object... args)
+            implements ConfigValidationError {
 
         static ValidationError routesRequired() {
             return new ValidationError(

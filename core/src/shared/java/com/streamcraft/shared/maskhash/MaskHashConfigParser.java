@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.streamcraft.shared.maskhash.MaskHashConfig.Action;
 import com.streamcraft.shared.maskhash.MaskHashConfig.Algorithm;
 import com.streamcraft.shared.maskhash.MaskHashConfig.Rule;
+import com.streamcraft.shared.validation.ConfigValidationError;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -84,7 +85,8 @@ public final class MaskHashConfigParser {
         IllegalArgumentException apply(ValidationError error);
     }
 
-    public record ValidationError(String messageKey, String defaultMessage, Object... args) {
+    public record ValidationError(String messageKey, String defaultMessage, Object... args)
+            implements ConfigValidationError {
 
         static ValidationError rulesRequired() {
             return new ValidationError(

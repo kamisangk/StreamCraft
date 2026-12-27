@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.streamcraft.shared.lookupjoin.LookupJoinConfig.JoinType;
 import com.streamcraft.shared.lookupjoin.LookupJoinConfig.LookupJoinEntry;
 import com.streamcraft.shared.lookupjoin.LookupJoinConfig.MissingStrategy;
+import com.streamcraft.shared.validation.ConfigValidationError;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -118,7 +119,8 @@ public final class LookupJoinConfigParser {
         IllegalArgumentException apply(ValidationError error);
     }
 
-    public record ValidationError(String messageKey, String defaultMessage, Object... args) {
+    public record ValidationError(String messageKey, String defaultMessage, Object... args)
+            implements ConfigValidationError {
 
         static ValidationError sourceFieldRequired() {
             return new ValidationError(
