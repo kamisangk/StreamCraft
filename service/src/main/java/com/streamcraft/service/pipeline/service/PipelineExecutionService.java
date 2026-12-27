@@ -258,45 +258,46 @@ public class PipelineExecutionService {
         if (!hasText(pipeline.getLastJobId())) {
             throw new IllegalArgumentException(messages.get("pipeline.error.runningJobIdMissing"));
         }
+        if (pipeline.getLastRunStatus() != PipelineRunStatus.RUNNING) {
+            return pipeline;
+        }
         FlinkRuntimeTarget runtimeTarget = runtimeStateSupport.requireRuntimeTarget();
-
-        PipelineRunStatus runtimeStatus = runtimeStateSupport.resolveRuntimeStatus(pipeline, runtimeTarget);
-        if (runtimeStatus != PipelineRunStatus.RUNNING) {
-            releaseTerminalClaim(id, pipeline.getLastJobId(), "FLINK_JOB_TERMINAL");
-            return runtimeStateSupport.copyWithRunStatus(
-                    pipeline,
-                    runtimeStatus,
-                    runtimeStatus == PipelineRunStatus.FAILED
-                            ? messages.get("pipeline.error.flinkJobNotRunning")
-                            : pipeline.getLastRunMessage());
+        PipelineRunStatus status = runtimeStateSupport.resolveRuntimeStatus(pipeline, runtimeTarget);
+        if (status != PipelineRunStatus.RUNNING) {
+            return terminalSnapshot(pipeline, status);
         }
 
         StopFlinkJobResponse response;
         try {
             response = flinkJobGateway.stop(new StopFlinkJobRequest(
-                    runtimeTarget.getJobManagerUrl(),
-                    pipeline.getLastJobId()));
+                    runtimeTarget.getJobManagerUrl(), pipeline.getLastJobId()));
         } catch (RuntimeException exception) {
-            PipelineRunStatus refreshedStatus = runtimeStateSupport.resolveRuntimeStatus(pipeline, runtimeTarget);
-            if (refreshedStatus != PipelineRunStatus.RUNNING) {
-                releaseTerminalClaim(id, pipeline.getLastJobId(), "FLINK_JOB_TERMINAL");
-                return runtimeStateSupport.copyWithRunStatus(
-                        pipeline,
-                        refreshedStatus,
-                        refreshedStatus == PipelineRunStatus.FAILED
-                                ? messages.get("pipeline.error.flinkJobNotRunning")
-                                : pipeline.getLastRunMessage());
+            status = runtimeStateSupport.resolveRuntimeStatus(pipeline, runtimeTarget);
+            if (status == PipelineRunStatus.RUNNING) {
+                throw exception;
             }
-            throw exception;
+            return terminalSnapshot(pipeline, status);
         }
 
-        pipeline.setLastRunStatus(PipelineRunStatus.STOPPED);
+        // Flink accepts cancellation asynchronously. A later stop or run can reconcile the claim.
+        status = runtimeStateSupport.resolveRuntimeStatus(pipeline, runtimeTarget);
         pipeline.setLastRunMessage(response.message());
-        releaseTerminalClaim(id, pipeline.getLastJobId(), "FLINK_JOB_STOPPED");
-        return repository.save(pipeline);
+        if (status == PipelineRunStatus.RUNNING) {
+            return pipeline;
+        }
+        return terminalSnapshot(pipeline, status);
     }
 
-    private void releaseTerminalClaim(Long pipelineId, String jobId, String reason) {
+    private Pipeline terminalSnapshot(Pipeline pipeline, PipelineRunStatus status) {
+        String message = status == PipelineRunStatus.FAILED
+                ? messages.get("pipeline.error.flinkJobNotRunning")
+                : pipeline.getLastRunMessage();
+        repository.updateRunStatus(pipeline.getId(), pipeline.getLastJobId(), status, message, Instant.now());
+        releaseTerminalClaim(pipeline.getId(), pipeline.getLastJobId());
+        return runtimeStateSupport.copyWithRunStatus(pipeline, status, message);
+    }
+
+    private void releaseTerminalClaim(Long pipelineId, String jobId) {
         if (claimService == null || !hasText(jobId)) {
             return;
         }
@@ -307,7 +308,7 @@ public class PipelineExecutionService {
             return;
         }
         try {
-            claimService.releaseAfterTerminal(claim, reason);
+            claimService.releaseAfterTerminal(claim, "FLINK_JOB_TERMINAL");
         } catch (PipelineRunClaimService.ClaimConflictException ignored) {
             // A concurrent terminal reconciliation already fenced this claim.
         }

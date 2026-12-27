@@ -6310,7 +6310,7 @@ async function stopPipeline() {
         const payload = await response.json();
         applyPipelineSummary(payload);
         renderStudio();
-        showMessage("success", t("studio.stop.success", "Pipeline {0} stopped.", [payload.name || state.pipelineMeta.name]));
+        showMessage("success", t("studio.stop.success", "Stop request received for pipeline {0}.", [payload.name || state.pipelineMeta.name]));
     } catch (error) {
         showMessage("error", error.message || t("studio.stop.error.retry", "Stopping the pipeline failed. Please try again later."));
     } finally {

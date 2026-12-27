@@ -1093,7 +1093,7 @@
         await postPipelineAction(
                 `/api/pipelines/${id}/stop`,
                 id,
-                t("pipelines.stop.success", "Pipeline stopped. It can now be deleted."),
+                t("pipelines.stop.success", "Stop request received. Wait for the pipeline to stop before deleting it."),
                 t("pipelines.stop.error", "Stopping the pipeline failed. Please try again later.")
         );
     }

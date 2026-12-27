@@ -120,10 +120,7 @@ public class PipelineRuntimeStateSupport {
                         RuntimeDataAvailability.NO_DATA,
                         "JOB_STATUS_EMPTY");
             }
-            PipelineRunStatus resolvedStatus = liveStatus == PipelineRunStatus.RUNNING
-                    ? PipelineRunStatus.RUNNING
-                    : PipelineRunStatus.FAILED;
-            return PipelineRuntimeStatusResolution.fromFlink(resolvedStatus);
+            return PipelineRuntimeStatusResolution.fromFlink(liveStatus);
         } catch (HttpClientErrorException exception) {
             return exception.getStatusCode() == HttpStatus.NOT_FOUND
                     ? PipelineRuntimeStatusResolution.missingJob()

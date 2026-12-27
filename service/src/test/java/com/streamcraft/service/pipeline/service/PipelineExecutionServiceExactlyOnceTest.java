@@ -16,6 +16,7 @@ import com.streamcraft.service.config.PipelineDeploymentProperties;
 import com.streamcraft.service.config.PipelineRuntimeProperties;
 import com.streamcraft.service.config.UiMessageService;
 import com.streamcraft.service.pipeline.client.FlinkJobGateway;
+import com.streamcraft.service.pipeline.client.FlinkMetricsClient;
 import com.streamcraft.service.pipeline.client.SubmitFlinkJobRequest;
 import com.streamcraft.service.pipeline.client.SubmitFlinkJobResponse;
 import com.streamcraft.service.pipeline.client.StopFlinkJobResponse;
@@ -187,23 +188,44 @@ class PipelineExecutionServiceExactlyOnceTest {
         verify(flinkJobGateway, never()).submit(any(SubmitFlinkJobRequest.class));
     }
 
-    @Test
-    void releasesTheClaimAfterStoppingTheClaimedJob() {
+    @ParameterizedTest
+    @EnumSource(PipelineRunStatus.class)
+    void releasesTheClaimOnlyWhenFlinkConfirmsCancellation(PipelineRunStatus afterCancel) {
         Pipeline pipeline = storedPipeline();
         pipeline.setLastJobId("job-old");
         pipeline.setLastRunStatus(PipelineRunStatus.RUNNING);
         PipelineRunClaim claim = claim(7L, 2L, PipelineRunClaimStatus.RUNNING);
         when(repository.findById(PIPELINE_ID)).thenReturn(Optional.of(pipeline));
         when(runtimeStateSupport.resolveRuntimeStatus(pipeline, runtimeTarget))
-                .thenReturn(PipelineRunStatus.RUNNING);
+                .thenReturn(PipelineRunStatus.RUNNING, afterCancel);
         when(claimService.find(PIPELINE_ID)).thenReturn(Optional.of(claim));
-        when(flinkJobGateway.stop(any())).thenReturn(new StopFlinkJobResponse("job-old", null, "stopped"));
-        when(repository.save(any(Pipeline.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(flinkJobGateway.stop(any())).thenReturn(new StopFlinkJobResponse("job-old", null, "accepted"));
 
-        service.stop(PIPELINE_ID);
+        when(runtimeStateSupport.copyWithRunStatus(eq(pipeline), eq(afterCancel), any())).thenCallRealMethod();
+        when(runtimeStateSupport.copyPipeline(pipeline)).thenCallRealMethod();
+        Pipeline result = service.stop(PIPELINE_ID);
 
-        verify(claimService).releaseAfterTerminal(claim, "FLINK_JOB_STOPPED");
-        assertEquals(PipelineRunStatus.STOPPED, pipeline.getLastRunStatus());
+        assertEquals(afterCancel, result.getLastRunStatus());
+        if (afterCancel == PipelineRunStatus.RUNNING) {
+            verify(claimService, never()).releaseAfterTerminal(any(), anyString());
+            verify(repository, never()).updateRunStatus(any(), any(), any(), any(), any());
+            verify(repository, never()).save(any());
+        } else {
+            verify(repository).updateRunStatus(eq(PIPELINE_ID), eq("job-old"), eq(afterCancel), any(), any());
+            verify(claimService).releaseAfterTerminal(claim, "FLINK_JOB_TERMINAL");
+        }
+    }
+
+    @Test
+    void preservesFlinkCancelledStatusWhenCheckingTheJob() {
+        Pipeline pipeline = storedPipeline();
+        pipeline.setLastJobId("job-old");
+        pipeline.setLastRunStatus(PipelineRunStatus.RUNNING);
+        FlinkMetricsClient metrics = mock(FlinkMetricsClient.class);
+        when(metrics.getJobStatus(runtimeTarget.getJobManagerUrl(), "job-old"))
+                .thenReturn(PipelineRunStatus.STOPPED);
+        PipelineRuntimeStateSupport support = new PipelineRuntimeStateSupport(definitionService, null, metrics);
+        assertEquals(PipelineRunStatus.STOPPED, support.resolveRuntimeStatus(pipeline, runtimeTarget));
     }
 
     @Test
