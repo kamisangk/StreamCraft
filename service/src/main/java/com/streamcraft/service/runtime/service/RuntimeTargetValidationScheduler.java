@@ -14,6 +14,6 @@ public class RuntimeTargetValidationScheduler {
 
     @Scheduled(fixedDelayString = "${streamcraft.runtime-target.validation-interval:5000}")
     public void revalidateTarget() {
-        runtimeTargetService.findTarget().ifPresent(target -> runtimeTargetService.revalidate());
+        runtimeTargetService.revalidate();
     }
 }

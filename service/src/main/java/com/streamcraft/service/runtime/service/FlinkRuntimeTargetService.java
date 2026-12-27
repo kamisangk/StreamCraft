@@ -54,49 +54,34 @@ public class FlinkRuntimeTargetService {
             throw new IllegalArgumentException(messages.get("runtimeTarget.error.jobManagerUrl"));
         }
 
-        FlinkRuntimeTarget target = repository.findById(SINGLETON_ID).orElseGet(this::newTarget);
-        clearTarget(target);
-        target.setType(RuntimeTargetType.FLINK_STANDALONE);
-        target.setJobManagerUrl(request.jobManagerUrl().trim());
-
-        StandaloneValidationResponse validation = validationGateway.validateStandalone(target.getJobManagerUrl());
+        String url = request.jobManagerUrl().trim();
+        StandaloneValidationResponse validation = validationGateway.validateStandalone(url);
         if (validation == null || !validation.reachable()) {
             throw new IllegalArgumentException(validation == null
                     ? messages.get("runtimeTarget.error.validationNoResponse")
                     : validation.statusMessage());
         }
-        applyStandaloneValidation(target, validation);
-        target.setLastValidatedAt(Instant.now());
+        FlinkRuntimeTarget target = findTarget().orElseGet(FlinkRuntimeTarget::new);
+        target.setId(SINGLETON_ID);
+        target.setType(RuntimeTargetType.FLINK_STANDALONE);
+        target.setJobManagerUrl(url);
+        applyValidationSnapshot(target, validation, validation.statusMessage());
         return repository.save(target);
     }
 
     public FlinkRuntimeTarget revalidate() {
-        FlinkRuntimeTarget target = requireTarget();
-        applyValidationSnapshot(target);
-        return repository.save(target);
-    }
-
-    private FlinkRuntimeTarget newTarget() {
-        FlinkRuntimeTarget target = new FlinkRuntimeTarget();
-        target.setId(SINGLETON_ID);
-        return target;
-    }
-
-    private void clearTarget(FlinkRuntimeTarget target) {
-        target.setJobManagerUrl(null);
-        target.setStatusMessage(null);
-        target.setFlinkVersion(null);
-        target.setTaskManagerCount(null);
-        target.setTotalSlots(null);
-        target.setAvailableSlots(null);
-        target.setLastValidatedAt(null);
-    }
-
-    private void applyValidationSnapshot(FlinkRuntimeTarget target) {
+        FlinkRuntimeTarget target = findTarget().orElse(null);
+        if (target == null) {
+            return null;
+        }
+        FlinkRuntimeTarget snapshot = new FlinkRuntimeTarget();
+        snapshot.setId(target.getId());
+        snapshot.setType(target.getType());
+        snapshot.setJobManagerUrl(target.getJobManagerUrl());
         StandaloneValidationResponse validation = null;
-        String statusMessage = null;
+        String statusMessage;
         try {
-            validation = validationGateway.validateStandalone(target.getJobManagerUrl());
+            validation = validationGateway.validateStandalone(snapshot.getJobManagerUrl());
             statusMessage = validation == null
                     ? messages.get("runtimeTarget.error.validationNoResponse")
                     : validation.statusMessage();
@@ -105,7 +90,12 @@ public class FlinkRuntimeTargetService {
                     ? messages.get("runtimeTarget.error.validationFailed")
                     : ex.getMessage();
         }
+        applyValidationSnapshot(snapshot, validation, statusMessage);
+        return repository.updateValidation(snapshot) == 1 ? snapshot : requireTarget();
+    }
 
+    private void applyValidationSnapshot(FlinkRuntimeTarget target,
+            StandaloneValidationResponse validation, String statusMessage) {
         target.setStatus(validation != null && validation.reachable()
                 ? RuntimeTargetStatus.CONNECTED
                 : RuntimeTargetStatus.UNREACHABLE);
@@ -115,15 +105,6 @@ public class FlinkRuntimeTargetService {
         target.setTotalSlots(validation == null ? null : validation.totalSlots());
         target.setAvailableSlots(validation == null ? null : validation.availableSlots());
         target.setLastValidatedAt(Instant.now());
-    }
-
-    private void applyStandaloneValidation(FlinkRuntimeTarget target, StandaloneValidationResponse validation) {
-        target.setStatus(RuntimeTargetStatus.CONNECTED);
-        target.setStatusMessage(validation.statusMessage());
-        target.setFlinkVersion(validation.flinkVersion());
-        target.setTaskManagerCount(validation.taskManagerCount());
-        target.setTotalSlots(validation.totalSlots());
-        target.setAvailableSlots(validation.availableSlots());
     }
 
     private boolean isHttpUrl(String value) {
