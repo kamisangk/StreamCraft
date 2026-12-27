@@ -278,6 +278,7 @@ const OPERATOR_CATALOG = {
             cursorType: "STRING",
             initialCursorValue: "",
             pollIntervalMillis: 5000,
+            splitCount: 1,
             scrollSize: 100,
             scrollTime: "1m",
             maxPolls: 0,
@@ -2967,6 +2968,7 @@ function syncSelectedNodeConfigFromInspector() {
             selectedNode.config.cursorType = byId("elasticsearch-cursor-type")?.value || "STRING";
             selectedNode.config.initialCursorValue = byId("elasticsearch-initial-cursor-value")?.value?.trim?.() || "";
             selectedNode.config.pollIntervalMillis = Number(byId("elasticsearch-poll-interval-millis")?.value || 5000);
+            selectedNode.config.splitCount = Number(byId("elasticsearch-split-count").value || 1);
             selectedNode.config.scrollSize = Number(byId("elasticsearch-scroll-size")?.value || 100);
             selectedNode.config.scrollTime = byId("elasticsearch-scroll-time")?.value?.trim?.() || "1m";
             selectedNode.config.maxPolls = Number(byId("elasticsearch-max-polls")?.value || 0);
@@ -3487,6 +3489,7 @@ function fillInspectorFromSelectedNode() {
         if (byId("elasticsearch-poll-interval-millis")) {
             byId("elasticsearch-poll-interval-millis").value = selectedNode.config.pollIntervalMillis || 5000;
         }
+        byId("elasticsearch-split-count").value = selectedNode.config.splitCount ?? 1;
         if (byId("elasticsearch-scroll-size")) {
             byId("elasticsearch-scroll-size").value = selectedNode.config.scrollSize || 100;
         }
@@ -5846,7 +5849,7 @@ function validateSaveDefinition(definition) {
     }
 
     for (const { operator, config, name } of definition.nodes) {
-        if (operator === "JDBC_SOURCE") {
+        if (["JDBC_SOURCE", "ELASTICSEARCH_SOURCE"].includes(operator)) {
             const count = Number(config.splitCount ?? 1);
             if (!Number.isInteger(count) || count < 1 || count > 2147483647) {
                 return { ok: false, message: t("studio.validation.splitCount", "{0}: partition count must be a positive integer.", [name]) };
@@ -6437,6 +6440,7 @@ function bindInspectorInputs() {
         "elasticsearch-source-fields",
         "elasticsearch-query",
         "elasticsearch-read-mode",
+        "elasticsearch-split-count",
         "elasticsearch-cursor-field",
         "elasticsearch-cursor-type",
         "elasticsearch-initial-cursor-value",

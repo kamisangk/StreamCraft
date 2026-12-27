@@ -1433,6 +1433,10 @@
                                         <option value="INCREMENTAL">INCREMENTAL</option>
                                     </select>
                                 </div>
+                                <div>
+                                    <label for="elasticsearch-split-count" class="sc-form-label" th:text="#{studio.field.elasticsearchSliceCount}">Parallel slices</label>
+                                    <input id="elasticsearch-split-count" type="number" min="1" step="1" class="sc-input" placeholder="1">
+                                </div>
                                 <div id="elasticsearch-incremental-config" class="space-y-4 hidden">
                                     <div>
                                         <label for="elasticsearch-cursor-field" class="sc-form-label" th:text="#{studio.field.cursorField}">Cursor field</label>
