@@ -20,6 +20,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Properties;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -268,6 +269,12 @@ final class JdbcSourceReader implements SourceReader<DataEntity, JdbcSourceSplit
         JdbcRecord record = records.removeFirst();
         output.collect(record.entity());
         if (config.readMode() == JdbcSourceConfig.ReadMode.INCREMENTAL && record.cursorValue() != null) {
+            // The resume predicate is exclusive. Replay unfinished groups of equal keys on restore.
+            JdbcRecord next = records.peekFirst();
+            if (next != null && record.cursorValue().equals(next.cursorValue())
+                    && Objects.equals(record.uniqueId(), next.uniqueId())) {
+                return;
+            }
             split = new JdbcSourceSplit(
                     split.splitId(),
                     new IncrementalSourceState(
