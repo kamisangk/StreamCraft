@@ -262,6 +262,15 @@ class PipelineRuntimeTransformExecutionTest {
 
     @Test
     void deduplicateTransformKeepsLastRecordForCompositeKeyWithinTtl() throws Exception {
+        assertLastRecordPerKey(1, new HoldingMockSourceFactory(1500));
+    }
+
+    @Test
+    void deduplicateTransformFlushesLastRecordsWhenInputEndsBeforeTtl() throws Exception {
+        assertLastRecordPerKey(60, new MockSourceFactory());
+    }
+
+    private void assertLastRecordPerKey(long ttlSeconds, MockSourceFactory source) throws Exception {
         List<Map<String, Object>> sinkRecords = execute(
                 "sink-deduplicate-last",
                 new PipelineDefinition(
@@ -271,13 +280,13 @@ class PipelineRuntimeTransformExecutionTest {
                                         "{\\\"order\\\":{\\\"id\\\":\\\"A-1\\\"},\\\"amount\\\":10}",
                                         "{\\\"order\\\":{\\\"id\\\":\\\"A-1\\\"},\\\"amount\\\":99}",
                                         "{\\\"order\\\":{\\\"id\\\":\\\"B-2\\\"},\\\"amount\\\":20}"),
-                                deduplicateNode(List.of("order.id"), 1, "LAST"),
+                                deduplicateNode(List.of("order.id"), ttlSeconds, "LAST"),
                                 sinkNode("sink-deduplicate-last")),
                         List.of(
                                 new PipelineEdge("edge-1", "source-1", "records", "deduplicate-1", "records"),
                                 new PipelineEdge("edge-2", "deduplicate-1", "records", "sink-deduplicate-last", "records"))),
                 "deduplicate-last-transform-test",
-                new HoldingMockSourceFactory(1500));
+                source);
 
         assertEquals(2, sinkRecords.size());
         Map<String, Map<String, Object>> byOrderId = new LinkedHashMap<>();

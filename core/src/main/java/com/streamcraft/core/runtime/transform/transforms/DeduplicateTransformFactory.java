@@ -24,6 +24,7 @@ import org.apache.flink.api.common.state.StateTtlConfig;
 import org.apache.flink.api.common.state.ValueState;
 import org.apache.flink.api.common.state.ValueStateDescriptor;
 import org.apache.flink.api.java.functions.KeySelector;
+import org.apache.flink.streaming.api.TimeDomain;
 import org.apache.flink.streaming.api.datastream.DataStream;
 import org.apache.flink.streaming.api.functions.windowing.ProcessWindowFunction;
 import org.apache.flink.streaming.api.functions.KeyedProcessFunction;
@@ -182,6 +183,8 @@ public class DeduplicateTransformFactory implements TransformFactory {
                     long timer = context.timerService().currentProcessingTime() + ttlSeconds * 1000L;
                     emitTimer.update(timer);
                     context.timerService().registerProcessingTimeTimer(timer);
+                    // Bounded inputs emit the terminal watermark even when the TTL has not elapsed.
+                    context.timerService().registerEventTimeTimer(Long.MAX_VALUE);
                 }
                 return;
             }
@@ -201,7 +204,14 @@ public class DeduplicateTransformFactory implements TransformFactory {
                 return;
             }
             Long timer = emitTimer.value();
-            if (timer == null || timer != timestamp) {
+            if (timer == null) {
+                return;
+            }
+            if (context.timeDomain() == TimeDomain.EVENT_TIME) {
+                context.timerService().deleteProcessingTimeTimer(timer);
+            } else if (timer == timestamp) {
+                context.timerService().deleteEventTimeTimer(Long.MAX_VALUE);
+            } else {
                 return;
             }
             DataEntity last = bufferedLast.value();
