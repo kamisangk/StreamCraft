@@ -1,5 +1,9 @@
 package com.streamcraft.shared.lookupjoin;
 
+import static com.streamcraft.shared.transforms.TransformConfigValues.booleanValue;
+import static com.streamcraft.shared.transforms.TransformConfigValues.enumValue;
+import static com.streamcraft.shared.transforms.TransformConfigValues.text;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.streamcraft.shared.lookupjoin.LookupJoinConfig.JoinType;
 import com.streamcraft.shared.lookupjoin.LookupJoinConfig.LookupJoinEntry;
@@ -8,10 +12,10 @@ import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 
 public final class LookupJoinConfigParser {
@@ -24,16 +28,17 @@ public final class LookupJoinConfigParser {
     }
 
     public static LookupJoinConfig parseValidated(JsonNode config, ValidationErrorFactory error) {
-        JsonNode safeConfig = config == null || config.isNull() || config.isMissingNode() ? null : config;
-        String sourceField = text(safeConfig, "sourceField", "");
+        BiFunction<String, String, IllegalArgumentException> unsupported =
+                (name, value) -> error.apply(ValidationError.unsupportedValue(name, value));
+        String sourceField = text(config, "sourceField", "");
         if (sourceField.isBlank()) {
             throw error.apply(ValidationError.sourceFieldRequired());
         }
-        String targetField = text(safeConfig, "targetField", "");
+        String targetField = text(config, "targetField", "");
         if (targetField.isBlank()) {
             throw error.apply(ValidationError.targetFieldRequired());
         }
-        List<LookupJoinEntry> entries = entries(safeConfig, error);
+        List<LookupJoinEntry> entries = entries(config, error);
         if (entries.isEmpty()) {
             throw error.apply(ValidationError.entriesRequired());
         }
@@ -41,9 +46,9 @@ public final class LookupJoinConfigParser {
         return new LookupJoinConfig(
                 sourceField,
                 targetField,
-                parseEnum(text(safeConfig, "joinType", "LEFT"), JoinType.class, "joinType", error),
-                parseEnum(text(safeConfig, "missingStrategy", "KEEP_ORIGINAL"), MissingStrategy.class, "missingStrategy", error),
-                booleanValue(safeConfig, "overwriteTargetField", false),
+                enumValue(config, "joinType", JoinType.LEFT, unsupported),
+                enumValue(config, "missingStrategy", MissingStrategy.KEEP_ORIGINAL, unsupported),
+                booleanValue(config, "overwriteTargetField", false),
                 entries);
     }
 
@@ -106,29 +111,6 @@ public final class LookupJoinConfigParser {
             return values;
         }
         return node.asText();
-    }
-
-    private static String text(JsonNode config, String fieldName, String fallback) {
-        JsonNode value = config == null ? null : config.path(fieldName);
-        String text = value == null || value.isMissingNode() || value.isNull() ? fallback : value.asText(fallback);
-        return text == null ? "" : text.trim();
-    }
-
-    private static boolean booleanValue(JsonNode config, String fieldName, boolean fallback) {
-        JsonNode value = config == null ? null : config.path(fieldName);
-        return value == null || value.isMissingNode() || value.isNull() ? fallback : value.asBoolean(fallback);
-    }
-
-    private static <T extends Enum<T>> T parseEnum(
-            String value,
-            Class<T> enumType,
-            String fieldName,
-            ValidationErrorFactory error) {
-        try {
-            return Enum.valueOf(enumType, value.trim().toUpperCase(Locale.ROOT));
-        } catch (Exception exception) {
-            throw error.apply(ValidationError.unsupportedValue(fieldName, value));
-        }
     }
 
     @FunctionalInterface

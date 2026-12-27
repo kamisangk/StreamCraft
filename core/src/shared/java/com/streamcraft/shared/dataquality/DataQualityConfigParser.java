@@ -1,5 +1,10 @@
 package com.streamcraft.shared.dataquality;
 
+import static com.streamcraft.shared.transforms.TransformConfigValues.enumValue;
+import static com.streamcraft.shared.transforms.TransformConfigValues.parseEnum;
+import static com.streamcraft.shared.transforms.TransformConfigValues.text;
+import static com.streamcraft.shared.transforms.TransformConfigValues.textArray;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.streamcraft.shared.dataquality.DataQualityConfig.Mode;
 import com.streamcraft.shared.dataquality.DataQualityConfig.Rule;
@@ -7,7 +12,7 @@ import com.streamcraft.shared.dataquality.DataQualityConfig.RuleType;
 import com.streamcraft.shared.dataquality.DataQualityConfig.ValueType;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 
@@ -21,20 +26,23 @@ public final class DataQualityConfigParser {
     }
 
     public static DataQualityConfig parseValidated(JsonNode config, ValidationErrorFactory error) {
-        JsonNode safeConfig = config == null || config.isNull() || config.isMissingNode() ? null : config;
-        Mode mode = parseEnum(text(safeConfig, "mode", "DIRTY_PORT"), Mode.class, "mode", error);
-        String errorField = text(safeConfig, "errorField", DataQualityConfig.DEFAULT_ERROR_FIELD);
-        List<Rule> rules = rules(safeConfig, error);
+        BiFunction<String, String, IllegalArgumentException> unsupported =
+                (name, value) -> error.apply(ValidationError.unsupportedValue(name, value));
+        Mode mode = enumValue(config, "mode", Mode.DIRTY_PORT, unsupported);
+        String errorField = text(config, "errorField", DataQualityConfig.DEFAULT_ERROR_FIELD);
+        List<Rule> rules = rules(config, error);
         if (rules.isEmpty()) {
             throw error.apply(ValidationError.rulesRequired());
         }
-        if (safeConfig.hasNonNull("includeRuleName") && !safeConfig.get("includeRuleName").isBoolean()) {
-            throw error.apply(ValidationError.unsupportedValue("includeRuleName", safeConfig.get("includeRuleName").asText()));
+        if (config.hasNonNull("includeRuleName") && !config.get("includeRuleName").isBoolean()) {
+            throw error.apply(ValidationError.unsupportedValue("includeRuleName", config.get("includeRuleName").asText()));
         }
-        return new DataQualityConfig(rules, mode, errorField, safeConfig.path("includeRuleName").asBoolean(false));
+        return new DataQualityConfig(rules, mode, errorField, config.path("includeRuleName").asBoolean(false));
     }
 
     private static List<Rule> rules(JsonNode config, ValidationErrorFactory error) {
+        BiFunction<String, String, IllegalArgumentException> unsupported =
+                (name, value) -> error.apply(ValidationError.unsupportedValue(name, value));
         JsonNode value = config == null ? null : config.path("rules");
         if (value == null || !value.isArray()) {
             return List.of();
@@ -47,8 +55,10 @@ public final class DataQualityConfigParser {
                 throw error.apply(ValidationError.ruleFieldRequired());
             }
 
-            RuleType ruleType = parseEnum(text(item, "ruleType", null), RuleType.class, "ruleType", error);
-            ValueType valueType = parseEnum(text(item, "valueType", null), ValueType.class, "valueType", error, true);
+            RuleType ruleType = parseEnum(text(item, "ruleType", ""), RuleType.class, "ruleType", unsupported);
+            String valueTypeName = text(item, "valueType", "");
+            ValueType valueType = valueTypeName.isBlank() ? null
+                    : parseEnum(valueTypeName, ValueType.class, "valueType", unsupported);
             Double min = numberValue(item, "min", error);
             Double max = numberValue(item, "max", error);
             Integer minLength = integerValue(item, "minLength", error);
@@ -131,21 +141,6 @@ public final class DataQualityConfigParser {
         }
     }
 
-    private static List<String> textArray(JsonNode config, String fieldName) {
-        JsonNode value = config == null ? null : config.path(fieldName);
-        if (value == null || !value.isArray()) {
-            return List.of();
-        }
-        List<String> result = new ArrayList<>();
-        for (JsonNode item : value) {
-            String text = item.asText("").trim();
-            if (!text.isBlank()) {
-                result.add(text);
-            }
-        }
-        return result;
-    }
-
     private static Double numberValue(JsonNode config, String fieldName, ValidationErrorFactory error) {
         JsonNode value = config == null ? null : config.path(fieldName);
         if (value == null || value.isMissingNode() || value.isNull()) {
@@ -180,36 +175,6 @@ public final class DataQualityConfigParser {
             }
         }
         throw error.apply(ValidationError.numberRequired(fieldName));
-    }
-
-    private static String text(JsonNode config, String fieldName, String fallback) {
-        JsonNode value = config == null ? null : config.path(fieldName);
-        String text = value == null || value.isMissingNode() || value.isNull() ? fallback : value.asText(fallback);
-        return text == null ? "" : text.trim();
-    }
-
-    private static <T extends Enum<T>> T parseEnum(
-            String value,
-            Class<T> enumType,
-            String fieldName,
-            ValidationErrorFactory error) {
-        return parseEnum(value, enumType, fieldName, error, false);
-    }
-
-    private static <T extends Enum<T>> T parseEnum(
-            String value,
-            Class<T> enumType,
-            String fieldName,
-            ValidationErrorFactory error,
-            boolean nullable) {
-        if (nullable && (value == null || value.isBlank())) {
-            return null;
-        }
-        try {
-            return Enum.valueOf(enumType, value.trim().toUpperCase(Locale.ROOT));
-        } catch (Exception exception) {
-            throw error.apply(ValidationError.unsupportedValue(fieldName, value));
-        }
     }
 
     @FunctionalInterface

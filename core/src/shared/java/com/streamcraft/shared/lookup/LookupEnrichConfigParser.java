@@ -1,5 +1,9 @@
 package com.streamcraft.shared.lookup;
 
+import static com.streamcraft.shared.transforms.TransformConfigValues.booleanValue;
+import static com.streamcraft.shared.transforms.TransformConfigValues.enumValue;
+import static com.streamcraft.shared.transforms.TransformConfigValues.text;
+
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -14,6 +18,7 @@ import java.util.Map;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 
 public final class LookupEnrichConfigParser {
@@ -28,37 +33,36 @@ public final class LookupEnrichConfigParser {
     }
 
     public static LookupEnrichConfig parseValidated(JsonNode config, ValidationErrorFactory error) {
-        JsonNode safeConfig = config == null || config.isNull() || config.isMissingNode() ? null : config;
-        String sourceField = text(safeConfig, "sourceField", "");
+        BiFunction<String, String, IllegalArgumentException> unsupported =
+                (name, value) -> error.apply(ValidationError.unsupportedValue(name, value));
+        String sourceField = text(config, "sourceField", "");
         if (sourceField.isBlank()) {
             throw error.apply(ValidationError.sourceFieldRequired());
         }
 
-        String targetField = text(safeConfig, "targetField", "");
+        String targetField = text(config, "targetField", "");
         if (targetField.isBlank()) {
             throw error.apply(ValidationError.targetFieldRequired());
         }
 
-        List<LookupEnrichEntry> entries = entries(safeConfig, error);
+        List<LookupEnrichEntry> entries = entries(config, error);
         if (entries.isEmpty()) {
             throw error.apply(ValidationError.entriesRequired());
         }
 
-        MissingStrategy missingStrategy = parseEnum(
-                text(safeConfig, "missingStrategy", "KEEP_ORIGINAL"),
-                MissingStrategy.class,
-                "missingStrategy",
-                error);
+        MissingStrategy missingStrategy = enumValue(config, "missingStrategy", MissingStrategy.KEEP_ORIGINAL, unsupported);
 
         return new LookupEnrichConfig(
                 sourceField,
                 targetField,
                 entries,
                 missingStrategy,
-                booleanValue(safeConfig, "overwriteTargetField", false));
+                booleanValue(config, "overwriteTargetField", false));
     }
 
     private static List<LookupEnrichEntry> entries(JsonNode config, ValidationErrorFactory error) {
+        BiFunction<String, String, IllegalArgumentException> unsupported =
+                (name, value) -> error.apply(ValidationError.unsupportedValue(name, value));
         JsonNode value = config == null ? null : config.path("entries");
         if (value == null || !value.isArray()) {
             return List.of();
@@ -75,7 +79,7 @@ public final class LookupEnrichConfigParser {
             if (!seenKeys.add(key)) {
                 throw error.apply(ValidationError.duplicateKey(key));
             }
-            ValueType valueType = parseEnum(text(item, "valueType", "STRING"), ValueType.class, "valueType", error);
+            ValueType valueType = enumValue(item, "valueType", ValueType.STRING, unsupported);
             result.add(new LookupEnrichEntry(key, typedValue(entryValue, valueType, error), valueType));
         }
         return result;
@@ -86,7 +90,7 @@ public final class LookupEnrichConfigParser {
             return switch (valueType) {
                 case STRING -> textValue(node);
                 case NUMBER -> numberValue(node, error);
-                case BOOLEAN -> booleanValue(node, error);
+                case BOOLEAN -> typedBoolean(node, error);
                 case JSON -> jsonValue(node, error);
             };
         } catch (IllegalArgumentException exception) {
@@ -118,7 +122,7 @@ public final class LookupEnrichConfigParser {
         }
     }
 
-    private static Object booleanValue(JsonNode node, ValidationErrorFactory error) {
+    private static Object typedBoolean(JsonNode node, ValidationErrorFactory error) {
         if (node != null && node.isBoolean()) {
             return node.asBoolean();
         }
@@ -184,32 +188,6 @@ public final class LookupEnrichConfigParser {
             return true;
         }
         return value.isTextual() && value.asText().trim().isBlank();
-    }
-
-    private static String text(JsonNode config, String fieldName, String fallback) {
-        JsonNode value = config == null ? null : config.path(fieldName);
-        String text = value == null || value.isMissingNode() || value.isNull() ? fallback : value.asText(fallback);
-        return text == null ? "" : text.trim();
-    }
-
-    private static boolean booleanValue(JsonNode config, String fieldName, boolean fallback) {
-        JsonNode value = config == null ? null : config.path(fieldName);
-        if (value == null || value.isMissingNode() || value.isNull()) {
-            return fallback;
-        }
-        return value.asBoolean(fallback);
-    }
-
-    private static <T extends Enum<T>> T parseEnum(
-            String value,
-            Class<T> enumType,
-            String fieldName,
-            ValidationErrorFactory error) {
-        try {
-            return Enum.valueOf(enumType, value.trim().toUpperCase(Locale.ROOT));
-        } catch (Exception exception) {
-            throw error.apply(ValidationError.unsupportedValue(fieldName, value));
-        }
     }
 
     @FunctionalInterface

@@ -1,5 +1,7 @@
 package com.streamcraft.shared.casewhen;
 
+import static com.streamcraft.shared.transforms.TransformConfigValues.text;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.streamcraft.shared.casewhen.CaseWhenConfig.CaseRule;
 import com.streamcraft.shared.casewhen.CaseWhenConfig.ValueSpec;
@@ -22,18 +24,17 @@ public final class CaseWhenConfigParser {
     }
 
     public static CaseWhenConfig parseValidated(JsonNode config, ValidationErrorFactory error) {
-        JsonNode safeConfig = config == null || config.isNull() || config.isMissingNode() ? null : config;
-        String targetField = text(safeConfig, "targetField", "");
+        String targetField = text(config, "targetField", "");
         if (targetField.isBlank()) {
             throw error.apply(ValidationError.targetFieldRequired());
         }
 
-        List<CaseRule> cases = cases(safeConfig, error);
+        List<CaseRule> cases = cases(config, error);
         if (cases.isEmpty()) {
             throw error.apply(ValidationError.casesRequired());
         }
 
-        return new CaseWhenConfig(targetField, cases, defaultValueSpec(safeConfig, error));
+        return new CaseWhenConfig(targetField, cases, defaultValueSpec(config, error));
     }
 
     private static List<CaseRule> cases(JsonNode config, ValidationErrorFactory error) {
@@ -148,12 +149,6 @@ public final class CaseWhenConfigParser {
             return values;
         }
         return node.asText();
-    }
-
-    private static String text(JsonNode config, String fieldName, String fallback) {
-        JsonNode value = config == null ? null : config.path(fieldName);
-        String text = value == null || value.isMissingNode() || value.isNull() ? fallback : value.asText(fallback);
-        return text == null ? "" : text.trim();
     }
 
     @FunctionalInterface

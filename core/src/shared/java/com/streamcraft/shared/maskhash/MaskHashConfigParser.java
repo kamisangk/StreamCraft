@@ -1,5 +1,8 @@
 package com.streamcraft.shared.maskhash;
 
+import static com.streamcraft.shared.transforms.TransformConfigValues.intValue;
+import static com.streamcraft.shared.transforms.TransformConfigValues.text;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.streamcraft.shared.maskhash.MaskHashConfig.Action;
 import com.streamcraft.shared.maskhash.MaskHashConfig.Algorithm;
@@ -19,8 +22,7 @@ public final class MaskHashConfigParser {
     }
 
     public static MaskHashConfig parseValidated(JsonNode config, ValidationErrorFactory error) {
-        JsonNode safeConfig = config == null || config.isNull() || config.isMissingNode() ? null : config;
-        List<Rule> rules = rules(safeConfig, error);
+        List<Rule> rules = rules(config, error);
         if (rules.isEmpty()) {
             throw error.apply(ValidationError.rulesRequired());
         }
@@ -28,6 +30,8 @@ public final class MaskHashConfigParser {
     }
 
     private static List<Rule> rules(JsonNode config, ValidationErrorFactory error) {
+        Function<String, IllegalArgumentException> integerRequired =
+                name -> error.apply(ValidationError.integerRequired(name));
         JsonNode value = config == null ? null : config.path("rules");
         if (value == null || !value.isArray()) {
             return List.of();
@@ -45,8 +49,8 @@ public final class MaskHashConfigParser {
             }
             Action action = parseEnum(text(item, "action", "MASK"), Action.class, "action", error);
             Algorithm algorithm = parseEnum(text(item, "algorithm", "SHA256"), Algorithm.class, "algorithm", error);
-            int keepFirst = intValue(item, "keepFirst", 3, error);
-            int keepLast = intValue(item, "keepLast", 4, error);
+            int keepFirst = intValue(item, "keepFirst", 3, integerRequired);
+            int keepLast = intValue(item, "keepLast", 4, integerRequired);
             if (keepFirst < 0 || keepLast < 0) {
                 throw error.apply(ValidationError.nonNegativeKeep());
             }
@@ -61,30 +65,6 @@ public final class MaskHashConfigParser {
                     keepLast));
         }
         return result;
-    }
-
-    private static int intValue(JsonNode config, String fieldName, int fallback, ValidationErrorFactory error) {
-        JsonNode value = config == null ? null : config.path(fieldName);
-        if (value == null || value.isMissingNode() || value.isNull()) {
-            return fallback;
-        }
-        if (value.isTextual()) {
-            try {
-                return Integer.parseInt(value.asText().trim());
-            } catch (Exception exception) {
-                throw error.apply(ValidationError.integerRequired(fieldName));
-            }
-        }
-        if (!value.isIntegralNumber() || !value.canConvertToInt()) {
-            throw error.apply(ValidationError.integerRequired(fieldName));
-        }
-        return value.asInt();
-    }
-
-    private static String text(JsonNode config, String fieldName, String fallback) {
-        JsonNode value = config == null ? null : config.path(fieldName);
-        String text = value == null || value.isMissingNode() || value.isNull() ? fallback : value.asText(fallback);
-        return text == null ? "" : text.trim();
     }
 
     private static <T extends Enum<T>> T parseEnum(

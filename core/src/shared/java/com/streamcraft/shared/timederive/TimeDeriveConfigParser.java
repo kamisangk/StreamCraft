@@ -1,5 +1,8 @@
 package com.streamcraft.shared.timederive;
 
+import static com.streamcraft.shared.transforms.TransformConfigValues.enumValue;
+import static com.streamcraft.shared.transforms.TransformConfigValues.text;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.streamcraft.shared.timederive.TimeDeriveConfig.Derivation;
 import com.streamcraft.shared.timederive.TimeDeriveConfig.DerivationType;
@@ -11,8 +14,8 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 
 public final class TimeDeriveConfigParser {
@@ -25,30 +28,28 @@ public final class TimeDeriveConfigParser {
     }
 
     public static TimeDeriveConfig parseValidated(JsonNode config, ValidationErrorFactory error) {
-        JsonNode safeConfig = config == null || config.isNull() || config.isMissingNode() ? null : config;
-        String sourceField = text(safeConfig, "sourceField", "");
+        BiFunction<String, String, IllegalArgumentException> unsupported =
+                (name, value) -> error.apply(ValidationError.unsupportedValue(name, value));
+        String sourceField = text(config, "sourceField", "");
         if (sourceField.isBlank()) {
             throw error.apply(ValidationError.sourceFieldRequired());
         }
 
-        SourceFormat sourceFormat = parseEnum(text(safeConfig, "sourceFormat", "AUTO"), SourceFormat.class, "sourceFormat", error);
-        String sourcePattern = text(safeConfig, "sourcePattern", "");
+        SourceFormat sourceFormat = enumValue(config, "sourceFormat", SourceFormat.AUTO, unsupported);
+        String sourcePattern = text(config, "sourcePattern", "");
         if (sourceFormat == SourceFormat.PATTERN && sourcePattern.isBlank()) {
             throw error.apply(ValidationError.patternRequired());
         }
         validatePattern(sourcePattern, error);
 
-        String sourceTimeZone = text(safeConfig, "sourceTimeZone", "UTC");
+        String sourceTimeZone = text(config, "sourceTimeZone", "UTC");
         validateZone(sourceTimeZone, error);
-        String outputTimeZone = text(safeConfig, "outputTimeZone", "UTC");
+        String outputTimeZone = text(config, "outputTimeZone", "UTC");
         validateZone(outputTimeZone, error);
-        ParseErrorStrategy parseErrorStrategy = parseEnum(
-                text(safeConfig, "parseErrorStrategy", "KEEP_ORIGINAL"),
-                ParseErrorStrategy.class,
-                "parseErrorStrategy",
-                error);
+        ParseErrorStrategy parseErrorStrategy = enumValue(
+                config, "parseErrorStrategy", ParseErrorStrategy.KEEP_ORIGINAL, unsupported);
 
-        List<Derivation> derivations = derivations(safeConfig, error);
+        List<Derivation> derivations = derivations(config, error);
         if (derivations.isEmpty()) {
             throw error.apply(ValidationError.derivationsRequired());
         }
@@ -64,6 +65,8 @@ public final class TimeDeriveConfigParser {
     }
 
     private static List<Derivation> derivations(JsonNode config, ValidationErrorFactory error) {
+        BiFunction<String, String, IllegalArgumentException> unsupported =
+                (name, value) -> error.apply(ValidationError.unsupportedValue(name, value));
         JsonNode value = config == null ? null : config.path("derivations");
         if (value == null || !value.isArray()) {
             return List.of();
@@ -79,7 +82,7 @@ public final class TimeDeriveConfigParser {
             if (!outputFields.add(outputField)) {
                 throw error.apply(ValidationError.outputFieldUnique(outputField));
             }
-            DerivationType type = parseEnum(text(item, "type", "DATE"), DerivationType.class, "type", error);
+            DerivationType type = enumValue(item, "type", DerivationType.DATE, unsupported);
             String pattern = text(item, "pattern", "");
             if (type == DerivationType.FORMAT && pattern.isBlank()) {
                 throw error.apply(ValidationError.patternRequired());
@@ -106,24 +109,6 @@ public final class TimeDeriveConfigParser {
             DateTimeFormatter.ofPattern(pattern);
         } catch (IllegalArgumentException exception) {
             throw error.apply(ValidationError.invalidPattern(pattern));
-        }
-    }
-
-    private static String text(JsonNode config, String fieldName, String fallback) {
-        JsonNode value = config == null ? null : config.path(fieldName);
-        String text = value == null || value.isMissingNode() || value.isNull() ? fallback : value.asText(fallback);
-        return text == null ? "" : text.trim();
-    }
-
-    private static <T extends Enum<T>> T parseEnum(
-            String value,
-            Class<T> enumType,
-            String fieldName,
-            ValidationErrorFactory error) {
-        try {
-            return Enum.valueOf(enumType, value.trim().toUpperCase(Locale.ROOT));
-        } catch (Exception exception) {
-            throw error.apply(ValidationError.unsupportedValue(fieldName, value));
         }
     }
 

@@ -1,5 +1,8 @@
 package com.streamcraft.shared.flatten;
 
+import static com.streamcraft.shared.transforms.TransformConfigValues.booleanValue;
+import static com.streamcraft.shared.transforms.TransformConfigValues.text;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import java.util.function.Function;
 
@@ -13,37 +16,22 @@ public final class FlattenConfigParser {
     }
 
     public static FlattenConfig parseValidated(JsonNode config, ValidationErrorFactory error) {
-        JsonNode safeConfig = config == null || config.isNull() || config.isMissingNode() ? null : config;
-        String sourceField = text(safeConfig, "sourceField", "");
+        String sourceField = text(config, "sourceField", "");
         if (sourceField.isBlank()) {
             throw error.apply(ValidationError.sourceFieldRequired());
         }
 
-        JsonNode delimiterNode = safeConfig == null ? null : safeConfig.get("delimiter");
-        String delimiter = text(safeConfig, "delimiter", "_");
+        JsonNode delimiterNode = config == null ? null : config.get("delimiter");
+        String delimiter = text(config, "delimiter", "_");
         if (delimiterNode != null && !delimiterNode.isMissingNode() && !delimiterNode.isNull() && delimiter.isBlank()) {
             throw error.apply(ValidationError.delimiterRequired());
         }
 
         return new FlattenConfig(
                 sourceField,
-                text(safeConfig, "targetPrefix", ""),
+                text(config, "targetPrefix", ""),
                 delimiter,
-                booleanValue(safeConfig, "removeSourceField", false));
-    }
-
-    private static String text(JsonNode config, String fieldName, String fallback) {
-        JsonNode value = config == null ? null : config.path(fieldName);
-        String text = value == null || value.isMissingNode() || value.isNull() ? fallback : value.asText(fallback);
-        return text == null ? "" : text.trim();
-    }
-
-    private static boolean booleanValue(JsonNode config, String fieldName, boolean fallback) {
-        JsonNode value = config == null ? null : config.path(fieldName);
-        if (value == null || value.isMissingNode() || value.isNull()) {
-            return fallback;
-        }
-        return value.asBoolean(fallback);
+                booleanValue(config, "removeSourceField", false));
     }
 
     @FunctionalInterface

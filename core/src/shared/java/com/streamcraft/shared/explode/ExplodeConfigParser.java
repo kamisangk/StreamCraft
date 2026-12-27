@@ -1,5 +1,8 @@
 package com.streamcraft.shared.explode;
 
+import static com.streamcraft.shared.transforms.TransformConfigValues.booleanValue;
+import static com.streamcraft.shared.transforms.TransformConfigValues.text;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import java.util.function.Function;
 
@@ -13,32 +16,17 @@ public final class ExplodeConfigParser {
     }
 
     public static ExplodeConfig parseValidated(JsonNode config, ValidationErrorFactory error) {
-        JsonNode safeConfig = config == null || config.isNull() || config.isMissingNode() ? null : config;
-        String sourceField = text(safeConfig, "sourceField", "");
+        String sourceField = text(config, "sourceField", "");
         if (sourceField.isBlank()) {
             throw error.apply(ValidationError.sourceFieldRequired());
         }
 
-        String targetField = text(safeConfig, "targetField", "");
+        String targetField = text(config, "targetField", "");
         if (targetField.isBlank()) {
             throw error.apply(ValidationError.targetFieldRequired());
         }
 
-        return new ExplodeConfig(sourceField, targetField, booleanValue(safeConfig, "keepEmpty", false));
-    }
-
-    private static String text(JsonNode config, String fieldName, String fallback) {
-        JsonNode value = config == null ? null : config.path(fieldName);
-        String text = value == null || value.isMissingNode() || value.isNull() ? fallback : value.asText(fallback);
-        return text == null ? "" : text.trim();
-    }
-
-    private static boolean booleanValue(JsonNode config, String fieldName, boolean fallback) {
-        JsonNode value = config == null ? null : config.path(fieldName);
-        if (value == null || value.isMissingNode() || value.isNull()) {
-            return fallback;
-        }
-        return value.asBoolean(fallback);
+        return new ExplodeConfig(sourceField, targetField, booleanValue(config, "keepEmpty", false));
     }
 
     @FunctionalInterface

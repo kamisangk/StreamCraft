@@ -1,13 +1,18 @@
 package com.streamcraft.shared.deduplication;
 
+import static com.streamcraft.shared.transforms.TransformConfigValues.enumValue;
+import static com.streamcraft.shared.transforms.TransformConfigValues.longValue;
+import static com.streamcraft.shared.transforms.TransformConfigValues.parseEnum;
+import static com.streamcraft.shared.transforms.TransformConfigValues.text;
+import static com.streamcraft.shared.transforms.TransformConfigValues.textArray;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.streamcraft.shared.deduplication.DeduplicateConfig.DuplicateStrategy;
 import com.streamcraft.shared.deduplication.DeduplicateConfig.KeepStrategy;
 import com.streamcraft.shared.deduplication.DeduplicateConfig.LateDataStrategy;
 import com.streamcraft.shared.deduplication.DeduplicateConfig.TimeMode;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 
 public final class DeduplicateConfigParser {
@@ -20,33 +25,28 @@ public final class DeduplicateConfigParser {
     }
 
     public static DeduplicateConfig parseValidated(JsonNode config, ValidationErrorFactory error) {
-        JsonNode safeConfig = config == null || config.isNull() || config.isMissingNode() ? null : config;
-        List<String> keyFields = textArray(safeConfig, "keyFields");
-        TimeMode timeMode = parseEnum(text(safeConfig, "timeMode", "PROCESSING_TIME"), TimeMode.class, "timeMode", error);
-        KeepStrategy keepStrategy = parseEnum(
-                text(safeConfig, "keepStrategy", timeMode == TimeMode.EVENT_TIME ? "EVENT_TIME_LATEST" : "FIRST"),
-                KeepStrategy.class,
-                "keepStrategy",
-                error);
-        DuplicateStrategy duplicateStrategy = parseEnum(
-                text(safeConfig, "duplicateStrategy", "DISCARD"),
-                DuplicateStrategy.class,
-                "duplicateStrategy",
-                error);
+        BiFunction<String, String, IllegalArgumentException> unsupported =
+                (name, value) -> error.apply(ValidationError.unsupportedValue(name, value));
+        Function<String, IllegalArgumentException> integerRequired =
+                name -> error.apply(ValidationError.integerRequired(name));
+        List<String> keyFields = textArray(config, "keyFields");
+        TimeMode timeMode = enumValue(config, "timeMode", TimeMode.PROCESSING_TIME, unsupported);
+        KeepStrategy keepStrategy = enumValue(config, "keepStrategy",
+                timeMode == TimeMode.EVENT_TIME ? KeepStrategy.EVENT_TIME_LATEST : KeepStrategy.FIRST, unsupported);
+        DuplicateStrategy duplicateStrategy = enumValue(config, "duplicateStrategy", DuplicateStrategy.DISCARD, unsupported);
 
         if (keyFields.isEmpty()) {
             throw error.apply(ValidationError.keyFieldsRequired());
         }
-        Long ttlSeconds = optionalLong(safeConfig, "ttlSeconds", error);
-        Long windowSeconds = optionalLong(safeConfig, "windowSeconds", error);
-        Long watermarkDelaySeconds = optionalLong(safeConfig, "watermarkDelaySeconds", error);
-        String eventTimeField = text(safeConfig, "eventTimeField", "");
-        String strategyField = safeConfig.hasNonNull("onLateData") ? "onLateData" : "lateDataStrategy";
-        String strategy = text(safeConfig, strategyField, "DISCARD");
+        Long ttlSeconds = optionalLong(config, "ttlSeconds", integerRequired);
+        Long windowSeconds = optionalLong(config, "windowSeconds", integerRequired);
+        Long watermarkDelaySeconds = optionalLong(config, "watermarkDelaySeconds", integerRequired);
+        String eventTimeField = text(config, "eventTimeField", "");
+        String strategyField = config.hasNonNull("onLateData") ? "onLateData" : "lateDataStrategy";
+        String strategy = text(config, strategyField, "DISCARD");
         LateDataStrategy lateDataStrategy = "DROP".equalsIgnoreCase(strategy)
-                ? LateDataStrategy.DISCARD : parseEnum(strategy, LateDataStrategy.class, strategyField, error);
-        long idleTimeoutSeconds = safeConfig.hasNonNull("idleTimeoutSeconds")
-                ? longValue(safeConfig, "idleTimeoutSeconds", error) : 0L;
+                ? LateDataStrategy.DISCARD : parseEnum(strategy, LateDataStrategy.class, strategyField, unsupported);
+        long idleTimeoutSeconds = longValue(config, "idleTimeoutSeconds", 0L, integerRequired);
         if (idleTimeoutSeconds < 0 || idleTimeoutSeconds > Long.MAX_VALUE / 1_000_000_000L) {
             throw error.apply(ValidationError.unsupportedValue("idleTimeoutSeconds", Long.toString(idleTimeoutSeconds)));
         }
@@ -102,67 +102,13 @@ public final class DeduplicateConfigParser {
                 idleTimeoutSeconds);
     }
 
-    private static List<String> textArray(JsonNode config, String fieldName) {
-        JsonNode value = config == null ? null : config.path(fieldName);
-        if (value == null || !value.isArray()) {
-            return List.of();
-        }
-        List<String> result = new ArrayList<>();
-        for (JsonNode item : value) {
-            String text = item.asText("").trim();
-            if (!text.isBlank()) {
-                result.add(text);
-            }
-        }
-        return result;
-    }
-
-    private static long longValue(JsonNode config, String fieldName, ValidationErrorFactory error) {
-        JsonNode value = config == null ? null : config.path(fieldName);
-        if (value == null || value.isMissingNode() || value.isNull()) {
-            throw error.apply(ValidationError.integerRequired(fieldName));
-        }
-        if (value.isTextual()) {
-            return parseLongText(value.asText(), fieldName, error);
-        }
-        if (!value.isIntegralNumber() || !value.canConvertToLong()) {
-            throw error.apply(ValidationError.integerRequired(fieldName));
-        }
-        return value.asLong();
-    }
-
-    private static Long optionalLong(JsonNode config, String fieldName, ValidationErrorFactory error) {
+    private static Long optionalLong(
+            JsonNode config, String fieldName, Function<String, IllegalArgumentException> integerRequired) {
         JsonNode value = config == null ? null : config.path(fieldName);
         if (value == null || value.isMissingNode() || value.isNull() || value.asText("").isBlank()) {
             return null;
         }
-        return longValue(config, fieldName, error);
-    }
-
-    private static long parseLongText(String value, String fieldName, ValidationErrorFactory error) {
-        try {
-            return Long.parseLong(value.trim());
-        } catch (Exception exception) {
-            throw error.apply(ValidationError.integerRequired(fieldName));
-        }
-    }
-
-    private static String text(JsonNode config, String fieldName, String fallback) {
-        JsonNode value = config == null ? null : config.path(fieldName);
-        String text = value == null || value.isMissingNode() || value.isNull() ? fallback : value.asText(fallback);
-        return text == null ? "" : text.trim();
-    }
-
-    private static <T extends Enum<T>> T parseEnum(
-            String value,
-            Class<T> enumType,
-            String fieldName,
-            ValidationErrorFactory error) {
-        try {
-            return Enum.valueOf(enumType, value.trim().toUpperCase(Locale.ROOT));
-        } catch (Exception exception) {
-            throw error.apply(ValidationError.unsupportedValue(fieldName, value));
-        }
+        return longValue(config, fieldName, 0L, integerRequired);
     }
 
     @FunctionalInterface

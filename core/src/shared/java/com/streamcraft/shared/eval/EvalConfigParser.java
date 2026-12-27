@@ -1,10 +1,13 @@
 package com.streamcraft.shared.eval;
 
+import static com.streamcraft.shared.transforms.TransformConfigValues.enumValue;
+import static com.streamcraft.shared.transforms.TransformConfigValues.text;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.streamcraft.shared.eval.EvalConfig.ErrorStrategy;
 import com.streamcraft.shared.eval.EvalConfig.OutputMode;
 import com.streamcraft.shared.expression.SafeExpressionSupport;
-import java.util.Locale;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 
 public final class EvalConfigParser {
@@ -17,9 +20,10 @@ public final class EvalConfigParser {
     }
 
     public static EvalConfig parseValidated(JsonNode config, ValidationErrorFactory error) {
-        JsonNode safeConfig = config == null || config.isNull() || config.isMissingNode() ? null : config;
-        String targetField = text(safeConfig, "targetField", "");
-        String expression = text(safeConfig, "expression", "");
+        BiFunction<String, String, IllegalArgumentException> unsupported =
+                (name, value) -> error.apply(ValidationError.unsupportedValue(name, value));
+        String targetField = text(config, "targetField", "");
+        String expression = text(config, "expression", "");
 
         if (targetField.isBlank()) {
             throw error.apply(ValidationError.targetFieldRequired());
@@ -32,29 +36,8 @@ public final class EvalConfigParser {
         return new EvalConfig(
                 targetField,
                 expression,
-                parseEnum(text(safeConfig, "outputMode", "OVERWRITE"), OutputMode.class, "outputMode", error),
-                parseEnum(text(safeConfig, "errorStrategy", "KEEP_ORIGINAL"),
-                        ErrorStrategy.class,
-                        "errorStrategy",
-                        error));
-    }
-
-    private static String text(JsonNode config, String fieldName, String fallback) {
-        JsonNode value = config == null ? null : config.path(fieldName);
-        String text = value == null || value.isMissingNode() || value.isNull() ? fallback : value.asText(fallback);
-        return text == null ? "" : text.trim();
-    }
-
-    private static <T extends Enum<T>> T parseEnum(
-            String value,
-            Class<T> enumType,
-            String fieldName,
-            ValidationErrorFactory error) {
-        try {
-            return Enum.valueOf(enumType, value.trim().toUpperCase(Locale.ROOT));
-        } catch (Exception exception) {
-            throw error.apply(ValidationError.unsupportedValue(fieldName, value));
-        }
+                enumValue(config, "outputMode", OutputMode.OVERWRITE, unsupported),
+                enumValue(config, "errorStrategy", ErrorStrategy.KEEP_ORIGINAL, unsupported));
     }
 
     @FunctionalInterface

@@ -1,5 +1,9 @@
 package com.streamcraft.shared.route;
 
+import static com.streamcraft.shared.transforms.TransformConfigValues.booleanValue;
+import static com.streamcraft.shared.transforms.TransformConfigValues.enumValue;
+import static com.streamcraft.shared.transforms.TransformConfigValues.text;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.streamcraft.shared.expression.SafeExpressionSupport;
 import com.streamcraft.shared.route.RouteConfig.MatchMode;
@@ -7,8 +11,8 @@ import com.streamcraft.shared.route.RouteConfig.RouteRule;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 
 public final class RouteConfigParser {
@@ -21,12 +25,13 @@ public final class RouteConfigParser {
     }
 
     public static RouteConfig parseValidated(JsonNode config, ValidationErrorFactory error) {
-        JsonNode safeConfig = config == null || config.isNull() || config.isMissingNode() ? null : config;
-        MatchMode matchMode = parseEnum(text(safeConfig, "matchMode", "FIRST_MATCH"), MatchMode.class, "matchMode", error);
-        boolean includeUnmatched = booleanValue(safeConfig, "includeUnmatched", true);
-        String unmatchedPort = text(safeConfig, "unmatchedPort", "unmatched");
+        BiFunction<String, String, IllegalArgumentException> unsupported =
+                (name, value) -> error.apply(ValidationError.unsupportedValue(name, value));
+        MatchMode matchMode = enumValue(config, "matchMode", MatchMode.FIRST_MATCH, unsupported);
+        boolean includeUnmatched = booleanValue(config, "includeUnmatched", true);
+        String unmatchedPort = text(config, "unmatchedPort", "unmatched");
         validatePortId(unmatchedPort, error);
-        List<RouteRule> routes = routes(safeConfig, error);
+        List<RouteRule> routes = routes(config, error);
         if (routes.isEmpty()) {
             throw error.apply(ValidationError.routesRequired());
         }
@@ -69,29 +74,6 @@ public final class RouteConfigParser {
     private static void validatePortId(String portId, ValidationErrorFactory error) {
         if (portId == null || !portId.matches("[A-Za-z0-9_-]+")) {
             throw error.apply(ValidationError.invalidPortId(portId));
-        }
-    }
-
-    private static boolean booleanValue(JsonNode config, String fieldName, boolean fallback) {
-        JsonNode value = config == null ? null : config.path(fieldName);
-        return value == null || value.isMissingNode() || value.isNull() ? fallback : value.asBoolean(fallback);
-    }
-
-    private static String text(JsonNode config, String fieldName, String fallback) {
-        JsonNode value = config == null ? null : config.path(fieldName);
-        String text = value == null || value.isMissingNode() || value.isNull() ? fallback : value.asText(fallback);
-        return text == null ? "" : text.trim();
-    }
-
-    private static <T extends Enum<T>> T parseEnum(
-            String value,
-            Class<T> enumType,
-            String fieldName,
-            ValidationErrorFactory error) {
-        try {
-            return Enum.valueOf(enumType, value.trim().toUpperCase(Locale.ROOT));
-        } catch (Exception exception) {
-            throw error.apply(ValidationError.unsupportedValue(fieldName, value));
         }
     }
 

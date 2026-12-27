@@ -1,5 +1,12 @@
 package com.streamcraft.shared.aggregation;
 
+import static com.streamcraft.shared.transforms.TransformConfigValues.enumValue;
+import static com.streamcraft.shared.transforms.TransformConfigValues.intValue;
+import static com.streamcraft.shared.transforms.TransformConfigValues.longValue;
+import static com.streamcraft.shared.transforms.TransformConfigValues.parseEnum;
+import static com.streamcraft.shared.transforms.TransformConfigValues.text;
+import static com.streamcraft.shared.transforms.TransformConfigValues.textArray;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.streamcraft.shared.aggregation.AggregateConfig.AggregationFunction;
 import com.streamcraft.shared.aggregation.AggregateConfig.AggregationSpec;
@@ -13,8 +20,8 @@ import com.streamcraft.shared.aggregation.AggregateConfig.WindowType;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 
 public final class AggregateConfigParser {
@@ -27,30 +34,27 @@ public final class AggregateConfigParser {
     }
 
     public static AggregateConfig parseValidated(JsonNode config, ValidationErrorFactory error) {
-        JsonNode safeConfig = config == null || config.isNull() || config.isMissingNode() ? null : config;
-        Mode mode = parseEnum(text(safeConfig, "mode", "GLOBAL"), Mode.class, "mode", error);
-        WindowType windowType = parseEnum(text(safeConfig, "windowType", "TUMBLING_TIME"), WindowType.class, "windowType", error);
-        TimeMode timeMode = parseEnum(text(safeConfig, "timeMode", "PROCESSING_TIME"), TimeMode.class, "timeMode", error);
-        TimeUnit timeUnit = parseEnum(text(safeConfig, "timeUnit", "SECONDS"), TimeUnit.class, "timeUnit", error);
-        List<String> groupBy = textArray(safeConfig, "groupBy");
-        long windowSize = longValue(safeConfig, "windowSize", 60, error);
-        long windowSlide = longValue(safeConfig, "windowSlide", 10, error);
-        long watermarkDelay = longValue(safeConfig, "watermarkDelay", 30, error);
-        long allowedLateness = longValue(safeConfig, "allowedLateness", 0, error);
-        int maxCollectSize = intValue(safeConfig, "maxCollectSize", 0, error);
-        String eventTimeField = text(safeConfig, "eventTimeField", "");
-        EventTimeUnit eventTimeUnit = parseEnum(text(safeConfig, "eventTimeUnit", "MILLISECONDS"),
-                EventTimeUnit.class,
-                "eventTimeUnit",
-                error);
-        OutputMode outputMode = parseEnum(text(safeConfig, "outputMode", "NESTED"),
-                OutputMode.class,
-                "outputMode",
-                error);
-        String windowStartField = text(safeConfig, "windowStartField", "windowStart");
-        String windowEndField = text(safeConfig, "windowEndField", "windowEnd");
-        long countWindowSize = longValue(safeConfig, "countWindowSize", 100, error);
-        List<AggregationSpec> aggregations = aggregations(safeConfig, error);
+        BiFunction<String, String, IllegalArgumentException> unsupported =
+                (name, value) -> error.apply(ValidationError.unsupportedValue(name, value));
+        Function<String, IllegalArgumentException> integerRequired =
+                name -> error.apply(ValidationError.integerRequired(name));
+        Mode mode = enumValue(config, "mode", Mode.GLOBAL, unsupported);
+        WindowType windowType = enumValue(config, "windowType", WindowType.TUMBLING_TIME, unsupported);
+        TimeMode timeMode = enumValue(config, "timeMode", TimeMode.PROCESSING_TIME, unsupported);
+        TimeUnit timeUnit = enumValue(config, "timeUnit", TimeUnit.SECONDS, unsupported);
+        List<String> groupBy = textArray(config, "groupBy");
+        long windowSize = longValue(config, "windowSize", 60, integerRequired);
+        long windowSlide = longValue(config, "windowSlide", 10, integerRequired);
+        long watermarkDelay = longValue(config, "watermarkDelay", 30, integerRequired);
+        long allowedLateness = longValue(config, "allowedLateness", 0, integerRequired);
+        int maxCollectSize = intValue(config, "maxCollectSize", 0, integerRequired);
+        String eventTimeField = text(config, "eventTimeField", "");
+        EventTimeUnit eventTimeUnit = enumValue(config, "eventTimeUnit", EventTimeUnit.MILLISECONDS, unsupported);
+        OutputMode outputMode = enumValue(config, "outputMode", OutputMode.NESTED, unsupported);
+        String windowStartField = text(config, "windowStartField", "windowStart");
+        String windowEndField = text(config, "windowEndField", "windowEnd");
+        long countWindowSize = longValue(config, "countWindowSize", 100, integerRequired);
+        List<AggregationSpec> aggregations = aggregations(config, unsupported, integerRequired);
 
         if (mode == Mode.GROUPED && groupBy.isEmpty()) {
             throw error.apply(ValidationError.groupByRequired());
@@ -129,7 +133,10 @@ public final class AggregateConfigParser {
                 aggregations);
     }
 
-    private static List<AggregationSpec> aggregations(JsonNode config, ValidationErrorFactory error) {
+    private static List<AggregationSpec> aggregations(
+            JsonNode config,
+            BiFunction<String, String, IllegalArgumentException> unsupported,
+            Function<String, IllegalArgumentException> integerRequired) {
         JsonNode aggregations = config == null ? null : config.path("aggregations");
         if (aggregations == null || !aggregations.isArray()) {
             return List.of();
@@ -137,83 +144,17 @@ public final class AggregateConfigParser {
 
         List<AggregationSpec> result = new ArrayList<>();
         for (JsonNode item : aggregations) {
-            AggregationFunction function = parseEnum(text(item, "function", ""), AggregationFunction.class, "function", error);
+            AggregationFunction function = parseEnum(
+                    text(item, "function", ""), AggregationFunction.class, "function", unsupported);
             result.add(new AggregationSpec(
                     function,
                     text(item, "field", ""),
                     text(item, "outputField", ""),
                     text(item, "sortField", ""),
-                    parseEnum(text(item, "sortDirection", "DESC"), SortDirection.class, "sortDirection", error),
-                    intValue(item, "limit", intValue(item, "topNSize", 10, error), error)));
+                    enumValue(item, "sortDirection", SortDirection.DESC, unsupported),
+                    intValue(item, "limit", intValue(item, "topNSize", 10, integerRequired), integerRequired)));
         }
         return result;
-    }
-
-    private static List<String> textArray(JsonNode config, String fieldName) {
-        JsonNode value = config == null ? null : config.path(fieldName);
-        if (value == null || !value.isArray()) {
-            return List.of();
-        }
-        List<String> result = new ArrayList<>();
-        for (JsonNode item : value) {
-            String text = item.asText("").trim();
-            if (!text.isBlank()) {
-                result.add(text);
-            }
-        }
-        return result;
-    }
-
-    private static long longValue(
-            JsonNode config,
-            String fieldName,
-            long fallback,
-            ValidationErrorFactory error) {
-        JsonNode value = config == null ? null : config.path(fieldName);
-        if (value == null || value.isMissingNode() || value.isNull()) {
-            return fallback;
-        }
-        if (value.isTextual()) {
-            return parseLongText(value.asText(), fieldName, error);
-        }
-        if (!value.isIntegralNumber() || !value.canConvertToLong()) {
-            throw error.apply(ValidationError.integerRequired(fieldName));
-        }
-        return value.asLong();
-    }
-
-    private static long parseLongText(String value, String fieldName, ValidationErrorFactory error) {
-        try {
-            return Long.parseLong(value.trim());
-        } catch (Exception exception) {
-            throw error.apply(ValidationError.integerRequired(fieldName));
-        }
-    }
-
-    private static int intValue(JsonNode config, String fieldName, int fallback, ValidationErrorFactory error) {
-        long value = longValue(config, fieldName, fallback, error);
-        if (value < Integer.MIN_VALUE || value > Integer.MAX_VALUE) {
-            throw error.apply(ValidationError.integerRequired(fieldName));
-        }
-        return (int) value;
-    }
-
-    private static String text(JsonNode config, String fieldName, String fallback) {
-        JsonNode value = config == null ? null : config.path(fieldName);
-        String text = value == null || value.isMissingNode() || value.isNull() ? fallback : value.asText(fallback);
-        return text == null ? "" : text.trim();
-    }
-
-    private static <T extends Enum<T>> T parseEnum(
-            String value,
-            Class<T> enumType,
-            String fieldName,
-            ValidationErrorFactory error) {
-        try {
-            return Enum.valueOf(enumType, value.trim().toUpperCase(Locale.ROOT));
-        } catch (Exception exception) {
-            throw error.apply(ValidationError.unsupportedValue(fieldName, value));
-        }
     }
 
     @FunctionalInterface
