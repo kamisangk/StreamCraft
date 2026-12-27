@@ -23,13 +23,8 @@ import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.apache.flink.api.common.functions.OpenContext;
-import org.apache.flink.api.common.state.CheckpointListener;
 import org.apache.flink.metrics.Counter;
-import org.apache.flink.runtime.state.FunctionInitializationContext;
-import org.apache.flink.runtime.state.FunctionSnapshotContext;
-import org.apache.flink.streaming.api.checkpoint.CheckpointedFunction;
 import org.apache.flink.streaming.api.datastream.DataStream;
-import org.apache.flink.streaming.api.functions.sink.legacy.RichSinkFunction;
 
 public class ElasticsearchSinkFactory {
 
@@ -47,101 +42,29 @@ public class ElasticsearchSinkFactory {
      * Writes finish before a checkpoint snapshot returns; aborted checkpoints
      * may expose writes that are replayed after recovery.
      */
-    static final class ElasticsearchSinkFunction extends RichSinkFunction<DataEntity>
-            implements CheckpointedFunction, CheckpointListener {
+    static final class ElasticsearchSinkFunction extends CheckpointedBatchSink {
 
         private static final long serialVersionUID = 1L;
         private static final Pattern INDEX_PLACEHOLDER = Pattern.compile("\\$\\{([A-Za-z_][A-Za-z0-9_.]*)}");
 
         private final ElasticsearchSinkConfig config;
-        private transient List<DataEntity> buffer;
         private transient HttpClient httpClient;
         private transient ObjectMapper objectMapper;
-        private transient long lastFlushAt;
-        private transient Counter recordsFlushed;
-        private transient Counter checkpointFlushes;
         private transient Counter writeRetries;
-        private transient Counter writeFailures;
 
         ElasticsearchSinkFunction(ElasticsearchSinkConfig config) {
+            super(config.maxBatchSize(), config.flushIntervalMillis());
             this.config = config;
         }
 
         @Override
-        public void open(OpenContext openContext) {
+        public void open(OpenContext openContext) throws Exception {
             httpClient = HttpClient.newBuilder()
                     .connectTimeout(Duration.ofSeconds(10))
                     .build();
             objectMapper = new ObjectMapper();
-            buffer = new ArrayList<>();
-            lastFlushAt = System.currentTimeMillis();
-            try {
-                recordsFlushed = getRuntimeContext().getMetricGroup().counter("records_flushed");
-                checkpointFlushes = getRuntimeContext().getMetricGroup().counter("checkpoint_flushes");
-                writeRetries = getRuntimeContext().getMetricGroup().counter("write_retries");
-                writeFailures = getRuntimeContext().getMetricGroup().counter("write_failures");
-            } catch (RuntimeException ignored) {
-                // Direct unit tests and local construction have no task metric group.
-            }
-        }
-
-        @Override
-        public void invoke(DataEntity value, Context context) throws Exception {
-            synchronized (this) {
-                buffer.add(value);
-                long now = System.currentTimeMillis();
-                if (buffer.size() >= config.maxBatchSize() || now - lastFlushAt >= config.flushIntervalMillis()) {
-                    flush();
-                }
-            }
-        }
-
-        @Override
-        public void close() throws Exception {
-            synchronized (this) {
-                if (buffer != null) {
-                    flush();
-                }
-            }
-        }
-
-        @Override
-        public void initializeState(FunctionInitializationContext context) {
-            // Snapshots flush durably; records after the snapshot are replayed upstream.
-        }
-
-        @Override
-        public synchronized void snapshotState(FunctionSnapshotContext context) throws Exception {
-            if (buffer == null) {
-                return;
-            }
-            flush();
-            increment(checkpointFlushes);
-        }
-
-        @Override
-        public synchronized void notifyCheckpointComplete(long checkpointId) {
-            // Durability is established before the snapshot is acknowledged.
-        }
-
-        synchronized int bufferedRecordCount() {
-            return buffer == null ? 0 : buffer.size();
-        }
-
-        private void flush() throws Exception {
-            if (buffer.isEmpty()) {
-                return;
-            }
-            List<DataEntity> records = List.copyOf(buffer);
-            try {
-                executeBulkWithRetry(records);
-            } catch (Exception exception) {
-                increment(writeFailures);
-                throw exception;
-            }
-            buffer.clear();
-            increment(recordsFlushed, records.size());
-            lastFlushAt = System.currentTimeMillis();
+            super.open(openContext);
+            writeRetries = counter("write_retries");
         }
 
         private String bulkBody(List<DataEntity> records) {
@@ -219,30 +142,28 @@ public class ElasticsearchSinkFactory {
             return String.join(config.keyDelimiter(), values);
         }
 
-        private void executeBulkWithRetry(List<DataEntity> records) throws Exception {
-            List<DataEntity> pending = List.copyOf(records);
-            int maxAttempts = config.maxRetryCount() + 1;
-            Exception lastFailure = null;
-            for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+        @Override
+        void writeBatch(List<DataEntity> pending) throws Exception {
+            for (int attempt = 0; ; attempt++) {
+                if (attempt > 0) {
+                    Thread.sleep(Math.min(1_000L * attempt, 5_000L));
+                    writeRetries.inc();
+                }
                 try {
-                    List<DataEntity> retryRecords = executeBulk(pending);
-                    if (retryRecords.isEmpty()) {
-                        return;
-                    }
-                    pending = retryRecords;
-                    lastFailure = new ElasticsearchBulkResponseException(
-                            "Elasticsearch Sink bulk response contains retryable item failures.");
+                    pending = executeBulk(pending);
                 } catch (Exception exception) {
-                    lastFailure = exception;
-                    if (attempt == maxAttempts || !isRetryable(exception)) {
+                    if (attempt >= config.maxRetryCount() || !isRetryable(exception)) {
                         throw exception;
                     }
+                    continue;
                 }
-                increment(writeRetries);
-                Thread.sleep(Math.min(1_000L * attempt, 5_000L));
-            }
-            if (lastFailure != null) {
-                throw lastFailure;
+                if (pending.isEmpty()) {
+                    return;
+                }
+                if (attempt >= config.maxRetryCount()) {
+                    throw new ElasticsearchBulkResponseException(
+                            "Elasticsearch Sink bulk response contains retryable item failures.");
+                }
             }
         }
 
@@ -327,18 +248,6 @@ public class ElasticsearchSinkFactory {
             return new ElasticsearchBulkResponseException(
                     "Elasticsearch Sink bulk response is invalid: " + detail,
                     cause);
-        }
-
-        private static void increment(Counter counter) {
-            if (counter != null) {
-                counter.inc();
-            }
-        }
-
-        private static void increment(Counter counter, int amount) {
-            if (counter != null) {
-                counter.inc(amount);
-            }
         }
 
         private static final class ElasticsearchBulkException extends IllegalStateException {

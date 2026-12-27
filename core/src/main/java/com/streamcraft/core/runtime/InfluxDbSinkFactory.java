@@ -13,7 +13,6 @@ import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -21,13 +20,8 @@ import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.apache.flink.api.common.functions.OpenContext;
-import org.apache.flink.api.common.state.CheckpointListener;
 import org.apache.flink.metrics.Counter;
-import org.apache.flink.runtime.state.FunctionInitializationContext;
-import org.apache.flink.runtime.state.FunctionSnapshotContext;
-import org.apache.flink.streaming.api.checkpoint.CheckpointedFunction;
 import org.apache.flink.streaming.api.datastream.DataStream;
-import org.apache.flink.streaming.api.functions.sink.legacy.RichSinkFunction;
 
 public class InfluxDbSinkFactory {
 
@@ -45,111 +39,32 @@ public class InfluxDbSinkFactory {
      * Writes finish before a checkpoint snapshot returns; aborted checkpoints
      * may expose writes that are replayed after recovery.
      */
-    static final class InfluxDbSinkFunction extends RichSinkFunction<DataEntity>
-            implements CheckpointedFunction, CheckpointListener {
+    static final class InfluxDbSinkFunction extends CheckpointedBatchSink {
 
         private static final long serialVersionUID = 1L;
         private static final Pattern MEASUREMENT_PLACEHOLDER = Pattern.compile("\\$\\{([A-Za-z_][A-Za-z0-9_]*)}");
 
         private final InfluxDbSinkConfig config;
-        private transient List<DataEntity> buffer;
         private transient HttpClient httpClient;
-        private transient long lastFlushAt;
-        private transient Counter recordsFlushed;
-        private transient Counter checkpointFlushes;
         private transient Counter writeRetries;
-        private transient Counter writeFailures;
 
         InfluxDbSinkFunction(InfluxDbSinkConfig config) {
+            super(config.batchSize(), config.flushIntervalMillis());
             this.config = config;
         }
 
         @Override
-        public void open(OpenContext openContext) {
+        public void open(OpenContext openContext) throws Exception {
             httpClient = HttpClient.newBuilder()
                     .connectTimeout(Duration.ofMillis(config.connectTimeoutMillis()))
                     .build();
-            buffer = new ArrayList<>();
-            lastFlushAt = System.currentTimeMillis();
-            try {
-                recordsFlushed = getRuntimeContext().getMetricGroup().counter("records_flushed");
-                checkpointFlushes = getRuntimeContext().getMetricGroup().counter("checkpoint_flushes");
-                writeRetries = getRuntimeContext().getMetricGroup().counter("write_retries");
-                writeFailures = getRuntimeContext().getMetricGroup().counter("write_failures");
-            } catch (RuntimeException ignored) {
-                // Direct unit tests and local construction have no task metric group.
-            }
+            super.open(openContext);
+            writeRetries = counter("write_retries");
         }
 
         @Override
-        public void invoke(DataEntity value, Context context) throws Exception {
-            synchronized (this) {
-                buffer.add(value);
-                long now = System.currentTimeMillis();
-                if (buffer.size() >= config.batchSize() || now - lastFlushAt >= config.flushIntervalMillis()) {
-                    flush();
-                }
-            }
-        }
-
-        @Override
-        public void close() throws Exception {
-            synchronized (this) {
-                if (buffer != null) {
-                    flush();
-                }
-            }
-        }
-
-        @Override
-        public void initializeState(FunctionInitializationContext context) {
-            // Snapshots flush durably; records after the snapshot are replayed upstream.
-        }
-
-        @Override
-        public synchronized void snapshotState(FunctionSnapshotContext context) throws Exception {
-            if (buffer == null) {
-                return;
-            }
-            flush();
-            increment(checkpointFlushes);
-        }
-
-        @Override
-        public synchronized void notifyCheckpointComplete(long checkpointId) {
-            // Durability is established before the snapshot is acknowledged.
-        }
-
-        synchronized int bufferedRecordCount() {
-            return buffer == null ? 0 : buffer.size();
-        }
-
-        private void flush() throws Exception {
-            if (buffer.isEmpty()) {
-                return;
-            }
-            List<DataEntity> records = List.copyOf(buffer);
-            try {
-                executeWriteWithRetry(lineProtocol(records));
-            } catch (Exception exception) {
-                increment(writeFailures);
-                throw exception;
-            }
-            buffer.clear();
-            increment(recordsFlushed, records.size());
-            lastFlushAt = System.currentTimeMillis();
-        }
-
-        private static void increment(Counter counter) {
-            if (counter != null) {
-                counter.inc();
-            }
-        }
-
-        private static void increment(Counter counter, int amount) {
-            if (counter != null) {
-                counter.inc(amount);
-            }
+        void writeBatch(List<DataEntity> records) throws Exception {
+            executeWriteWithRetry(lineProtocol(records));
         }
 
         private String lineProtocol(List<DataEntity> records) {
@@ -261,7 +176,7 @@ public class InfluxDbSinkFactory {
                     if (attempt == maxAttempts || !isRetryable(exception)) {
                         throw exception;
                     }
-                    increment(writeRetries);
+                    writeRetries.inc();
                     Thread.sleep(Math.min(config.retryBackoffMultiplierMillis() * attempt,
                             config.maxRetryBackoffMillis()));
                 }

@@ -12,19 +12,12 @@ import com.streamcraft.shared.jdbc.PostgresqlConnectorConfig;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.stream.Collectors;
 import org.apache.flink.api.common.functions.OpenContext;
-import org.apache.flink.api.common.state.CheckpointListener;
-import org.apache.flink.metrics.Counter;
-import org.apache.flink.runtime.state.FunctionInitializationContext;
-import org.apache.flink.runtime.state.FunctionSnapshotContext;
-import org.apache.flink.streaming.api.checkpoint.CheckpointedFunction;
 import org.apache.flink.streaming.api.datastream.DataStream;
-import org.apache.flink.streaming.api.functions.sink.legacy.RichSinkFunction;
 
 public class JdbcSinkFactory {
 
@@ -46,26 +39,21 @@ public class JdbcSinkFactory {
      * committed records because JDBC and Flink do not share a distributed
      * transaction.
      */
-    static final class JdbcSinkFunction extends RichSinkFunction<DataEntity>
-            implements CheckpointedFunction, CheckpointListener {
+    static final class JdbcSinkFunction extends CheckpointedBatchSink {
 
         private static final long serialVersionUID = 1L;
 
         private final JdbcSinkConfig config;
         private final PipelineOperator operator;
-        private transient List<DataEntity> buffer;
         private transient Connection connection;
         private transient ObjectMapper objectMapper;
-        private transient long lastFlushAt;
-        private transient Counter recordsFlushed;
-        private transient Counter checkpointFlushes;
-        private transient Counter writeFailures;
 
         JdbcSinkFunction(JdbcSinkConfig config, Connection connection) {
             this(config, connection, PipelineOperator.JDBC_SINK);
         }
 
         JdbcSinkFunction(JdbcSinkConfig config, Connection connection, PipelineOperator operator) {
+            super(config.batchSize(), config.flushIntervalMillis());
             this.config = config;
             this.connection = connection;
             this.operator = operator;
@@ -79,79 +67,18 @@ public class JdbcSinkFactory {
             }
             connection.setAutoCommit(false);
             objectMapper = new ObjectMapper();
-            buffer = new ArrayList<>();
-            lastFlushAt = System.currentTimeMillis();
-            try {
-                recordsFlushed = getRuntimeContext().getMetricGroup().counter("records_flushed");
-                checkpointFlushes = getRuntimeContext().getMetricGroup().counter("checkpoint_flushes");
-                writeFailures = getRuntimeContext().getMetricGroup().counter("write_failures");
-            } catch (RuntimeException ignored) {
-                // Direct unit tests and local construction have no task metric group.
+            super.open(openContext);
+        }
+
+        @Override
+        public synchronized void close() throws Exception {
+            try (Connection ignored = connection) {
+                super.close();
             }
         }
 
         @Override
-        public void invoke(DataEntity value, Context context) throws Exception {
-            synchronized (this) {
-                buffer.add(value);
-                long now = System.currentTimeMillis();
-                if (buffer.size() >= config.batchSize() || now - lastFlushAt >= config.flushIntervalMillis()) {
-                    flush();
-                }
-            }
-        }
-
-        @Override
-        public void close() throws Exception {
-            synchronized (this) {
-                try (Connection ignored = connection) {
-                    if (buffer != null) {
-                        flush();
-                    }
-                }
-            }
-        }
-
-        @Override
-        public void initializeState(FunctionInitializationContext context) {
-            // Snapshots flush durably; records after the snapshot are replayed upstream.
-        }
-
-        @Override
-        public synchronized void snapshotState(FunctionSnapshotContext context) throws Exception {
-            if (buffer == null) {
-                return;
-            }
-            flush();
-            increment(checkpointFlushes);
-        }
-
-        @Override
-        public synchronized void notifyCheckpointComplete(long checkpointId) {
-            // Durability is established before the snapshot is acknowledged.
-        }
-
-        synchronized int bufferedRecordCount() {
-            return buffer == null ? 0 : buffer.size();
-        }
-
-        private void flush() throws Exception {
-            if (buffer.isEmpty()) {
-                return;
-            }
-            List<DataEntity> records = List.copyOf(buffer);
-            try {
-                flushRecords(records);
-            } catch (Exception exception) {
-                increment(writeFailures);
-                throw exception;
-            }
-            buffer.clear();
-            increment(recordsFlushed, records.size());
-            lastFlushAt = System.currentTimeMillis();
-        }
-
-        private void flushRecords(List<DataEntity> records) throws Exception {
+        void writeBatch(List<DataEntity> records) throws Exception {
             try {
                 if (config.writeMode() == WriteMode.UPSERT && operator == PipelineOperator.JDBC_SINK) {
                     flushUpserts(records);
@@ -196,18 +123,6 @@ public class JdbcSinkFactory {
                         insertStatement.executeUpdate();
                     }
                 }
-            }
-        }
-
-        private static void increment(Counter counter) {
-            if (counter != null) {
-                counter.inc();
-            }
-        }
-
-        private static void increment(Counter counter, int amount) {
-            if (counter != null) {
-                counter.inc(amount);
             }
         }
 

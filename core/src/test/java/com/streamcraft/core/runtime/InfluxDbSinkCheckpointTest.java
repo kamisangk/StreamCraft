@@ -140,17 +140,28 @@ class InfluxDbSinkCheckpointTest {
 
     @Test
     void failedSnapshotCanRetryTheRetainedBatch() throws Exception {
-        try (TestServer server = new TestServer(503, 204)) {
-            InfluxDbSinkFactory.InfluxDbSinkFunction sink = sink(server, 0);
+        try (TestServer server = new TestServer(400, 429, 204)) {
+            InfluxDbSinkFactory.InfluxDbSinkFunction sink = sink(server, 1);
+            SinkTestMetrics metrics = new SinkTestMetrics(sink);
             sink.open(null);
             sink.invoke(entity(1L, "Ada"), null);
+            sink.invoke(entity(2L, "Grace"), null);
             assertThrows(IllegalStateException.class, () -> sink.snapshotState(context(10L)));
-            assertEquals(1, sink.bufferedRecordCount());
+            assertEquals(2, sink.bufferedRecordCount());
+            assertEquals(1, metrics.count("write_failures"));
+            assertEquals(0, metrics.count("records_flushed"));
+            assertEquals(0, metrics.count("checkpoint_flushes"));
 
             sink.snapshotState(context(11L));
-            assertEquals(2, server.requestCount());
+            sink.close();
+            assertEquals(3, server.requestCount());
             assertEquals(server.bodies().get(0), server.bodies().get(1));
+            assertEquals(server.bodies().get(0), server.bodies().get(2));
             assertEquals(0, sink.bufferedRecordCount());
+            assertEquals(1, metrics.count("write_failures"));
+            assertEquals(1, metrics.count("write_retries"));
+            assertEquals(2, metrics.count("records_flushed"));
+            assertEquals(1, metrics.count("checkpoint_flushes"));
         }
     }
 

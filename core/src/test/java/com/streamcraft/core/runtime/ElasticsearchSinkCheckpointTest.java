@@ -114,6 +114,22 @@ class ElasticsearchSinkCheckpointTest {
     }
 
     @Test
+    void exhaustedItemRetriesDoNotCountAnExtraAttempt() throws Exception {
+        try (TestServer server = new TestServer(items(429), items(503))) {
+            ElasticsearchSinkFactory.ElasticsearchSinkFunction sink = sink(server, 1);
+            SinkTestMetrics metrics = new SinkTestMetrics(sink);
+            sink.open(null);
+            sink.invoke(entity(1L, "Ada"), null);
+            assertThrows(IllegalStateException.class, () -> sink.snapshotState(context(11L)));
+
+            assertEquals(2, server.requestCount());
+            assertEquals(1, metrics.count("write_retries"));
+            assertEquals(1, metrics.count("write_failures"));
+            assertEquals(1, sink.bufferedRecordCount());
+        }
+    }
+
+    @Test
     void retriesTransientBulkRequest() throws Exception {
         try (TestServer server = new TestServer(
                 new ResponsePlan(503, null, "{\"error\":\"busy\"}"),
