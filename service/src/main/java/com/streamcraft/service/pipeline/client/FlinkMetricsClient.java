@@ -10,15 +10,20 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.springframework.web.client.RestTemplate;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.util.UriComponentsBuilder;
 
 public class FlinkMetricsClient {
+
+    private static final Pattern COLLECTOR = Pattern.compile("(?:^|[\\s,(])(?:input-|output-)?metrics-([^\\s,()]+)");
+    private static final Pattern COUNTER = Pattern.compile("(?:^|\\.)streamcraft\\.node\\.(.+)\\.(input|output)_records$");
 
     private final RestTemplate restTemplate;
     private final ObjectMapper objectMapper;
@@ -54,32 +59,17 @@ public class FlinkMetricsClient {
                 metrics.setDuration(System.currentTimeMillis() - startTime);
             }
 
-            JsonNode vertices = jobNode.path("vertices");
-            Map<String, String> vertexIdMap = new HashMap<>();
-
-            for (JsonNode vertex : vertices) {
-                String name = vertex.path("name").asText();
-                String vertexId = vertex.path("id").asText();
-
-                for (String nodeId : nodeIds) {
-                    if (name.contains("metrics-" + nodeId)) {
-                        vertexIdMap.put(nodeId, vertexId);
-                    }
-                }
+            Map<String, NodeCounters> counters = new HashMap<>();
+            for (String nodeId : nodeIds) {
+                counters.put(nodeId, new NodeCounters());
             }
-
+            String verticesUrl = flinkRestUrl + "/jobs/" + jobId + "/vertices/";
+            for (JsonNode vertex : jobNode.path("vertices")) {
+                readVertex(verticesUrl + vertex.path("id").asText() + "/metrics", vertex.path("name").asText(), counters);
+            }
             List<NodeMetrics> nodeMetricsList = new ArrayList<>();
             for (String nodeId : nodeIds) {
-                String vertexId = vertexIdMap.get(nodeId);
-                if (vertexId != null) {
-                    NodeMetrics nodeMetrics = getNodeMetrics(flinkRestUrl, jobId, vertexId, nodeId, nodeNames.get(nodeId));
-                    nodeMetricsList.add(nodeMetrics);
-                } else {
-                    nodeMetricsList.add(NodeMetrics.noData(
-                            nodeId,
-                            nodeNames.get(nodeId),
-                            "NODE_VERTEX_NOT_FOUND"));
-                }
+                nodeMetricsList.add(counters.get(nodeId).result(nodeId, nodeNames.get(nodeId)));
             }
 
             metrics.setNodeMetrics(nodeMetricsList);
@@ -125,89 +115,95 @@ public class FlinkMetricsClient {
         return objectMapper.readTree(jobResponse);
     }
 
-    private NodeMetrics getNodeMetrics(String flinkRestUrl, String jobId, String vertexId, String nodeId, String nodeName) {
+    private void readVertex(String url, String name, Map<String, NodeCounters> counters) {
+        // Collector names carry port suffixes. Only the metric ID gives the exact node ID.
+        Set<NodeCounters> owners = new HashSet<>();
+        Matcher collector = COLLECTOR.matcher(name);
+        while (collector.find()) {
+            String key = collector.group(1);
+            while (!counters.containsKey(key) && key.contains("-")) {
+                key = key.substring(0, key.lastIndexOf('-'));
+            }
+            NodeCounters owner = counters.get(key);
+            if (owner != null) {
+                owner.found = true;
+                owners.add(owner);
+            }
+        }
+        if (owners.isEmpty()) {
+            return;
+        }
+
+        Map<NodeCounters, List<String>> byNode = new HashMap<>();
+        Set<String> requested = new LinkedHashSet<>();
+        Map<String, JsonNode> values = new HashMap<>();
         try {
-            String metricsUrl = flinkRestUrl + "/jobs/" + jobId + "/vertices/" + vertexId + "/metrics";
-            String metricsResponse = restTemplate.getForObject(metricsUrl, String.class);
-            JsonNode metricsNode = objectMapper.readTree(metricsResponse);
-
-            List<String> inputMetricIds = new ArrayList<>();
-            List<String> outputMetricIds = new ArrayList<>();
-
-            for (JsonNode metric : metricsNode) {
+            for (JsonNode metric : objectMapper.readTree(restTemplate.getForObject(url, String.class))) {
                 String id = metric.path("id").asText();
-                if (id.contains("streamcraft.node." + nodeId + ".input_records")) {
-                    inputMetricIds.add(id);
-                } else if (id.contains("streamcraft.node." + nodeId + ".output_records")) {
-                    outputMetricIds.add(id);
+                Matcher counter = COUNTER.matcher(id);
+                if (!counter.find()) {
+                    continue;
+                }
+                NodeCounters owner = counters.get(counter.group(1));
+                if (owner != null && requested.add(id)) {
+                    owner.found = true;
+                    owners.add(owner);
+                    byNode.computeIfAbsent(owner, ignored -> new ArrayList<>()).add(id);
                 }
             }
-
-            if (inputMetricIds.isEmpty() && outputMetricIds.isEmpty()) {
-                return NodeMetrics.noData(nodeId, nodeName, "NODE_METRICS_NOT_EXPOSED");
+            if (requested.isEmpty()) {
+                return;
             }
-
-            List<String> requestedMetricIds = new ArrayList<>(inputMetricIds);
-            requestedMetricIds.addAll(outputMetricIds);
-            String metricValuesUrl = UriComponentsBuilder.fromHttpUrl(metricsUrl)
-                    .queryParam("get", String.join(",", requestedMetricIds))
-                    .build()
-                    .encode()
-                    .toUriString();
-            String metricValuesResponse = restTemplate.getForObject(metricValuesUrl, String.class);
-            JsonNode metricValuesNode = objectMapper.readTree(metricValuesResponse);
-
-            Long inputRecords = inputMetricIds.isEmpty()
-                    ? null
-                    : sumMetricValues(metricValuesNode, inputMetricIds);
-            Long outputRecords = outputMetricIds.isEmpty()
-                    ? null
-                    : sumMetricValues(metricValuesNode, outputMetricIds);
-
-            if (inputRecords == null || outputRecords == null) {
-                return NodeMetrics.partial(
-                        nodeId,
-                        nodeName,
-                        inputRecords,
-                        outputRecords,
-                        "NODE_METRICS_PARTIALLY_EXPOSED");
+            var uri = UriComponentsBuilder.fromHttpUrl(url)
+                    .queryParam("get", String.join(",", requested)).build().encode().toUri();
+            for (JsonNode metric : objectMapper.readTree(restTemplate.getForObject(uri, String.class))) {
+                values.put(metric.path("id").asText(), metric.path("value"));
             }
-
-            return new NodeMetrics(nodeId, nodeName, inputRecords, outputRecords);
         } catch (Exception exception) {
-            return NodeMetrics.unavailable(nodeId, nodeName, "NODE_METRICS_QUERY_FAILED");
+            owners.forEach(owner -> owner.failed = true);
+            return;
         }
+        byNode.forEach((owner, ids) -> owner.addVertex(ids, values));
     }
 
-    private long sumMetricValues(JsonNode metricValuesNode, List<String> metricIds) {
-        Set<String> targetIds = new HashSet<>(metricIds);
-        Set<String> foundIds = new HashSet<>();
-        long total = 0L;
-        for (JsonNode metric : metricValuesNode) {
-            String id = metric.path("id").asText();
-            if (targetIds.contains(id)) {
-                total += parseMetricValue(metric.path("value"));
-                foundIds.add(id);
+    private static final class NodeCounters {
+        private boolean found;
+        private boolean failed;
+        private Long input;
+        private Long output;
+
+        private void addVertex(List<String> ids, Map<String, JsonNode> values) {
+            Long nextInput = input;
+            Long nextOutput = output;
+            try {
+                for (String id : ids) {
+                    JsonNode value = values.get(id);
+                    long count = Long.parseLong(value == null ? null : value.asText());
+                    if (id.endsWith(".input_records")) {
+                        nextInput = Math.addExact(nextInput == null ? 0L : nextInput, count);
+                    } else {
+                        nextOutput = Math.addExact(nextOutput == null ? 0L : nextOutput, count);
+                    }
+                }
+                input = nextInput;
+                output = nextOutput;
+            } catch (NumberFormatException | ArithmeticException exception) {
+                failed = true;
             }
         }
-        if (foundIds.size() != targetIds.size()) {
-            throw new IllegalStateException("Metric value response did not contain every requested metric.");
-        }
-        return total;
-    }
 
-    private long parseMetricValue(JsonNode valueNode) {
-        if (valueNode == null || valueNode.isMissingNode() || valueNode.isNull()) {
-            throw new IllegalStateException("Metric value is missing.");
-        }
-        String rawValue = valueNode.asText();
-        if (rawValue == null || rawValue.isBlank()) {
-            throw new IllegalStateException("Metric value is blank.");
-        }
-        try {
-            return Long.parseLong(rawValue);
-        } catch (NumberFormatException exception) {
-            throw new IllegalStateException("Metric value is not a whole number.", exception);
+        private NodeMetrics result(String id, String name) {
+            if (input == null && output == null) {
+                if (failed) {
+                    return NodeMetrics.unavailable(id, name, "NODE_METRICS_QUERY_FAILED");
+                }
+                return NodeMetrics.noData(id, name, found ? "NODE_METRICS_NOT_EXPOSED" : "NODE_VERTEX_NOT_FOUND");
+            }
+            if (failed || input == null || output == null) {
+                return NodeMetrics.partial(id, name, input, output,
+                        failed ? "NODE_METRICS_QUERY_FAILED" : "NODE_METRICS_PARTIALLY_EXPOSED");
+            }
+            return new NodeMetrics(id, name, input, output);
         }
     }
 
