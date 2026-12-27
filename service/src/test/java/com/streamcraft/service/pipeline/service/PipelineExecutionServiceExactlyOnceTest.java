@@ -3,15 +3,15 @@ package com.streamcraft.service.pipeline.service;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.streamcraft.service.config.PipelineDeploymentProperties;
 import com.streamcraft.service.config.PipelineRuntimeProperties;
 import com.streamcraft.service.config.UiMessageService;
@@ -39,10 +39,19 @@ import org.mockito.ArgumentCaptor;
 class PipelineExecutionServiceExactlyOnceTest {
 
     private static final Long PIPELINE_ID = 42L;
-    private static final String DEFINITION = "{\"pipelineId\":\"pipeline-stable\",\"nodes\":[],\"edges\":[]}";
+    private static final String DEFINITION = """
+            {"pipelineId":"pipeline-stable","nodes":[
+              {"id":"in","type":"SOURCE","operator":"MYSQL_SOURCE","config":{
+                "url":"jdbc:mysql://localhost:3306/shop","tablePath":"shop.orders","sampleData":["{}"]}},
+              {"id":"out","type":"SINK","operator":"KAFKA_SINK","config":{
+                "bootstrapServers":"localhost:9092","topic":"out","format":"JSON","authType":"NONE",
+                "deliveryGuarantee":"EXACTLY_ONCE"}}
+            ],"edges":[{"id":"edge","sourceNodeId":"in","sourcePortId":"records",
+                "targetNodeId":"out","targetPortId":"records"}]}
+            """;
 
+    private final ObjectMapper mapper = spy(new ObjectMapper());
     private PipelineRepository repository;
-    private PipelineDefinitionService definitionService;
     private PipelineRuntimeStateSupport runtimeStateSupport;
     private FlinkJobGateway flinkJobGateway;
     private PipelineRunClaimService claimService;
@@ -52,7 +61,8 @@ class PipelineExecutionServiceExactlyOnceTest {
     @BeforeEach
     void setUp() {
         repository = mock(PipelineRepository.class);
-        definitionService = mock(PipelineDefinitionService.class);
+        PipelineDefinitionService definitionService = new PipelineDefinitionService(repository, mapper,
+                new PipelineDefinitionValidator(mapper), new PipelineDefinitionNormalizer(mapper));
         runtimeStateSupport = mock(PipelineRuntimeStateSupport.class);
         flinkJobGateway = mock(FlinkJobGateway.class);
         claimService = mock(PipelineRunClaimService.class);
@@ -60,11 +70,8 @@ class PipelineExecutionServiceExactlyOnceTest {
         runtimeTarget.setJobManagerUrl("http://flink:8081");
 
         when(repository.findById(PIPELINE_ID)).thenReturn(Optional.of(storedPipeline()));
-        when(definitionService.containsExactlyOnceKafkaSink(DEFINITION)).thenReturn(true);
-        when(definitionService.requirePipelineId(DEFINITION)).thenReturn("pipeline-stable");
         when(runtimeStateSupport.requireRuntimeTarget()).thenReturn(runtimeTarget);
         when(repository.save(any(Pipeline.class))).thenAnswer(invocation -> invocation.getArgument(0));
-        doNothing().when(definitionService).validateForRun(DEFINITION);
 
         service = new PipelineExecutionService(
                 repository,
@@ -78,7 +85,7 @@ class PipelineExecutionServiceExactlyOnceTest {
     }
 
     @Test
-    void submitsExactlyOnceWithStableNamespaceAndClaimedJobId() {
+    void submitsExactlyOnceWithStableNamespaceAndClaimedJobId() throws Exception {
         PipelineRunClaim claim = claim(7L, 0L, PipelineRunClaimStatus.SUBMITTING);
         when(claimService.claim(eq(PIPELINE_ID), anyString(), anyString())).thenReturn(claim);
         when(flinkJobGateway.submit(any(SubmitFlinkJobRequest.class))).thenAnswer(invocation -> {
@@ -95,6 +102,33 @@ class PipelineExecutionServiceExactlyOnceTest {
         assertEquals(request.jobId(), result.getLastJobId());
         assertEquals(PipelineRunStatus.RUNNING, result.getLastRunStatus());
         verify(claimService).markSubmitted(claim);
+        verify(mapper).readTree(DEFINITION);
+    }
+
+    @Test
+    void ordinarySubmissionParsesOnceAndStoresTheGatewayJobId() throws Exception {
+        Pipeline pipeline = storedPipeline();
+        String definition = DEFINITION.replace("EXACTLY_ONCE", "AT_LEAST_ONCE");
+        pipeline.setDefinitionJson(definition);
+        when(repository.findById(PIPELINE_ID)).thenReturn(Optional.of(pipeline));
+        when(flinkJobGateway.submit(any())).thenReturn(new SubmitFlinkJobResponse("job-new", "accepted"));
+
+        Pipeline result = service.run(PIPELINE_ID, null);
+
+        assertEquals("job-new", result.getLastJobId());
+        assertEquals(PipelineRunStatus.RUNNING, result.getLastRunStatus());
+        verify(claimService, never()).claim(any(), anyString(), anyString());
+        verify(mapper).readTree(definition);
+    }
+
+    @Test
+    void missingPipelineIdRejectsExactlyOnceBeforeAcquiringAClaim() {
+        Pipeline pipeline = storedPipeline();
+        pipeline.setDefinitionJson(DEFINITION.replace("pipeline-stable", " "));
+        when(repository.findById(PIPELINE_ID)).thenReturn(Optional.of(pipeline));
+        assertThrows(IllegalArgumentException.class, () -> service.run(PIPELINE_ID, null));
+        verify(claimService, never()).claim(any(), anyString(), anyString());
+        verify(flinkJobGateway, never()).submit(any());
     }
 
     @Test
@@ -237,7 +271,7 @@ class PipelineExecutionServiceExactlyOnceTest {
         FlinkMetricsClient metrics = mock(FlinkMetricsClient.class);
         when(metrics.getJobStatus(runtimeTarget.getJobManagerUrl(), "job-old"))
                 .thenReturn(PipelineRunStatus.STOPPED);
-        PipelineRuntimeStateSupport support = new PipelineRuntimeStateSupport(definitionService, null, metrics);
+        PipelineRuntimeStateSupport support = new PipelineRuntimeStateSupport(null, null, metrics);
         assertEquals(PipelineRunStatus.STOPPED, support.resolveRuntimeStatus(pipeline, runtimeTarget));
     }
 

@@ -44,93 +44,61 @@ public class PipelineDefinitionValidator {
         validateSaveTransformConfigs(nodeById);
         List<RuntimePipelineValidationSupport.RuntimeEdgeDescriptor> runtimeEdges = toRuntimeEdges(edges);
         Map<String, RuntimePipelineValidationSupport.RuntimeNodeDescriptor> runtimeNodeById = toRuntimeNodes(nodeById);
-        validateEdges(runtimeEdges, nodeById.keySet(), runtimeNodeById, true);
+        validateEdges(runtimeEdges, nodeById.keySet(), runtimeNodeById);
         RuntimePipelineValidationSupport.ensureRequiredInputPorts(runtimeNodeById, runtimeEdges);
     }
 
-    public void validateForRun(String definitionJson) {
-        JsonNode root = parse(definitionJson);
-        ArrayNode nodes = requiredArray(root, "nodes");
-        ArrayNode edges = requiredArray(root, "edges");
-
-        if (nodes.isEmpty()) {
-            throw fail("pipeline.validation.sourceSink.execution");
-        }
-
-        Map<String, JsonNode> nodeById = indexNodes(nodes);
-        List<RuntimePipelineValidationSupport.RuntimeEdgeDescriptor> runtimeEdges = toRuntimeEdges(edges);
-        Map<String, RuntimePipelineValidationSupport.RuntimeNodeDescriptor> runtimeNodeById =
-                toRuntimeNodes(nodeById);
-        List<String> sourceNodeIds = new ArrayList<>();
-        Set<String> sinkNodeIds = new HashSet<>();
-        for (RuntimePipelineValidationSupport.RuntimeNodeDescriptor node : runtimeNodeById.values()) {
-            validateRuntimeNode(node, nodeById.get(node.id()).path("config"));
-            String nodeType = node.type();
-            if (SOURCE_TYPE.equals(nodeType)) {
-                sourceNodeIds.add(node.id());
-                validateSource(node, nodeById.get(node.id()), false);
-            }
-            if (SINK_TYPE.equals(nodeType)) {
-                sinkNodeIds.add(node.id());
-                validateSink(node, nodeById.get(node.id()), false);
-            }
-        }
-
-        if (sourceNodeIds.isEmpty() || sinkNodeIds.isEmpty()) {
-            throw fail("pipeline.validation.sourceSink.execution");
-        }
-        validateEdges(runtimeEdges, nodeById.keySet(), runtimeNodeById, true);
-        RuntimePipelineValidationSupport.ensureRequiredInputPorts(runtimeNodeById, runtimeEdges);
-        RuntimePipelineValidationSupport.ensureAcyclic(nodeById.keySet(), runtimeEdges);
-        RuntimePipelineValidationSupport.ensureExecutablePaths(
-                new HashSet<>(sourceNodeIds),
-                sinkNodeIds,
-                nodeById.keySet(),
-                runtimeEdges);
-        RuntimePipelineValidationSupport.ensureNoOutgoingEdgesFromSinks(sinkNodeIds, runtimeEdges);
+    /** Returns whether this run requires an exclusive Kafka submission claim. */
+    public boolean validateForRun(String definitionJson) {
+        return validateExecution(parse(definitionJson), false);
     }
 
     public void validateForPreview(String definitionJson) {
-        JsonNode root = parse(definitionJson);
+        validateExecution(parse(definitionJson), true);
+    }
+
+    private boolean validateExecution(JsonNode root, boolean preview) {
         ArrayNode nodes = requiredArray(root, "nodes");
         ArrayNode edges = requiredArray(root, "edges");
-
+        String missingEndpoints = preview
+                ? "pipeline.validation.sourceSink.preview" : "pipeline.validation.sourceSink.execution";
         if (nodes.isEmpty()) {
-            throw fail("pipeline.validation.sourceSink.preview");
+            throw fail(missingEndpoints);
         }
 
         Map<String, JsonNode> nodeById = indexNodes(nodes);
-        List<RuntimePipelineValidationSupport.RuntimeEdgeDescriptor> runtimeEdges = toRuntimeEdges(edges);
-        Map<String, RuntimePipelineValidationSupport.RuntimeNodeDescriptor> runtimeNodeById =
-                toRuntimeNodes(nodeById);
-        List<String> sourceNodeIds = new ArrayList<>();
+        var runtimeEdges = toRuntimeEdges(edges);
+        var runtimeNodeById = toRuntimeNodes(nodeById);
+        Set<String> sourceNodeIds = new HashSet<>();
         Set<String> sinkNodeIds = new HashSet<>();
-        for (RuntimePipelineValidationSupport.RuntimeNodeDescriptor node : runtimeNodeById.values()) {
-            validateRuntimeNode(node, nodeById.get(node.id()).path("config"));
-            String nodeType = node.type();
-            if (SOURCE_TYPE.equals(nodeType)) {
+        boolean requiresClaim = false;
+        for (var node : runtimeNodeById.values()) {
+            validateRuntimeNode(node, node.config());
+            if (SOURCE_TYPE.equals(node.type())) {
                 sourceNodeIds.add(node.id());
-                validateSource(node, nodeById.get(node.id()), true);
-            }
-            if (SINK_TYPE.equals(nodeType)) {
+                validateSource(node, preview);
+            } else if (SINK_TYPE.equals(node.type())) {
                 sinkNodeIds.add(node.id());
-                validateSink(node, nodeById.get(node.id()), true);
+                validateSink(node, preview);
+                if (!preview && "KAFKA_SINK".equals(node.operator())
+                        && "EXACTLY_ONCE".equalsIgnoreCase(node.config().path("deliveryGuarantee").asText())) {
+                    requiresClaim = true;
+                }
             }
         }
-
         if (sourceNodeIds.isEmpty() || sinkNodeIds.isEmpty()) {
-            throw fail("pipeline.validation.sourceSink.preview");
+            throw fail(missingEndpoints);
         }
-
-        validateEdges(runtimeEdges, nodeById.keySet(), runtimeNodeById, true);
+        validateEdges(runtimeEdges, nodeById.keySet(), runtimeNodeById);
         RuntimePipelineValidationSupport.ensureRequiredInputPorts(runtimeNodeById, runtimeEdges);
         RuntimePipelineValidationSupport.ensureAcyclic(nodeById.keySet(), runtimeEdges);
         RuntimePipelineValidationSupport.ensureExecutablePaths(
-                new HashSet<>(sourceNodeIds),
-                sinkNodeIds,
-                nodeById.keySet(),
-                runtimeEdges);
+                sourceNodeIds, sinkNodeIds, nodeById.keySet(), runtimeEdges);
         RuntimePipelineValidationSupport.ensureNoOutgoingEdgesFromSinks(sinkNodeIds, runtimeEdges);
+        if (requiresClaim && root.path("pipelineId").asText("").isBlank()) {
+            throw fail("pipeline.validation.pipelineId.required");
+        }
+        return requiresClaim;
     }
 
     private JsonNode parse(String definitionJson) {
@@ -236,28 +204,26 @@ public class PipelineDefinitionValidator {
 
     private void validateSource(
             RuntimePipelineValidationSupport.RuntimeNodeDescriptor runtimeNode,
-            JsonNode node,
             boolean preview) {
         if (preview) {
             PipelineNodeConfigValidationSupport.validatePreviewSource(
-                    node.path("config"), objectMapper, this::toValidationException);
+                    runtimeNode.config(), objectMapper, this::toValidationException);
             return;
         }
         PipelineNodeConfigValidationSupport.validateSourceConfig(
-                runtimeNode.operator(), node.path("config"), this::toValidationException);
+                runtimeNode.operator(), runtimeNode.config(), this::toValidationException);
     }
 
     private void validateSink(
             RuntimePipelineValidationSupport.RuntimeNodeDescriptor runtimeNode,
-            JsonNode node,
             boolean preview) {
         if (preview) {
             PipelineNodeConfigValidationSupport.validatePreviewSink(
-                    runtimeNode.operator(), node.path("config"), this::toValidationException);
+                    runtimeNode.operator(), runtimeNode.config(), this::toValidationException);
             return;
         }
         PipelineNodeConfigValidationSupport.validateSinkConfig(
-                runtimeNode.operator(), node.path("config"), this::toValidationException);
+                runtimeNode.operator(), runtimeNode.config(), this::toValidationException);
     }
 
     private IllegalArgumentException toValidationException(
@@ -279,14 +245,11 @@ public class PipelineDefinitionValidator {
     private void validateEdges(
             List<RuntimePipelineValidationSupport.RuntimeEdgeDescriptor> edges,
             Set<String> nodeIds,
-            Map<String, RuntimePipelineValidationSupport.RuntimeNodeDescriptor> runtimeNodeById,
-            boolean enforceRuntimePorts) {
+            Map<String, RuntimePipelineValidationSupport.RuntimeNodeDescriptor> runtimeNodeById) {
         for (RuntimePipelineValidationSupport.RuntimeEdgeDescriptor edge : edges) {
             RuntimePipelineValidationSupport.validateEdgeEndpoints(edge, nodeIds);
-            if (enforceRuntimePorts) {
-                RuntimePipelineValidationSupport.validateRuntimePorts(
-                        edge, runtimeNodeById.get(edge.sourceNodeId()), runtimeNodeById.get(edge.targetNodeId()));
-            }
+            RuntimePipelineValidationSupport.validateRuntimePorts(
+                    edge, runtimeNodeById.get(edge.sourceNodeId()), runtimeNodeById.get(edge.targetNodeId()));
         }
     }
 

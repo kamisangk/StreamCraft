@@ -110,22 +110,16 @@ public class PipelineExecutionService {
 
     public Pipeline run(Long id, RunPipelineRequest request) {
         Pipeline pipeline = getStored(id);
-        definitionService.validateForRun(pipeline.getDefinitionJson());
+        boolean requiresClaim = definitionService.validateForRun(pipeline.getDefinitionJson());
         FlinkRuntimeTarget runtimeTarget = runtimeStateSupport.requireRuntimeTarget();
-
-        if (!definitionService.containsExactlyOnceKafkaSink(pipeline.getDefinitionJson())) {
-            return submitWithoutClaim(pipeline, id, request, runtimeTarget);
+        if (!requiresClaim) {
+            return saveSubmission(pipeline, flinkJobGateway.submit(
+                    buildSubmitRequest(id, request, runtimeTarget, null, null)));
         }
 
-        definitionService.requirePipelineId(pipeline.getDefinitionJson());
         String deploymentNamespace = requireDeploymentNamespace();
         String jobId = generateJobId();
-        String ownerToken = UUID.randomUUID().toString();
-        PipelineRunClaim claim = claimOrReconcile(
-                id,
-                jobId,
-                ownerToken,
-                runtimeTarget);
+        PipelineRunClaim claim = claimOrReconcile(id, jobId, UUID.randomUUID().toString(), runtimeTarget);
         boolean accepted = false;
         try {
             SubmitFlinkJobResponse response = flinkJobGateway.submit(
@@ -133,26 +127,14 @@ public class PipelineExecutionService {
             requireMatchingSubmission(response, jobId);
             accepted = true;
             claimService.markSubmitted(claim);
-
-            pipeline.setLastRunStatus(PipelineRunStatus.RUNNING);
-            pipeline.setLastRunMessage(response.message());
-            pipeline.setLastJobId(response.jobId());
-            pipeline.setLastSubmittedAt(Instant.now());
-            return repository.save(pipeline);
+            return saveSubmission(pipeline, response);
         } catch (RuntimeException exception) {
             compensateClaimFailure(claim, accepted, exception);
             throw exception;
         }
     }
 
-    private Pipeline submitWithoutClaim(
-            Pipeline pipeline,
-            Long id,
-            RunPipelineRequest request,
-            FlinkRuntimeTarget runtimeTarget) {
-        SubmitFlinkJobResponse response = flinkJobGateway.submit(
-                buildSubmitRequest(id, request, runtimeTarget, null, null));
-
+    private Pipeline saveSubmission(Pipeline pipeline, SubmitFlinkJobResponse response) {
         pipeline.setLastRunStatus(PipelineRunStatus.RUNNING);
         pipeline.setLastRunMessage(response.message());
         pipeline.setLastJobId(response.jobId());
