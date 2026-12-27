@@ -59,6 +59,7 @@ public class HdfsFileSinkFactory {
         private transient Charset charset;
         private transient DateTimeFormatter filenameTimeFormatter;
         private transient Map<String, WriterState> writersByPartition;
+        private transient List<StagedFile> stagedFiles;
         private transient Map<HdfsFileSinkTransaction, HdfsFileSinkCommittable> pendingTransactions;
         private transient HdfsFileSinkStateSerializer stateSerializer;
         private transient ListState<byte[]> checkpointState;
@@ -101,6 +102,7 @@ public class HdfsFileSinkFactory {
             filenameTimeFormatter = DateTimeFormatter.ofPattern(config.filenameTimeFormat())
                     .withZone(ZoneId.systemDefault());
             writersByPartition = new HashMap<>();
+            stagedFiles = new ArrayList<>();
             if (pendingTransactions == null) {
                 pendingTransactions = new HashMap<>();
             }
@@ -126,18 +128,23 @@ public class HdfsFileSinkFactory {
             if (finished) {
                 throw new IllegalStateException("HDFS sink has already finished.");
             }
-            WriterState writerState = writerFor(value);
+            String partition = resolvePartitionPath(value.fields());
+            WriterState writerState = writerFor(partition);
             List<String> columns = writableColumns(value.fields());
             if (config.fileFormatType() == com.streamcraft.shared.file.HdfsFileFormatType.CSV
-                    && config.csvUseHeaderLine() && !writerState.headerWritten) {
+                    && config.csvUseHeaderLine() && writerState.rows == 0) {
                 writerState.writer.write(String.join(config.fieldDelimiter(), columns));
                 writerState.writer.write(config.rowDelimiter());
-                writerState.headerWritten = true;
             }
             writerState.writer.write(HdfsFileRuntimeSupport.formatRecord(
                     config.fileFormatType(), value.fields(), columns,
                     config.fieldDelimiter(), objectMapper));
             writerState.writer.write(config.rowDelimiter());
+            writerState.rows++;
+            if (writerState.shouldRoll(config)) {
+                writerState.writer.close();
+                writersByPartition.remove(partition);
+            }
             pendingRows++;
             if (pendingRows >= config.batchSize()) {
                 flushAll();
@@ -213,23 +220,23 @@ public class HdfsFileSinkFactory {
             closeWriters();
             HdfsFileSinkTransaction prepared = new HdfsFileSinkTransaction(jobId, subtaskId, checkpointId);
             List<HdfsFileSinkCommittable.FileCommit> files = new ArrayList<>();
-            for (WriterState writerState : writersByPartition.values()) {
-                Path source = new Path(writerState.temporaryPath);
-                Path target = new Path(prepared.directory(transactionRoot), writerState.relativePath);
+            for (StagedFile file : stagedFiles) {
+                Path source = file.temporaryPath();
+                Path target = new Path(prepared.directory(transactionRoot), file.relativePath());
                 FileSystem fileSystem = source.getFileSystem();
                 Path targetParent = target.getParent();
                 if (targetParent != null) {
                     fileSystem.mkdirs(targetParent);
                 }
                 if (fileSystem.exists(source)) {
-                    if (!fileSystem.rename(source, target) && !fileSystem.exists(target)) {
+                    if (fileSystem.exists(target) || !fileSystem.rename(source, target)) {
                         throw new IOException("HDFS sink prepare rename failed: " + source + " -> " + target);
                     }
                 } else if (!fileSystem.exists(target)) {
                     throw new IOException("HDFS sink prepared file is missing: " + source);
                 }
                 files.add(new HdfsFileSinkCommittable.FileCommit(
-                        prepared, target.toString(), writerState.finalPath, writerState.partition));
+                        prepared, target.toString(), file.finalPath(), file.partition()));
             }
             if (!files.isEmpty()) {
                 pendingTransactions.put(prepared, new HdfsFileSinkCommittable(prepared, files));
@@ -238,6 +245,7 @@ public class HdfsFileSinkFactory {
             activeDirectory = newActiveDirectory();
             nextTransactionCheckpoint = checkpointId == Long.MAX_VALUE ? Long.MAX_VALUE : checkpointId + 1;
             writersByPartition.clear();
+            stagedFiles.clear();
             pendingRows = 0;
         }
 
@@ -256,8 +264,7 @@ public class HdfsFileSinkFactory {
             }
         }
 
-        private WriterState writerFor(DataEntity value) throws Exception {
-            String partitionPath = resolvePartitionPath(value.fields());
+        private WriterState writerFor(String partitionPath) throws IOException {
             WriterState existing = writersByPartition.get(partitionPath);
             if (existing != null) {
                 return existing;
@@ -278,10 +285,10 @@ public class HdfsFileSinkFactory {
                 finalDirectory = new Path(finalDirectory, partitionPath);
             }
             Path finalFile = new Path(finalDirectory, fileName);
-            FSDataOutputStream output = fileSystem.create(temporaryFile, FileSystem.WriteMode.OVERWRITE);
-            BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(output, charset));
-            WriterState writerState = new WriterState(
-                    writer, relativePath, temporaryFile.toString(), finalFile.toString(), partitionPath);
+            FSDataOutputStream output = fileSystem.create(temporaryFile, FileSystem.WriteMode.NO_OVERWRITE);
+            WriterState writerState = new WriterState(output, charset);
+            // Keep only path metadata for rolled files until the checkpoint seals the entire transaction.
+            stagedFiles.add(new StagedFile(relativePath, temporaryFile, finalFile.toString(), partitionPath));
             writersByPartition.put(partitionPath, writerState);
             return writerState;
         }
@@ -329,7 +336,11 @@ public class HdfsFileSinkFactory {
                     Object value = fields.get(field);
                     expression = expression.replace("${" + field + "}", value == null ? "null" : String.valueOf(value));
                 }
-                return HdfsFileRuntimeSupport.normalizeFileName(expression);
+                String partition = HdfsFileRuntimeSupport.normalizeFileName(expression);
+                if (partition.equals(".") || partition.equals("..")) {
+                    throw new IllegalArgumentException("HDFS sink partition must name a child directory.");
+                }
+                return partition;
             }
             return config.partitionBy().stream()
                     .map(field -> field + "=" + HdfsFileRuntimeSupport.normalizeFileName(String.valueOf(fields.get(field))))
@@ -377,21 +388,28 @@ public class HdfsFileSinkFactory {
             }
         }
 
+        private record StagedFile(String relativePath, Path temporaryPath, String finalPath, String partition) { }
+
         private static final class WriterState {
             private final BufferedWriter writer;
-            private final String relativePath;
-            private final String temporaryPath;
-            private final String finalPath;
-            private final String partition;
-            private boolean headerWritten;
+            private final FSDataOutputStream output;
+            private long rows;
 
-            private WriterState(BufferedWriter writer, String relativePath,
-                    String temporaryPath, String finalPath, String partition) {
-                this.writer = writer;
-                this.relativePath = relativePath;
-                this.temporaryPath = temporaryPath;
-                this.finalPath = finalPath;
-                this.partition = partition;
+            private WriterState(FSDataOutputStream output, Charset charset) {
+                this.output = output;
+                writer = new BufferedWriter(new OutputStreamWriter(output, charset));
+            }
+
+            private boolean shouldRoll(HdfsFileSinkConfig config) throws IOException {
+                if (config.maxRowsPerFile() > 0 && rows >= config.maxRowsPerFile()) {
+                    return true;
+                }
+                if (config.maxFileSizeBytes() == 0) {
+                    return false;
+                }
+                // Measure encoded bytes (including the header and delimiters) at a record boundary.
+                writer.flush();
+                return output.getPos() >= config.maxFileSizeBytes();
             }
         }
     }

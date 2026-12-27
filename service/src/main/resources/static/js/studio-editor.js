@@ -420,6 +420,9 @@ const OPERATOR_CATALOG = {
             compress_codec: "none",
             parse_partition_from_path: false,
             file_filter_pattern: "",
+            recursive: true,
+            exclude_hidden_files: false,
+            file_exclude_pattern: "",
             readMode: "FULL",
             pollIntervalMillis: 5000,
             maxPolls: 0,
@@ -430,7 +433,11 @@ const OPERATOR_CATALOG = {
             kerberos_keytab_path: "",
             format: "JSON",
             sampleData: [""]
-        }
+        },
+        extraControls: [
+            { key: "recursive", type: "checkbox" }, { key: "exclude_hidden_files", type: "checkbox" },
+            { key: "file_exclude_pattern" }
+        ]
     },
     metadata: {
         type: "TRANSFORMER",
@@ -1030,6 +1037,8 @@ const OPERATOR_CATALOG = {
             file_name_expression: "part-${now}",
             filename_time_format: "yyyyMMddHHmmss",
             batch_size: 1000,
+            max_rows_per_file: 0,
+            max_file_size_bytes: 0,
             flushIntervalMillis: 5000,
             field_delimiter: "\\001",
             row_delimiter: "\\n",
@@ -1039,7 +1048,11 @@ const OPERATOR_CATALOG = {
             hdfs_site_path: "",
             kerberos_principal: "",
             kerberos_keytab_path: ""
-        }
+        },
+        extraControls: [
+            { key: "max_rows_per_file", type: "number", min: 0, max: Number.MAX_SAFE_INTEGER },
+            { key: "max_file_size_bytes", type: "number", min: 0, max: Number.MAX_SAFE_INTEGER }
+        ]
     }
 };
 
@@ -5753,9 +5766,10 @@ function validateHdfsFileSourceConfig(node) {
     if (config.schema && (typeof config.schema !== "object" || Array.isArray(config.schema))) {
         return { ok: false, message: t("studio.validation.hdfsFileSource.schemaObject", "{0}: schema must be a JSON object.", [nodeName]) };
     }
-    if (config.file_filter_pattern) {
+    for (const pattern of [config.file_filter_pattern, config.file_exclude_pattern]) {
+        if (!pattern) continue;
         try {
-            new RegExp(config.file_filter_pattern);
+            new RegExp(pattern);
         } catch (error) {
             return { ok: false, message: t("studio.validation.hdfsFileSource.fileFilterPattern", "{0}: file filter pattern is invalid.", [nodeName]) };
         }

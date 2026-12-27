@@ -1,11 +1,189 @@
 package com.streamcraft.core.runtime;
-import com.streamcraft.shared.file.HdfsFileSourceConfig; import java.io.IOException; import java.util.*; import java.util.regex.Pattern; import org.apache.flink.api.connector.source.*; import org.apache.flink.core.fs.*;
-final class HdfsFileEnumerator implements SplitEnumerator<HdfsFileSourceSplit,HdfsFileEnumeratorState>{private final SplitEnumeratorContext<HdfsFileSourceSplit> context;private final HdfsFileSourceConfig config;private final Map<String,HdfsFileSourceSplit> pending=new LinkedHashMap<>();private final Set<String>known=new TreeSet<>();private final Set<Integer>waiting=new TreeSet<>();private final Set<Integer>noMoreSignaled=new HashSet<>();private final Pattern filter;private boolean boundedDiscoveryComplete;
- HdfsFileEnumerator(SplitEnumeratorContext<HdfsFileSourceSplit> c,HdfsFileSourceConfig cfg,HdfsFileEnumeratorState s)throws Exception{context=c;config=cfg;filter=cfg.fileFilterPattern().isBlank()?null:Pattern.compile(cfg.fileFilterPattern());known.addAll(s.knownSplitIds());s.pendingSplits().forEach(x->pending.put(x.splitId(),x));}
- public void start(){if(config.readMode()==HdfsFileSourceConfig.ReadMode.INCREMENTAL){context.callAsync(this::discoverFiles,this::handleDiscovery,0L,config.pollIntervalMillis());}else{try{boundedDiscoveryComplete=true;handleDiscovery(discoverFiles(),null);}catch(Exception e){throw new IllegalStateException("HDFS File Source discovery failed: "+e.getMessage(),e);}}} public void handleSplitRequest(int id,String h){waiting.add(id);assign();}public void addReader(int id){noMoreSignaled.remove(id);waiting.add(id);assign();}public void addSplitsBack(List<HdfsFileSourceSplit>s,int id){if(s!=null)s.stream().filter(x->!x.state().completed()).sorted(Comparator.comparing(HdfsFileSourceSplit::splitId)).forEach(x->pending.put(x.splitId(),x));waiting.add(id);assign();}public HdfsFileEnumeratorState snapshotState(long id){return new HdfsFileEnumeratorState(new ArrayList<>(pending.values()),known);}public void close()throws IOException{}
- private List<HdfsFileSourceSplit> discoverFiles() throws Exception{Path root=HdfsFileRuntimeSupport.resolvePath(config.defaultFs(),config.path());List<Path>files=new ArrayList<>();collect(root,files);List<HdfsFileSourceSplit> discovered=new ArrayList<>();for(Path p:files){FileStatus st=p.getFileSystem().getFileStatus(p);if(config.readMode()==HdfsFileSourceConfig.ReadMode.INCREMENTAL&&System.currentTimeMillis()-st.getModificationTime()<config.pollIntervalMillis())continue;String fp=p.toString()+":"+st.getLen()+":"+st.getModificationTime();if(known.add(fp))discovered.add(new HdfsFileSourceSplit(fp,new HdfsFileSourceState(p.toString(),fp,0,0,config.fileFormatType().name(),false,false)));}return discovered;}
- private void handleDiscovery(List<HdfsFileSourceSplit> discovered,Throwable error){if(error!=null)throw new IllegalStateException("HDFS File Source discovery failed: "+error.getMessage(),error);if(discovered!=null)for(HdfsFileSourceSplit s:discovered)pending.put(s.splitId(),s);assign();}
- private void collect(Path p,List<Path> out)throws Exception{FileSystem fs=p.getFileSystem();FileStatus s=fs.getFileStatus(p);if(!s.isDir()){if(filter==null||filter.matcher(p.toString()).matches()||filter.matcher(p.getName()).matches())out.add(p);return;}FileStatus[]cs=fs.listStatus(p);if(cs!=null)for(FileStatus c:cs)collect(c.getPath(),out);}
- private void assign(){if(pending.isEmpty()){signalBoundedReaders();return;}Map<Integer,?>readers=context.registeredReaders();List<Integer> targets=waiting.stream().filter(readers::containsKey).toList();if(targets.isEmpty())targets=readers.keySet().stream().sorted().toList();if(targets.isEmpty())return;Map<Integer,List<HdfsFileSourceSplit>>a=new LinkedHashMap<>();int i=0;for(HdfsFileSourceSplit s:new ArrayList<>(pending.values())){int id=targets.get(i++%targets.size());a.computeIfAbsent(id,k->new ArrayList<>()).add(s);pending.remove(s.splitId());}context.assignSplits(new SplitsAssignment<>(a));waiting.removeAll(a.keySet());signalBoundedReaders();}
- private void signalBoundedReaders(){if(!boundedDiscoveryComplete||!pending.isEmpty())return;context.registeredReaders().keySet().stream().sorted().filter(noMoreSignaled::add).forEach(context::signalNoMoreSplits);}
+
+import com.streamcraft.shared.file.HdfsFileSourceConfig;
+import com.streamcraft.shared.file.HdfsFileSourceConfig.ReadMode;
+import java.io.IOException;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.regex.Pattern;
+import org.apache.flink.api.connector.source.SplitEnumerator;
+import org.apache.flink.api.connector.source.SplitEnumeratorContext;
+import org.apache.flink.api.connector.source.SplitsAssignment;
+import org.apache.flink.core.fs.FileStatus;
+import org.apache.flink.core.fs.FileSystem;
+import org.apache.flink.core.fs.Path;
+
+final class HdfsFileEnumerator implements SplitEnumerator<HdfsFileSourceSplit, HdfsFileEnumeratorState> {
+    private final SplitEnumeratorContext<HdfsFileSourceSplit> context;
+    private final HdfsFileSourceConfig config;
+    private final Map<String, HdfsFileSourceSplit> pending = new LinkedHashMap<>();
+    private final Set<String> known = new HashSet<>();
+    private final Set<Integer> waiting = new TreeSet<>();
+    private final Set<Integer> noMoreSignaled = new HashSet<>();
+    private final Pattern include;
+    private final Pattern exclude;
+    private boolean boundedDiscoveryComplete;
+
+    HdfsFileEnumerator(SplitEnumeratorContext<HdfsFileSourceSplit> context, HdfsFileSourceConfig config,
+            HdfsFileEnumeratorState state) {
+        this.context = context;
+        this.config = config;
+        include = config.fileFilterPattern().isBlank() ? null : Pattern.compile(config.fileFilterPattern());
+        exclude = config.fileExcludePattern().isBlank() ? null : Pattern.compile(config.fileExcludePattern());
+        known.addAll(state.knownSplitIds());
+        state.pendingSplits().forEach(split -> pending.put(split.splitId(), split));
+    }
+
+    @Override
+    public void start() {
+        if (config.readMode() == ReadMode.INCREMENTAL) {
+            context.callAsync(this::discoverFiles, this::handleDiscovery, 0L, config.pollIntervalMillis());
+            return;
+        }
+        try {
+            List<HdfsFileSourceSplit> files = discoverFiles();
+            boundedDiscoveryComplete = true;
+            handleDiscovery(files, null);
+        } catch (IOException exception) {
+            throw new IllegalStateException("HDFS File Source discovery failed: " + exception.getMessage(), exception);
+        }
+    }
+
+    @Override
+    public void handleSplitRequest(int id, String hostname) {
+        waiting.add(id);
+        assign();
+    }
+
+    @Override
+    public void addReader(int id) {
+        noMoreSignaled.remove(id);
+        waiting.add(id);
+        assign();
+    }
+
+    @Override
+    public void addSplitsBack(List<HdfsFileSourceSplit> splits, int id) {
+        if (splits != null) {
+            splits.stream().filter(split -> !split.state().completed())
+                    .sorted(Comparator.comparing(HdfsFileSourceSplit::splitId))
+                    .forEach(split -> pending.put(split.splitId(), split));
+        }
+        waiting.add(id);
+        assign();
+    }
+
+    @Override
+    public HdfsFileEnumeratorState snapshotState(long checkpointId) {
+        return new HdfsFileEnumeratorState(new ArrayList<>(pending.values()), known);
+    }
+
+    @Override
+    public void close() { }
+
+    private List<HdfsFileSourceSplit> discoverFiles() throws IOException {
+        Path root = HdfsFileRuntimeSupport.resolvePath(config.defaultFs(), config.path());
+        FileSystem fs = root.getFileSystem();
+        FileStatus status = fs.getFileStatus(root);
+        List<HdfsFileSourceSplit> discovered = new ArrayList<>();
+        if (!status.isDir()) {
+            if (!hidden(root)) {
+                addFile(root, status, discovered);
+            }
+            return discovered;
+        }
+        ArrayDeque<Path> directories = new ArrayDeque<>();
+        directories.add(root);
+        while (!directories.isEmpty()) {
+            FileStatus[] children = fs.listStatus(directories.removeFirst());
+            if (children == null) {
+                continue;
+            }
+            for (FileStatus child : children) {
+                Path path = child.getPath();
+                if (hidden(path)) {
+                    continue;
+                }
+                if (!child.isDir()) {
+                    addFile(path, child, discovered);
+                } else if (config.recursive()) {
+                    directories.addLast(path);
+                }
+            }
+        }
+        return discovered;
+    }
+
+    private boolean hidden(Path path) {
+        return config.excludeHiddenFiles() && (path.getName().startsWith(".") || path.getName().startsWith("_"));
+    }
+
+    private static boolean matches(Pattern pattern, Path path) {
+        return pattern.matcher(path.getName()).matches() || pattern.matcher(path.toString()).matches();
+    }
+
+    private void addFile(Path path, FileStatus status, List<HdfsFileSourceSplit> discovered) {
+        if ((include != null && !matches(include, path)) || (exclude != null && matches(exclude, path))) {
+            return;
+        }
+        if (config.readMode() == ReadMode.INCREMENTAL
+                && System.currentTimeMillis() - status.getModificationTime() < config.pollIntervalMillis()) {
+            return;
+        }
+        String fingerprint = path + ":" + status.getLen() + ":" + status.getModificationTime();
+        discovered.add(new HdfsFileSourceSplit(fingerprint, new HdfsFileSourceState(
+                path.toString(), fingerprint, 0, 0, config.fileFormatType().name(), false, false)));
+    }
+
+    private void handleDiscovery(List<HdfsFileSourceSplit> discovered, Throwable error) {
+        if (error != null) {
+            throw new IllegalStateException("HDFS File Source discovery failed: " + error.getMessage(), error);
+        }
+        // Only the coordinator thread may advance known and pending together relative to a checkpoint.
+        for (HdfsFileSourceSplit split : discovered) {
+            if (known.add(split.splitId())) {
+                pending.put(split.splitId(), split);
+            }
+        }
+        assign();
+    }
+
+    private void assign() {
+        if (pending.isEmpty()) {
+            signalBoundedReaders();
+            return;
+        }
+        Map<Integer, ?> readers = context.registeredReaders();
+        List<Integer> targets = waiting.stream().filter(readers::containsKey).toList();
+        if (targets.isEmpty()) {
+            targets = readers.keySet().stream().sorted().toList();
+        }
+        if (targets.isEmpty()) {
+            return;
+        }
+        Map<Integer, List<HdfsFileSourceSplit>> assignments = new LinkedHashMap<>();
+        int index = 0;
+        for (HdfsFileSourceSplit split : pending.values()) {
+            int id = targets.get(index++ % targets.size());
+            assignments.computeIfAbsent(id, key -> new ArrayList<>()).add(split);
+        }
+        context.assignSplits(new SplitsAssignment<>(assignments));
+        pending.clear();
+        waiting.removeAll(assignments.keySet());
+        signalBoundedReaders();
+    }
+
+    private void signalBoundedReaders() {
+        if (boundedDiscoveryComplete && pending.isEmpty()) {
+            context.registeredReaders().keySet().stream().sorted().filter(noMoreSignaled::add)
+                    .forEach(context::signalNoMoreSplits);
+        }
+    }
 }

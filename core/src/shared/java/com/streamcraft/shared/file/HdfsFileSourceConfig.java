@@ -27,7 +27,10 @@ public record HdfsFileSourceConfig(
         String timestampField,
         String hdfsSitePath,
         String kerberosPrincipal,
-        String kerberosKeytabPath) implements Serializable {
+        String kerberosKeytabPath,
+        boolean recursive,
+        boolean excludeHiddenFiles,
+        String fileExcludePattern) implements Serializable {
 
     public static final long DEFAULT_POLL_INTERVAL_MILLIS = 5_000L;
     public static final String DEFAULT_FIELD_DELIMITER = "\001";
@@ -36,6 +39,18 @@ public record HdfsFileSourceConfig(
     public static final String DEFAULT_COMPRESS_CODEC = "none";
 
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
+
+    public HdfsFileSourceConfig(String defaultFs, String path, HdfsFileFormatType fileFormatType,
+            String schemaJson, List<String> readColumns, String fieldDelimiter, String rowDelimiter,
+            int skipHeaderRowNumber, boolean csvUseHeaderLine, String encoding, String compressCodec,
+            boolean parsePartitionFromPath, String fileFilterPattern, ReadMode readMode,
+            long pollIntervalMillis, int maxPolls, String idField, String timestampField,
+            String hdfsSitePath, String kerberosPrincipal, String kerberosKeytabPath) {
+        this(defaultFs, path, fileFormatType, schemaJson, readColumns, fieldDelimiter, rowDelimiter,
+                skipHeaderRowNumber, csvUseHeaderLine, encoding, compressCodec, parsePartitionFromPath,
+                fileFilterPattern, readMode, pollIntervalMillis, maxPolls, idField, timestampField,
+                hdfsSitePath, kerberosPrincipal, kerberosKeytabPath, true, false, "");
+    }
 
     public HdfsFileSourceConfig {
         defaultFs = defaultFs == null ? "" : defaultFs.trim();
@@ -47,6 +62,7 @@ public record HdfsFileSourceConfig(
         encoding = encoding == null || encoding.isBlank() ? DEFAULT_ENCODING : encoding.trim();
         compressCodec = compressCodec == null || compressCodec.isBlank() ? DEFAULT_COMPRESS_CODEC : compressCodec.trim();
         fileFilterPattern = fileFilterPattern == null ? "" : fileFilterPattern.trim();
+        fileExcludePattern = fileExcludePattern == null ? "" : fileExcludePattern.trim();
         readMode = readMode == null ? ReadMode.FULL : readMode;
         idField = idField == null ? "" : idField.trim();
         timestampField = timestampField == null ? "" : timestampField.trim();

@@ -2,9 +2,11 @@ package com.streamcraft.core.runtime;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.streamcraft.core.model.DataEntity;
 import com.streamcraft.shared.file.HdfsFileSinkConfig;
 import com.streamcraft.shared.file.HdfsFileSinkConfigParser;
@@ -151,12 +153,102 @@ class HdfsFileSinkLifecycleTest {
         assertTrue(publishedRows().isEmpty());
     }
 
+    @Test
+    void rollsEachPartitionAndRestoresAllFilesFromAnAbortedCheckpoint() throws Exception {
+        var state = new ArrayList<byte[]>();
+        var options = sinkOptions().put("max_rows_per_file", 2).put("partition_by", "region")
+                .put("file_format_type", "csv").put("csv_use_header_line", true).put("sink_columns", "id");
+        var sink = sink(state, false, new JobID(), 0, options);
+        for (String id : List.of("a1", "b1", "a2", "b2", "a3")) {
+            sink.invoke(new DataEntity(id, 1L, Map.of("region", id.substring(0, 1), "id", id), Map.of()), null);
+        }
+        assertTrue(publishedRows().isEmpty());
+        sink.snapshotState(checkpoint(1));
+        sink.notifyCheckpointAborted(1);
+        sink.snapshotState(checkpoint(2));
+        sink.close();
+        assertTrue(publishedRows().isEmpty());
+        sink(state, true, new JobID(), 0, options).close();
+        sink(state, true, new JobID(), 0, options).close();
+        assertEquals(List.of("id\na1\na2\n", "id\na3\n"), contents(root.resolve("output/region=a")));
+        assertEquals(List.of("id\nb1\nb2\n"), contents(root.resolve("output/region=b")));
+    }
+
+    @Test
+    void byteRollCountsEncodedHeaderAndDelimitersWithoutSplittingRecordsOrCreatingEmptyFiles() throws Exception {
+        var options = sinkOptions().put("file_format_type", "csv").put("csv_use_header_line", true)
+                .put("sink_columns", "id").put("max_file_size_bytes", 7).put("max_rows_per_file", 10);
+        var sink = sink(new ArrayList<>(), false, new JobID(), 0, options);
+        sink.invoke(row("\u4e2d"), null);
+        sink.invoke(row("larger than the limit"), null);
+        sink.finish();
+        sink.close();
+        assertEquals(List.of("id\nlarger than the limit\n", "id\n\u4e2d\n"), contents(root.resolve("output")));
+    }
+
+    @Test
+    void conflictingOutputPreservesPreparedRowsForRetry() throws Exception {
+        var state = new ArrayList<byte[]>();
+        var sink = sink(state, false, new JobID(), 0, sinkOptions().put("max_rows_per_file", 1));
+        sink.invoke(row("one"), null);
+        sink.invoke(row("two"), null);
+        sink.snapshotState(checkpoint(1));
+        var serializer = new HdfsFileSinkStateSerializer();
+        var transaction = serializer.deserialize(serializer.getVersion(), state.get(0)).pendingTransactions().get(0);
+        var second = transaction.files().get(1);
+        Path target = Path.of(new org.apache.flink.core.fs.Path(second.finalPath()).toUri());
+        Path staged = Path.of(new org.apache.flink.core.fs.Path(second.temporaryPath()).toUri());
+        Files.createDirectories(target.getParent());
+        Files.writeString(target, "existing");
+        assertThrows(java.io.IOException.class, () -> sink.notifyCheckpointComplete(1));
+        assertEquals("existing", Files.readString(target));
+        assertTrue(Files.exists(staged));
+        Files.delete(target);
+        sink.notifyCheckpointComplete(1);
+        sink.close();
+        assertEquals(List.of("{\"id\":\"one\"}", "{\"id\":\"two\"}"), publishedRows().stream().sorted().toList());
+    }
+
+    @Test
+    void rejectsInvalidRollingLimitsAndUnsafePartitionDirectory() throws Exception {
+        for (String field : List.of("max_rows_per_file", "max_file_size_bytes")) {
+            for (String value : List.of("-1", "0.5", "9223372036854775808", "false")) {
+                var error = assertThrows(IllegalArgumentException.class, () -> HdfsFileSinkConfigParser.parse(
+                        sinkOptions().put(field, value), IllegalArgumentException::new));
+                assertTrue(error.getMessage().contains(field));
+            }
+        }
+        var options = sinkOptions().put("partition_by", "id").put("partition_dir_expression", "${id}");
+        var sink = sink(new ArrayList<>(), false, new JobID(), 0, options);
+        assertThrows(IllegalArgumentException.class, () -> sink.invoke(row(".."), null));
+        sink.close();
+        assertTrue(publishedRows().isEmpty());
+    }
+
+    private List<String> contents(Path directory) throws Exception {
+        var contents = new ArrayList<String>();
+        try (var files = Files.list(directory)) {
+            for (Path file : files.toList()) {
+                contents.add(Files.readString(file));
+            }
+        }
+        return contents.stream().sorted().toList();
+    }
+
     private HdfsFileSinkFactory.HdfsFileSinkFunction sink(
             List<byte[]> state, boolean restored, JobID job, int subtask) throws Exception {
-        var json = new ObjectMapper().createObjectNode().put("fs.defaultFS", "file:///")
+        return sink(state, restored, job, subtask, sinkOptions());
+    }
+
+    private ObjectNode sinkOptions() {
+        return new ObjectMapper().createObjectNode().put("fs.defaultFS", "file:///")
                 .put("path", root.resolve("output").toUri().toString())
                 .put("tmp_path", root.resolve("staging").toUri().toString())
                 .put("file_format_type", "json");
+    }
+
+    private HdfsFileSinkFactory.HdfsFileSinkFunction sink(
+            List<byte[]> state, boolean restored, JobID job, int subtask, ObjectNode json) throws Exception {
         HdfsFileSinkConfig config = HdfsFileSinkConfigParser.parse(json, IllegalArgumentException::new);
         var constructor = HdfsFileSinkFactory.HdfsFileSinkFunction.class.getDeclaredConstructor(HdfsFileSinkConfig.class);
         constructor.setAccessible(true);

@@ -68,6 +68,8 @@ public final class HdfsFileSinkConfigParser {
             filenameTimeFormat = HdfsFileSinkConfig.DEFAULT_FILENAME_TIME_FORMAT;
         }
 
+        long maxRowsPerFile = rollingLimit(safeConfig, "max_rows_per_file", error);
+        long maxFileSizeBytes = rollingLimit(safeConfig, "max_file_size_bytes", error);
         int batchSize = intValue(safeConfig, "batch_size", HdfsFileSinkConfig.DEFAULT_BATCH_SIZE);
         if (batchSize <= 0) {
             throw error.apply(ValidationError.positive("batchSize"));
@@ -121,7 +123,25 @@ public final class HdfsFileSinkConfigParser {
                 compressCodec,
                 hdfsSitePath,
                 kerberosPrincipal,
-                kerberosKeytabPath);
+                kerberosKeytabPath,
+                maxRowsPerFile,
+                maxFileSizeBytes);
+    }
+
+    private static long rollingLimit(JsonNode config, String field, ValidationErrorFactory error) {
+        JsonNode value = config.get(field);
+        if (value == null || value.isNull()) {
+            return 0L;
+        }
+        try {
+            long limit = Long.parseLong(value.asText().trim());
+            if (limit >= 0) {
+                return limit;
+            }
+        } catch (NumberFormatException ignored) {
+            // Report malformed and overflowing values through the shared validation contract.
+        }
+        throw error.apply(ValidationError.unsupportedValue(field, value.toString()));
     }
 
     private static void validateDefaultFs(String defaultFs, ValidationErrorFactory error) {

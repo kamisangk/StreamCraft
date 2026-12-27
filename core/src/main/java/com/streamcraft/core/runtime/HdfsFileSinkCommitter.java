@@ -44,14 +44,11 @@ final class HdfsFileSinkCommitter {
         FileSystem targetFileSystem = target.getFileSystem();
         boolean temporaryExists = temporaryFileSystem.exists(temporary);
         boolean targetExists = targetFileSystem.exists(target);
-        if (!temporaryExists && targetExists) {
-            return;
-        }
-        if (temporaryExists && targetExists) {
-            if (!temporaryFileSystem.delete(temporary, false)) {
-                throw new IOException("HDFS sink could not remove duplicate temporary file: " + temporary);
+        if (targetExists) {
+            if (!temporaryExists && !targetFileSystem.getFileStatus(target).isDir()) {
+                return;
             }
-            return;
+            throw new IOException("HDFS sink commit target already exists: " + target);
         }
         if (!temporaryExists) {
             throw new IOException("HDFS sink temporary file is missing before commit: " + temporary);
@@ -61,7 +58,8 @@ final class HdfsFileSinkCommitter {
             targetFileSystem.mkdirs(parent);
         }
         if (!temporaryFileSystem.rename(temporary, target)) {
-            if (!targetFileSystem.exists(target)) {
+            if (temporaryFileSystem.exists(temporary) || !targetFileSystem.exists(target)
+                    || targetFileSystem.getFileStatus(target).isDir()) {
                 throw new IOException("HDFS sink rename failed: " + temporary + " -> " + target);
             }
         }

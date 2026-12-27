@@ -1,22 +1,30 @@
 package com.streamcraft.core.runtime;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.streamcraft.core.model.DataEntity;
 import com.streamcraft.shared.file.HdfsFileFormatType;
 import com.streamcraft.shared.file.HdfsFileSourceConfig;
+import com.streamcraft.shared.file.HdfsFileSourceConfigParser;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.function.BiConsumer;
 import org.apache.flink.api.connector.source.ReaderInfo;
 import org.apache.flink.api.connector.source.ReaderOutput;
 import org.apache.flink.api.connector.source.SourceReaderContext;
 import org.apache.flink.api.connector.source.SplitEnumeratorContext;
 import org.apache.flink.api.connector.source.SplitsAssignment;
+import org.apache.flink.core.io.InputStatus;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -157,6 +165,105 @@ class HdfsFileSourceNativeExecutionTest {
                 .mapToInt(List::size)
                 .sum());
         assertEquals(List.of(0, 1), noMoreSplits.stream().sorted().toList());
+    }
+
+    @Test
+    void directoryFiltersKeepLegacyDefaultsAndExcludeByNameOrFullPath() throws Exception {
+        Files.writeString(temp.resolve("keep.json"), "{}");
+        Files.writeString(temp.resolve("skip.json"), "{}");
+        Files.writeString(temp.resolve("_marker.json"), "{}");
+        Files.writeString(temp.resolve(".hidden.json"), "{}");
+        Files.writeString(temp.resolve("other.csv"), "{}");
+        Files.writeString(Files.createDirectory(temp.resolve("nested")).resolve("deep.json"), "{}");
+        Files.writeString(Files.createDirectory(temp.resolve("_active")).resolve("staged.json"), "{}");
+        ObjectNode options = sourceOptions().put("file_filter_pattern", ".*\\.json");
+        assertEquals(List.of(".hidden.json", "_marker.json", "deep.json", "keep.json", "skip.json", "staged.json"),
+                discover(options));
+        options.put("exclude_hidden_files", true).put("file_exclude_pattern", "skip\\.json");
+        assertEquals(List.of("deep.json", "keep.json"), discover(options));
+        assertEquals(List.of("keep.json"), discover(options.put("recursive", false)));
+        assertEquals(List.of("keep.json", "skip.json"), discover(options.put("recursive", true)
+                .put("file_exclude_pattern", ".*/nested/.*")));
+    }
+
+    @Test
+    void rejectsInvalidDiscoveryOptions() {
+        for (String field : List.of("recursive", "exclude_hidden_files", "file_exclude_pattern")) {
+            var error = assertThrows(IllegalArgumentException.class, () -> HdfsFileSourceConfigParser.parse(
+                    sourceOptions().put(field, "["), IllegalArgumentException::new));
+            assertTrue(error.getMessage().contains(field));
+        }
+    }
+
+    @Test
+    void boundedReaderFinishesWhenNoFilesMatchAndContinuesPastEmptyFiles() throws Exception {
+        var config = HdfsFileSourceConfigParser.parse(sourceOptions(), IllegalArgumentException::new);
+        var reader = new HdfsFileSourceReader(context(), config);
+        reader.start();
+        reader.notifyNoMoreSplits();
+        assertEquals(InputStatus.END_OF_INPUT, reader.pollNext(output(new ArrayList<>())));
+
+        reader = new HdfsFileSourceReader(context(), config);
+        reader.start();
+        for (String content : List.of("", "{\"id\":\"one\"}")) {
+            Path file = Files.writeString(Files.createTempFile(temp, "part-", ".json"), content);
+            var path = new org.apache.flink.core.fs.Path(file.toUri());
+            reader.addSplits(List.of(new HdfsFileSourceSplit(path.toString(), new HdfsFileSourceState(
+                    path.toString(), fingerprint(path), 0, 0, "JSON", false, false))));
+        }
+        reader.notifyNoMoreSplits();
+        var rows = new ArrayList<DataEntity>();
+        assertEquals(InputStatus.MORE_AVAILABLE, reader.pollNext(output(rows)));
+        reader.pollNext(output(rows));
+        assertEquals(1, rows.size());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void incrementalCheckpointDoesNotMarkAnUnassignedDiscoveryAsKnown() throws Exception {
+        Path file = Files.writeString(temp.resolve("stable.json"), "{}");
+        Files.setLastModifiedTime(file, java.nio.file.attribute.FileTime.fromMillis(1_000L));
+        var options = sourceOptions().put("readMode", "INCREMENTAL");
+        var config = HdfsFileSourceConfigParser.parse(options, IllegalArgumentException::new);
+        List<Object> callbacks = new ArrayList<>();
+        var context = (SplitEnumeratorContext<HdfsFileSourceSplit>) Proxy.newProxyInstance(
+                SplitEnumeratorContext.class.getClassLoader(), new Class<?>[] {SplitEnumeratorContext.class},
+                (ignored, method, args) -> switch (method.getName()) {
+                    case "callAsync" -> {
+                        callbacks.add(args[0]);
+                        callbacks.add(args[1]);
+                        yield null;
+                    }
+                    case "registeredReaders" -> Map.of();
+                    default -> null;
+                });
+        var enumerator = new HdfsFileEnumerator(context, config, new HdfsFileEnumeratorState(List.of(), Set.of()));
+        enumerator.start();
+        var discovered = ((Callable<List<HdfsFileSourceSplit>>) callbacks.get(0)).call();
+        assertEquals(1, discovered.size());
+        assertTrue(enumerator.snapshotState(1).knownSplitIds().isEmpty());
+        var handler = (BiConsumer<List<HdfsFileSourceSplit>, Throwable>) callbacks.get(1);
+        handler.accept(discovered, null);
+        handler.accept(discovered, null);
+        var snapshot = enumerator.snapshotState(2);
+        assertEquals(Set.of(discovered.get(0).splitId()), snapshot.knownSplitIds());
+        assertEquals(discovered, snapshot.pendingSplits());
+    }
+
+    private ObjectNode sourceOptions() {
+        return new ObjectMapper().createObjectNode().put("fs.defaultFS", "file:///")
+                .put("path", temp.toUri().toString()).put("file_format_type", "json");
+    }
+
+    private List<String> discover(ObjectNode options) {
+        var config = HdfsFileSourceConfigParser.parse(options, IllegalArgumentException::new);
+        List<SplitsAssignment<HdfsFileSourceSplit>> assignments = new ArrayList<>();
+        var context = enumeratorContext(assignments, new ArrayList<>());
+        var enumerator = new HdfsFileEnumerator(context, config, new HdfsFileEnumeratorState(List.of(), Set.of()));
+        enumerator.start();
+        return assignments.stream().flatMap(assignment -> assignment.assignment().values().stream())
+                .flatMap(List::stream).map(split -> new org.apache.flink.core.fs.Path(split.state().path()).getName())
+                .sorted().toList();
     }
 
     private String fingerprint(org.apache.flink.core.fs.Path path) throws Exception {

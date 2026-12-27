@@ -25,7 +25,9 @@ public record HdfsFileSinkConfig(
         String compressCodec,
         String hdfsSitePath,
         String kerberosPrincipal,
-        String kerberosKeytabPath) implements Serializable {
+        String kerberosKeytabPath,
+        long maxRowsPerFile,
+        long maxFileSizeBytes) implements Serializable {
 
     public static final int DEFAULT_BATCH_SIZE = 1_000;
     public static final long DEFAULT_FLUSH_INTERVAL_MILLIS = 5_000L;
@@ -36,6 +38,18 @@ public record HdfsFileSinkConfig(
     public static final String DEFAULT_COMPRESS_CODEC = "none";
     public static final String DEFAULT_FILE_NAME_EXPRESSION = "part-${now}";
     public static final String DEFAULT_FILENAME_TIME_FORMAT = "yyyyMMddHHmmss";
+
+    public HdfsFileSinkConfig(String defaultFs, String path, String tmpPath, HdfsFileFormatType fileFormatType,
+            List<String> sinkColumns, List<String> partitionBy, String partitionDirExpression,
+            boolean partitionFieldWriteInFile, boolean customFilename, String fileNameExpression,
+            String filenameTimeFormat, int batchSize, long flushIntervalMillis, String fieldDelimiter,
+            String rowDelimiter, boolean csvUseHeaderLine, String encoding, String compressCodec,
+            String hdfsSitePath, String kerberosPrincipal, String kerberosKeytabPath) {
+        this(defaultFs, path, tmpPath, fileFormatType, sinkColumns, partitionBy, partitionDirExpression,
+                partitionFieldWriteInFile, customFilename, fileNameExpression, filenameTimeFormat, batchSize,
+                flushIntervalMillis, fieldDelimiter, rowDelimiter, csvUseHeaderLine, encoding, compressCodec,
+                hdfsSitePath, kerberosPrincipal, kerberosKeytabPath, 0L, 0L);
+    }
 
     public HdfsFileSinkConfig {
         defaultFs = defaultFs == null ? "" : defaultFs.trim();

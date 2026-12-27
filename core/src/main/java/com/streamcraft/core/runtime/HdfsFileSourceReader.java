@@ -54,7 +54,8 @@ final class HdfsFileSourceReader implements SourceReader<DataEntity, HdfsFileSou
     @Override
     public InputStatus pollNext(ReaderOutput<DataEntity> output) throws Exception {
         synchronized (lock) {
-            if (!started || split == null) return InputStatus.NOTHING_AVAILABLE;
+            if (!started) return InputStatus.NOTHING_AVAILABLE;
+            if (split == null) return exhausted ? InputStatus.END_OF_INPUT : InputStatus.NOTHING_AVAILABLE;
             if (split.state().completed()) {
                 if (!pendingSplits.isEmpty()) {
                     split = pendingSplits.removeFirst();
@@ -82,6 +83,9 @@ final class HdfsFileSourceReader implements SourceReader<DataEntity, HdfsFileSou
             if (!records.isEmpty()) {
                 emit(output);
                 return records.isEmpty() ? InputStatus.NOTHING_AVAILABLE : InputStatus.MORE_AVAILABLE;
+            }
+            if (!pendingSplits.isEmpty()) {
+                return InputStatus.MORE_AVAILABLE;
             }
             if (config.readMode() == HdfsFileSourceConfig.ReadMode.FULL) {
                 exhausted = true;
@@ -123,7 +127,15 @@ final class HdfsFileSourceReader implements SourceReader<DataEntity, HdfsFileSou
         }
     }
 
-    @Override public void notifyNoMoreSplits() { }
+    @Override
+    public void notifyNoMoreSplits() {
+        synchronized (lock) {
+            if (split == null) {
+                exhausted = true;
+            }
+        }
+    }
+
     @Override public void close() { exhausted = true; }
 
     private void read() throws Exception {

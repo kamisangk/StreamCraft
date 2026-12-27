@@ -70,6 +70,14 @@ public final class HdfsFileSourceConfigParser {
         boolean parsePartitionFromPath = bool(safeConfig, "parse_partition_from_path", false);
         String fileFilterPattern = text(safeConfig, "file_filter_pattern", "");
         validateRegex(fileFilterPattern, "file_filter_pattern", error);
+        boolean recursive = strictBoolean(safeConfig, "recursive", true, error);
+        boolean excludeHiddenFiles = strictBoolean(safeConfig, "exclude_hidden_files", false, error);
+        JsonNode exclude = safeConfig.get("file_exclude_pattern");
+        if (exclude != null && !exclude.isNull() && !exclude.isTextual()) {
+            throw error.apply(ValidationError.invalidField("file_exclude_pattern", exclude.toString()));
+        }
+        String fileExcludePattern = text(safeConfig, "file_exclude_pattern", "");
+        validateRegex(fileExcludePattern, "file_exclude_pattern", error);
 
         ReadMode readMode = parseEnum(text(safeConfig, "readMode", "FULL"), ReadMode.class, "readMode", error);
         long pollIntervalMillis = longValue(
@@ -119,7 +127,22 @@ public final class HdfsFileSourceConfigParser {
                 timestampField,
                 hdfsSitePath,
                 kerberosPrincipal,
-                kerberosKeytabPath);
+                kerberosKeytabPath,
+                recursive,
+                excludeHiddenFiles,
+                fileExcludePattern);
+    }
+
+    private static boolean strictBoolean(JsonNode config, String field, boolean fallback, ValidationErrorFactory error) {
+        JsonNode value = config.get(field);
+        if (value == null || value.isNull()) {
+            return fallback;
+        }
+        String text = value.asText().trim();
+        if ("true".equalsIgnoreCase(text) || "false".equalsIgnoreCase(text)) {
+            return Boolean.parseBoolean(text);
+        }
+        throw error.apply(ValidationError.unsupportedValue(field, value.toString()));
     }
 
     private static String compactSchema(JsonNode schema, ValidationErrorFactory error) {
