@@ -3,6 +3,7 @@ package com.streamcraft.core.runtime;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.streamcraft.core.model.DataEntity;
 import com.streamcraft.shared.warehouse.WarehouseSinkConfig;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -11,6 +12,8 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Base64;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.concurrent.ScheduledFuture;
 import org.apache.flink.api.common.functions.OpenContext;
 import org.apache.flink.runtime.state.FunctionInitializationContext;
@@ -28,7 +31,7 @@ abstract class WarehouseJsonSink extends RichSinkFunction<DataEntity> implements
     private final int batchSize;
     private transient HttpClient client;
     private transient String authorization;
-    private transient StringBuilder buffer;
+    private transient ByteArrayOutputStream buffer;
     private transient int rows;
     private transient boolean pending;
     private transient ScheduledFuture<?> timer;
@@ -40,7 +43,7 @@ abstract class WarehouseJsonSink extends RichSinkFunction<DataEntity> implements
 
     @Override
     public void open(OpenContext context) {
-        buffer = new StringBuilder();
+        buffer = new ByteArrayOutputStream();
         client = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofMillis(write.connectTimeoutMillis()))
                 .version(HttpClient.Version.HTTP_1_1)
@@ -60,10 +63,30 @@ abstract class WarehouseJsonSink extends RichSinkFunction<DataEntity> implements
             // A failed snapshot may be retried. Keep its batch and label immutable until acknowledged.
             flush();
         }
-        buffer.append(JSON.writeValueAsString(entity.fields())).append('\n');
-        if (++rows >= batchSize) {
+        byte[] line = JSON.writeValueAsBytes(project(entity.fields()));
+        int limit = write.maxBatchBytes();
+        if (limit > 0) {
+            if (line.length >= limit) {
+                throw new IllegalArgumentException("JSON row including newline exceeds maxBatchBytes " + limit);
+            }
+            if (buffer.size() + (long) line.length + 1 > limit) flush();
+        }
+        buffer.writeBytes(line);
+        buffer.write('\n');
+        rows++;
+        if (rows >= batchSize || buffer.size() == limit) {
             flush();
         }
+    }
+
+    private Map<String, Object> project(Map<String, Object> fields) {
+        if (write.fields().isEmpty()) return fields;
+        Map<String, Object> selected = new LinkedHashMap<>();
+        for (String name : write.fields()) {
+            if (!fields.containsKey(name)) throw new IllegalArgumentException("Missing warehouse field: " + name);
+            selected.put(name, fields.get(name));
+        }
+        return selected;
     }
 
     @Override
@@ -96,7 +119,7 @@ abstract class WarehouseJsonSink extends RichSinkFunction<DataEntity> implements
             return;
         }
         pending = true;
-        byte[] body = buffer.toString().getBytes(StandardCharsets.UTF_8);
+        byte[] body = buffer.toByteArray();
         for (int attempt = 0; ; attempt++) {
             try {
                 sendBatch(body, rows, attempt);
@@ -105,10 +128,11 @@ abstract class WarehouseJsonSink extends RichSinkFunction<DataEntity> implements
                 if (attempt >= write.maxRetries()) {
                     throw transientFailure;
                 }
-                Thread.sleep(Math.min(1000L, 100L << attempt));
+                long initial = write.retryBackoffMillis();
+                Thread.sleep(Math.min(initial * 10, initial << attempt));
             }
         }
-        buffer.setLength(0);
+        buffer.reset();
         rows = 0;
         pending = false;
     }

@@ -84,6 +84,18 @@ const HTTP_CONTROLS = [
     { key: "retryBackoffMillis", type: "number" }
 ];
 
+const WAREHOUSE_DEFAULTS = {
+    fields: [], maxBatchBytes: 0, retryBackoffMillis: 100, flushIntervalMillis: 5000,
+    connectTimeoutMillis: 10000, requestTimeoutMillis: 30000, maxRetries: 3
+};
+const WAREHOUSE_CONTROLS = [
+    { key: "fields", type: "list", label: "writeFields" }, { key: "maxBatchBytes", type: "number", min: 0 },
+    { key: "username" }, { key: "password", type: "password" },
+    { key: "flushIntervalMillis", type: "number", min: 1 }, { key: "connectTimeoutMillis", type: "number", min: 1 },
+    { key: "requestTimeoutMillis", type: "number", min: 1 }, { key: "maxRetries", type: "number", min: 0, max: 10 },
+    { key: "retryBackoffMillis", type: "number", min: 0 }
+];
+
 const JDBC_DEFAULTS = {
     connectionTimeoutMs: 10000, queryTimeoutSeconds: 0, connectionProperties: {}, maxRetries: 0, retryBackoffMillis: 500
 };
@@ -877,14 +889,13 @@ const OPERATOR_CATALOG = {
         runnableInRuntime: true,
         defaultConfig: {
             host: "http://localhost:8123", database: "default", table: "", username: "default", password: "",
-            bulkSize: 20000, flushIntervalMillis: 5000, connectTimeoutMillis: 10000, requestTimeoutMillis: 30000, maxRetries: 3
+            bulkSize: 20000, asyncInsert: false, ...WAREHOUSE_DEFAULTS
         },
         controls: [
             { key: "host", label: "clickHouseHost" }, { key: "bulkSize", type: "number" },
             { key: "database", label: "databaseName" }, { key: "table" },
-            { key: "username" }, { key: "password", type: "password" },
-            { key: "flushIntervalMillis", type: "number" }, { key: "connectTimeoutMillis", type: "number" },
-            { key: "requestTimeoutMillis", type: "number" }, { key: "maxRetries", type: "number" }
+            { key: "asyncInsert", type: "checkbox" },
+            ...WAREHOUSE_CONTROLS
         ]
     },
     dorisSink: {
@@ -894,15 +905,14 @@ const OPERATOR_CATALOG = {
         runnableInRuntime: true,
         defaultConfig: {
             fenodes: "http://localhost:8030", database: "", table: "", username: "", password: "",
-            labelPrefix: "streamcraft", batchSize: 1024, flushIntervalMillis: 5000,
-            connectTimeoutMillis: 10000, requestTimeoutMillis: 30000, maxRetries: 3
+            labelPrefix: "streamcraft", batchSize: 1024, strictMode: false, ...WAREHOUSE_DEFAULTS
         },
         controls: [
             { key: "fenodes" }, { key: "labelPrefix" }, { key: "batchSize", type: "number" },
             { key: "database", label: "databaseName" }, { key: "table" },
-            { key: "username" }, { key: "password", type: "password" },
-            { key: "flushIntervalMillis", type: "number" }, { key: "connectTimeoutMillis", type: "number" },
-            { key: "requestTimeoutMillis", type: "number" }, { key: "maxRetries", type: "number" }
+            { key: "strictMode", type: "checkbox" },
+            { key: "loadTimeoutSeconds", type: "number", min: 1, optional: true },
+            ...WAREHOUSE_CONTROLS
         ]
     },
     mysqlSink: {

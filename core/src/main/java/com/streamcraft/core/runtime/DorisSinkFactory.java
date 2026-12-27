@@ -52,15 +52,16 @@ public class DorisSinkFactory {
         }
 
         private HttpResponse<String> load(URI uri, byte[] body) throws IOException, InterruptedException {
-            return send(request(uri)
+            HttpRequest.Builder builder = request(uri)
                     .expectContinue(true)
                     .header("Content-Type", "application/json")
                     .header("format", "json")
                     .header("read_json_by_line", "true")
                     .header("max_filter_ratio", "0")
-                    .header("label", label)
-                    .PUT(HttpRequest.BodyPublishers.ofByteArray(body))
-                    .build());
+                    .header("label", label);
+            if (config.strictMode()) builder.header("strict_mode", "true");
+            if (config.loadTimeoutSeconds() > 0) builder.header("timeout", Integer.toString(config.loadTimeoutSeconds()));
+            return send(builder.PUT(HttpRequest.BodyPublishers.ofByteArray(body)).build());
         }
 
         private URI backend(URI frontend, HttpResponse<String> response) {

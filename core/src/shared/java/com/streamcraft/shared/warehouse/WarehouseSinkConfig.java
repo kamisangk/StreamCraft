@@ -3,10 +3,14 @@ package com.streamcraft.shared.warehouse;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.io.Serializable;
 import java.net.URI;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
 
 /** HTTP write settings shared by ClickHouse JSONEachRow and Doris Stream Load. */
 public record WarehouseSinkConfig(String username, String password, int flushIntervalMillis,
-                                  int connectTimeoutMillis, int requestTimeoutMillis, int maxRetries)
+                                  int connectTimeoutMillis, int requestTimeoutMillis, int maxRetries,
+                                  List<String> fields, int maxBatchBytes, int retryBackoffMillis)
         implements Serializable {
 
     public static WarehouseSinkConfig parse(JsonNode config, String defaultUsername) {
@@ -18,7 +22,29 @@ public record WarehouseSinkConfig(String username, String password, int flushInt
                 positive(config, "flushIntervalMillis", 5000),
                 positive(config, "connectTimeoutMillis", 10000),
                 positive(config, "requestTimeoutMillis", 30000),
-                integer(config, "maxRetries", 3, 0, 10));
+                integer(config, "maxRetries", 3, 0, 10), fields(config),
+                integer(config, "maxBatchBytes", 0, 0, Integer.MAX_VALUE),
+                integer(config, "retryBackoffMillis", 100, 0, Integer.MAX_VALUE));
+    }
+
+    private static List<String> fields(JsonNode config) {
+        if (!config.hasNonNull("fields")) return List.of();
+        JsonNode fields = config.get("fields");
+        if (!fields.isArray()) throw new IllegalArgumentException("fields must be an array of column names.");
+        Set<String> names = new LinkedHashSet<>();
+        for (JsonNode field : fields) {
+            if (!field.isTextual() || field.textValue().isBlank() || !names.add(field.textValue().strip())) {
+                throw new IllegalArgumentException("fields must contain unique, non-empty column names.");
+            }
+        }
+        return List.copyOf(names);
+    }
+
+    public static boolean flag(JsonNode config, String field) {
+        if (config.hasNonNull(field) && !config.get(field).isBoolean()) {
+            throw new IllegalArgumentException(field + " must be a boolean.");
+        }
+        return config.path(field).asBoolean(false);
     }
 
     public static String endpoint(String value, String field) {

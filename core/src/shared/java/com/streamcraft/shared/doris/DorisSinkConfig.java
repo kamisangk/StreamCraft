@@ -7,7 +7,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 public record DorisSinkConfig(List<String> fenodes, String database, String table, String labelPrefix,
-                              int batchSize, WarehouseSinkConfig write) implements Serializable {
+                              int batchSize, boolean strictMode, int loadTimeoutSeconds, WarehouseSinkConfig write) implements Serializable {
 
     public DorisSinkConfig {
         fenodes = List.copyOf(fenodes);
@@ -39,6 +39,8 @@ public record DorisSinkConfig(List<String> fenodes, String database, String tabl
                 WarehouseSinkConfig.identifier(config, "database"),
                 WarehouseSinkConfig.identifier(config, "table"), prefix,
                 WarehouseSinkConfig.positive(config, "batchSize", 1024),
+                WarehouseSinkConfig.flag(config, "strictMode"),
+                config.hasNonNull("loadTimeoutSeconds") ? WarehouseSinkConfig.positive(config, "loadTimeoutSeconds", 0) : 0,
                 WarehouseSinkConfig.parse(config, ""));
     }
 }

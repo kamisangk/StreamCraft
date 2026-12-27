@@ -56,6 +56,30 @@ class ClickHouseSinkTestCase extends WarehouseSinkFixture {
     }
 
     @Test
+    void projectsColumnsAndSplitsByUtf8BytesBeforeTheRowLimit() throws Exception {
+        try (Server server = new Server(ok(""), ok(""))) {
+            String line = "{\"name\":\"中文\"}\n";
+            ObjectNode options = config().put("host", server.url()).put("asyncInsert", true)
+                    .put("retryBackoffMillis", 0).put("maxBatchBytes", line.getBytes(UTF_8).length + 1);
+            options.putArray("fields").add("name");
+            var sink = clickHouse(options);
+            var row = new DataEntity("1", 1, Map.of("id", 7, "name", "中文"), Map.of());
+            sink.invoke(row, null);
+            sink.invoke(row, null);
+            assertEquals(1, server.requests.size());
+            assertEquals(line, server.requests.get(0).body());
+            assertEquals("wait_end_of_query=1&async_insert=1&wait_for_async_insert=1&query=INSERT INTO `warehouse`.`orders` FORMAT JSONEachRow",
+                    URLDecoder.decode(server.requests.get(0).uri().getRawQuery(), UTF_8));
+            assertThrows(IllegalArgumentException.class, () -> sink.invoke(entity(1), null));
+            assertThrows(IllegalArgumentException.class, () -> sink.invoke(
+                    new DataEntity("2", 2, Map.of("name", "中文超限"), Map.of()), null));
+            sink.close();
+            assertEquals(line, server.requests.get(1).body());
+            assertThrows(IllegalArgumentException.class, () -> ClickHouseSinkConfig.parse(options.put("maxBatchBytes", -1)));
+        }
+    }
+
+    @Test
     void clickHouseRetriesTransientHttpFailuresAndRetainsFailedSnapshot() throws Exception {
         try (Server server = new Server(error(503), error(429), ok(""))) {
             var sink = clickHouse(config().put("host", server.url()).put("maxRetries", 1));

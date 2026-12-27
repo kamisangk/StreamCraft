@@ -44,6 +44,23 @@ class DorisSinkTestCase extends WarehouseSinkFixture {
     }
 
     @Test
+    void appliesStreamLoadOptionsAndRetainsLabelAcrossByteTriggeredRetries() throws Exception {
+        try (Server server = new Server(error(503), ok("{\"Status\":\"Success\"}"))) {
+            ObjectNode options = config().put("fenodes", server.url()).put("strictMode", true)
+                    .put("loadTimeoutSeconds", 80).put("retryBackoffMillis", 0).put("maxBatchBytes", 9);
+            options.putArray("fields").add("id");
+            var sink = doris(options);
+            sink.invoke(entity(1), null);
+            assertEquals(2, server.requests.size());
+            assertEquals(server.requests.get(0).label(), server.requests.get(1).label());
+            assertEquals("true", server.requests.get(1).headers().getFirst("strict_mode"));
+            assertEquals("80", server.requests.get(1).headers().getFirst("timeout"));
+            sink.close();
+            assertThrows(IllegalArgumentException.class, () -> DorisSinkConfig.parse(options.put("loadTimeoutSeconds", 0)));
+        }
+    }
+
+    @Test
     void dorisRetriesWithSameLabelAcrossFrontendsAndRequiresFinishedDuplicate() throws Exception {
         try (Server first = new Server(error(503), duplicate("FINISHED"));
              Server second = new Server(duplicate("RUNNING"))) {

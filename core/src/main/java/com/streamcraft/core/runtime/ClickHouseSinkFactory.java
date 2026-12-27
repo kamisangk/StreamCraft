@@ -25,7 +25,9 @@ public class ClickHouseSinkFactory {
             super(config.write(), config.bulkSize());
             String sql = "INSERT INTO `" + config.database() + "`.`" + config.table() + "` FORMAT JSONEachRow";
             String query = URLEncoder.encode(sql, StandardCharsets.UTF_8).replace("+", "%20");
-            uri = URI.create(config.host() + "/?wait_end_of_query=1&query=" + query);
+            // A checkpoint must wait for asynchronous inserts to finish on the server.
+            String async = config.asyncInsert() ? "&async_insert=1&wait_for_async_insert=1" : "";
+            uri = URI.create(config.host() + "/?wait_end_of_query=1" + async + "&query=" + query);
         }
 
         @Override
