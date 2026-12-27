@@ -2067,6 +2067,7 @@
                                         <label for="deduplicate-late-data-strategy" class="sc-form-label" th:text="#{studio.field.lateDataStrategy}">Late data strategy</label>
                                         <select id="deduplicate-late-data-strategy" class="sc-input">
                                             <option value="DISCARD" th:text="#{studio.select.lateData.drop}">Discard after window closes</option>
+                                            <option value="FAIL" th:text="#{studio.record.failRecord}">Fail the task</option>
                                         </select>
                                     </div>
                                 </div>

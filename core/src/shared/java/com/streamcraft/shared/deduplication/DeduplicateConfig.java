@@ -12,7 +12,8 @@ public record DeduplicateConfig(
         String eventTimeField,
         Long windowSeconds,
         Long watermarkDelaySeconds,
-        LateDataStrategy lateDataStrategy) implements Serializable {
+        LateDataStrategy lateDataStrategy,
+        long idleTimeoutSeconds) implements Serializable {
 
     public DeduplicateConfig {
         keyFields = keyFields == null ? List.of() : List.copyOf(keyFields);
@@ -39,6 +40,7 @@ public record DeduplicateConfig(
     }
 
     public enum LateDataStrategy {
-        DISCARD
+        DISCARD,
+        FAIL
     }
 }

@@ -8,6 +8,7 @@ import com.streamcraft.shared.aggregation.AggregateConfig.SortDirection;
 import java.io.Serializable;
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -49,7 +50,7 @@ final class AggregateMetricSupport {
 
         @Override
         public MetricsAccumulator merge(MetricsAccumulator first, MetricsAccumulator second) {
-            return first.merge(second);
+            return first.merge(second, config.maxCollectSize());
         }
     }
 
@@ -94,8 +95,8 @@ final class AggregateMetricSupport {
                                 : AggregateRuntimeConfig.rawValue(entity, spec.sortPath());
                         metric.topValues.add(new TopValue(rawValue, sortValue == null ? rawValue : sortValue));
                     }
-                    case COLLECT_LIST -> metric.listValues.add(rawValue);
-                    case COLLECT_SET -> metric.setValues.add(rawValue);
+                    case COLLECT_LIST -> collect(metric.listValues, rawValue, config.maxCollectSize());
+                    case COLLECT_SET -> collect(metric.setValues, rawValue, config.maxCollectSize());
                     case COUNT -> {
                     }
                 }
@@ -103,11 +104,12 @@ final class AggregateMetricSupport {
             return this;
         }
 
-        private MetricsAccumulator merge(MetricsAccumulator other) {
+        private MetricsAccumulator merge(MetricsAccumulator other, int maxCollectSize) {
             if (group.isEmpty()) {
                 group = other.group;
             }
-            other.metrics.forEach((key, value) -> metrics.merge(key, value, MetricValue::merge));
+            other.metrics.forEach((key, value) -> metrics.merge(key, value,
+                    (first, second) -> first.merge(second, maxCollectSize)));
             return this;
         }
 
@@ -152,7 +154,7 @@ final class AggregateMetricSupport {
             max = max == null ? value : Math.max(max, value);
         }
 
-        private MetricValue merge(MetricValue other) {
+        private MetricValue merge(MetricValue other, int maxCollectSize) {
             count += other.count;
             sum += other.sum;
             if (other.min != null) {
@@ -171,8 +173,8 @@ final class AggregateMetricSupport {
                 hasLastValue = true;
             }
             topValues.addAll(other.topValues);
-            listValues.addAll(other.listValues);
-            setValues.addAll(other.setValues);
+            other.listValues.forEach(value -> collect(listValues, value, maxCollectSize));
+            other.setValues.forEach(value -> collect(setValues, value, maxCollectSize));
             return this;
         }
 
@@ -194,6 +196,12 @@ final class AggregateMetricSupport {
                 case COLLECT_LIST -> List.copyOf(listValues);
                 case COLLECT_SET -> List.copyOf(setValues);
             };
+        }
+    }
+
+    private static void collect(Collection<Object> values, Object value, int limit) {
+        if (limit == 0 || values.size() < limit) {
+            values.add(value);
         }
     }
 

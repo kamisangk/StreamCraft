@@ -13,7 +13,9 @@ public record StreamJoinConfig(
         TimeUnit timeUnit,
         long windowBefore,
         long windowAfter,
-        long watermarkDelay) implements Serializable {
+        long watermarkDelay,
+        long idleTimeoutSeconds,
+        long maxRecordsPerKey) implements Serializable {
 
     public StreamJoinConfig {
         leftKeyField = leftKeyField == null ? "" : leftKeyField.trim();

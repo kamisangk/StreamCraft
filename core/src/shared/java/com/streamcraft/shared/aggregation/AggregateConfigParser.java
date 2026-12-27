@@ -36,6 +36,8 @@ public final class AggregateConfigParser {
         long windowSize = longValue(safeConfig, "windowSize", 60, error);
         long windowSlide = longValue(safeConfig, "windowSlide", 10, error);
         long watermarkDelay = longValue(safeConfig, "watermarkDelay", 30, error);
+        long allowedLateness = longValue(safeConfig, "allowedLateness", 0, error);
+        int maxCollectSize = intValue(safeConfig, "maxCollectSize", 0, error);
         String eventTimeField = text(safeConfig, "eventTimeField", "");
         EventTimeUnit eventTimeUnit = parseEnum(text(safeConfig, "eventTimeUnit", "MILLISECONDS"),
                 EventTimeUnit.class,
@@ -55,6 +57,12 @@ public final class AggregateConfigParser {
         }
         if (timeMode == TimeMode.EVENT_TIME && watermarkDelay < 0) {
             throw error.apply(ValidationError.watermarkDelayNonNegative());
+        }
+        if (allowedLateness < 0 || allowedLateness > Long.MAX_VALUE / 1000) {
+            throw error.apply(ValidationError.unsupportedValue("allowedLateness", Long.toString(allowedLateness)));
+        }
+        if (maxCollectSize < 0) {
+            throw error.apply(ValidationError.unsupportedValue("maxCollectSize", Integer.toString(maxCollectSize)));
         }
         if (windowType == WindowType.COUNT) {
             if (countWindowSize <= 0) {
@@ -103,6 +111,8 @@ public final class AggregateConfigParser {
                 windowSize,
                 windowSlide,
                 watermarkDelay,
+                allowedLateness,
+                maxCollectSize,
                 eventTimeField,
                 eventTimeUnit,
                 outputMode,

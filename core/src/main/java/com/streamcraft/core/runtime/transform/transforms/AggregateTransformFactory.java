@@ -27,6 +27,7 @@ import org.apache.flink.streaming.api.windowing.assigners.SlidingEventTimeWindow
 import org.apache.flink.streaming.api.windowing.assigners.SlidingProcessingTimeWindows;
 import org.apache.flink.streaming.api.windowing.assigners.TumblingEventTimeWindows;
 import org.apache.flink.streaming.api.windowing.assigners.TumblingProcessingTimeWindows;
+import org.apache.flink.streaming.api.windowing.assigners.WindowAssigner;
 import org.apache.flink.streaming.api.windowing.windows.TimeWindow;
 
 public class AggregateTransformFactory implements TransformFactory {
@@ -68,40 +69,25 @@ public class AggregateTransformFactory implements TransformFactory {
                 context.config().windowSlide(),
                 context.config().timeUnit());
 
+        boolean sliding = context.config().windowType() == WindowType.SLIDING_TIME;
+        WindowAssigner<Object, TimeWindow> windows;
+        Duration allowedLateness = Duration.ZERO;
+        if (context.config().timeMode() == TimeMode.EVENT_TIME) {
+            windows = sliding ? SlidingEventTimeWindows.of(windowSize, windowSlide)
+                    : TumblingEventTimeWindows.of(windowSize);
+            allowedLateness = Duration.ofSeconds(context.config().allowedLateness());
+        } else {
+            windows = sliding ? SlidingProcessingTimeWindows.of(windowSize, windowSlide)
+                    : TumblingProcessingTimeWindows.of(windowSize);
+        }
         if (context.config().grouped()) {
-            if (context.config().windowType() == WindowType.SLIDING_TIME) {
-                if (context.config().timeMode() == TimeMode.EVENT_TIME) {
-                    return input.keyBy(new GroupKeySelector(context.config()))
-                            .window(SlidingEventTimeWindows.of(windowSize, windowSlide))
-                            .aggregate(aggregateFunction, new GroupedTimeWindowProcessFunction(context));
-                }
-                return input.keyBy(new GroupKeySelector(context.config()))
-                        .window(SlidingProcessingTimeWindows.of(windowSize, windowSlide))
-                        .aggregate(aggregateFunction, new GroupedTimeWindowProcessFunction(context));
-            }
-            if (context.config().timeMode() == TimeMode.EVENT_TIME) {
-                return input.keyBy(new GroupKeySelector(context.config()))
-                        .window(TumblingEventTimeWindows.of(windowSize))
-                        .aggregate(aggregateFunction, new GroupedTimeWindowProcessFunction(context));
-            }
             return input.keyBy(new GroupKeySelector(context.config()))
-                    .window(TumblingProcessingTimeWindows.of(windowSize))
+                    .window(windows)
+                    .allowedLateness(allowedLateness)
                     .aggregate(aggregateFunction, new GroupedTimeWindowProcessFunction(context));
         }
-
-        if (context.config().windowType() == WindowType.SLIDING_TIME) {
-            if (context.config().timeMode() == TimeMode.EVENT_TIME) {
-                return input.windowAll(SlidingEventTimeWindows.of(windowSize, windowSlide))
-                        .aggregate(aggregateFunction, new AllTimeWindowProcessFunction(context));
-            }
-            return input.windowAll(SlidingProcessingTimeWindows.of(windowSize, windowSlide))
-                    .aggregate(aggregateFunction, new AllTimeWindowProcessFunction(context));
-        }
-        if (context.config().timeMode() == TimeMode.EVENT_TIME) {
-            return input.windowAll(TumblingEventTimeWindows.of(windowSize))
-                    .aggregate(aggregateFunction, new AllTimeWindowProcessFunction(context));
-        }
-        return input.windowAll(TumblingProcessingTimeWindows.of(windowSize))
+        return input.windowAll(windows)
+                .allowedLateness(allowedLateness)
                 .aggregate(aggregateFunction, new AllTimeWindowProcessFunction(context));
     }
 

@@ -55,6 +55,9 @@ public class StreamJoinTransformFactory implements TransformFactory {
                     .<DataEntity>forBoundedOutOfOrderness(Duration.ofMillis(config.watermarkDelayMillis()))
                     .withTimestampAssigner((SerializableTimestampAssigner<DataEntity>)
                             (element, recordTimestamp) -> element.timestamp());
+            if (config.idleTimeoutSeconds() > 0) {
+                watermarkStrategy = watermarkStrategy.withIdleness(Duration.ofSeconds(config.idleTimeoutSeconds()));
+            }
             left = left.assignTimestampsAndWatermarks(watermarkStrategy);
             right = right.assignTimestampsAndWatermarks(watermarkStrategy);
         }
@@ -88,7 +91,9 @@ public class StreamJoinTransformFactory implements TransformFactory {
             TimeMode timeMode,
             long windowBeforeMillis,
             long windowAfterMillis,
-            long watermarkDelayMillis) implements Serializable {
+            long watermarkDelayMillis,
+            long idleTimeoutSeconds,
+            long maxRecordsPerKey) implements Serializable {
 
         private static final long serialVersionUID = 1L;
 
@@ -103,7 +108,9 @@ public class StreamJoinTransformFactory implements TransformFactory {
                     config.timeMode(),
                     toMillis(config.windowBefore(), config.timeUnit()),
                     toMillis(config.windowAfter(), config.timeUnit()),
-                    toMillis(config.watermarkDelay(), config.timeUnit()));
+                    toMillis(config.watermarkDelay(), config.timeUnit()),
+                    config.idleTimeoutSeconds(),
+                    config.maxRecordsPerKey());
         }
     }
 
@@ -134,6 +141,7 @@ public class StreamJoinTransformFactory implements TransformFactory {
         private transient ListState<BufferedJoinRecord> rightState;
         private transient ValueState<Long> leftExpiry;
         private transient ValueState<Long> rightExpiry;
+        private transient ValueState<Long> bufferedCount;
 
         private StreamJoinFunction(String nodeId, StreamJoinRuntimeConfig config) {
             this.nodeId = nodeId;
@@ -152,6 +160,9 @@ public class StreamJoinTransformFactory implements TransformFactory {
                     })));
             leftExpiry = getRuntimeContext().getState(new ValueStateDescriptor<>("stream-join-left-expiry", Long.class));
             rightExpiry = getRuntimeContext().getState(new ValueStateDescriptor<>("stream-join-right-expiry", Long.class));
+            if (config.maxRecordsPerKey() > 0) {
+                bufferedCount = getRuntimeContext().getState(new ValueStateDescriptor<>("stream-join-count", Long.class));
+            }
         }
 
         @Override
@@ -162,6 +173,7 @@ public class StreamJoinTransformFactory implements TransformFactory {
                 return;
             }
 
+            reserveRecord(joinKey);
             long referenceTime = referenceTime(left, context);
             BufferedJoinRecord currentLeft = BufferedJoinRecord.left(left, referenceTime, referenceTime + config.windowAfterMillis());
             boolean matched = false;
@@ -182,6 +194,7 @@ public class StreamJoinTransformFactory implements TransformFactory {
                 return;
             }
 
+            reserveRecord(joinKey);
             long referenceTime = referenceTime(right, context);
             boolean markMatches = false;
             for (BufferedJoinRecord leftRecord : leftState.get()) {
@@ -201,6 +214,30 @@ public class StreamJoinTransformFactory implements TransformFactory {
             }
             long expiry = referenceTime + config.windowBeforeMillis();
             append(rightState, rightExpiry, BufferedJoinRecord.right(right, referenceTime, expiry), context.timerService());
+        }
+
+        private void reserveRecord(String joinKey) throws Exception {
+            if (bufferedCount == null) {
+                return;
+            }
+            Long indexed = bufferedCount.value();
+            long count = 0;
+            if (indexed != null) {
+                count = indexed;
+            } else {
+                // A restored checkpoint can contain records from before the limit was enabled.
+                for (BufferedJoinRecord ignored : leftState.get()) {
+                    count++;
+                }
+                for (BufferedJoinRecord ignored : rightState.get()) {
+                    count++;
+                }
+            }
+            if (count >= config.maxRecordsPerKey()) {
+                throw new IllegalStateException("STREAM_JOIN %s exceeded maxRecordsPerKey=%d for key '%s' (left + right)"
+                        .formatted(nodeId, config.maxRecordsPerKey(), joinKey));
+            }
+            bufferedCount.update(count + 1);
         }
 
         private void append(ListState<BufferedJoinRecord> state, ValueState<Long> nextExpiry,
@@ -236,7 +273,7 @@ public class StreamJoinTransformFactory implements TransformFactory {
             }
             List<BufferedJoinRecord> retained = new ArrayList<>();
             Long next = null;
-            boolean changed = false;
+            long expired = 0;
             for (BufferedJoinRecord record : state.get()) {
                 if (record.expireAt() > timestamp) {
                     retained.add(record);
@@ -244,14 +281,22 @@ public class StreamJoinTransformFactory implements TransformFactory {
                         next = record.expireAt();
                     }
                 } else {
-                    changed = true;
+                    expired++;
                     if (config.joinType() == JoinType.LEFT && !record.matched()) {
                         out.collect(unmatched(record.entity()));
                     }
                 }
             }
-            if (changed) {
+            if (expired > 0) {
                 state.update(retained);
+                Long count = bufferedCount == null ? null : bufferedCount.value();
+                if (count != null) {
+                    if (count == expired) {
+                        bufferedCount.clear();
+                    } else {
+                        bufferedCount.update(count - expired);
+                    }
+                }
             }
             nextExpiry.clear();
             if (next != null) {

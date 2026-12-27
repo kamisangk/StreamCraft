@@ -6,6 +6,7 @@ import com.streamcraft.core.runtime.transform.TransformFactory;
 import com.streamcraft.core.runtime.transform.TransformOutputs;
 import com.streamcraft.shared.deduplication.DeduplicateConfig;
 import com.streamcraft.shared.deduplication.DeduplicateConfig.KeepStrategy;
+import com.streamcraft.shared.deduplication.DeduplicateConfig.LateDataStrategy;
 import com.streamcraft.shared.deduplication.DeduplicateConfig.TimeMode;
 import com.streamcraft.shared.deduplication.DeduplicateConfigParser;
 import com.streamcraft.shared.fields.FieldPathSupport;
@@ -31,6 +32,7 @@ import org.apache.flink.streaming.api.functions.KeyedProcessFunction;
 import org.apache.flink.streaming.api.windowing.assigners.TumblingEventTimeWindows;
 import org.apache.flink.streaming.api.windowing.windows.TimeWindow;
 import org.apache.flink.util.Collector;
+import org.apache.flink.util.OutputTag;
 
 public class DeduplicateTransformFactory implements TransformFactory {
 
@@ -51,21 +53,31 @@ public class DeduplicateTransformFactory implements TransformFactory {
             DataStream<DataEntity> input,
             PipelineNode node,
             DeduplicateConfig config) {
-        return input
+        var windows = input
                 .filter(entity -> eventTimestamp(entity, config.eventTimeField()) != null)
                 .assignTimestampsAndWatermarks(watermarkStrategy(config))
                 .keyBy(new DeduplicateKeySelector(config.keyFields()))
                 .window(TumblingEventTimeWindows.of(Duration.ofSeconds(config.windowSeconds())))
-                .allowedLateness(Duration.ZERO)
-                .process(new EventTimeDeduplicateWindowFunction(config.eventTimeField(), config.keepStrategy()))
-                .name(node.name());
+                .allowedLateness(Duration.ZERO);
+        var function = new EventTimeDeduplicateWindowFunction(config.eventTimeField(), config.keepStrategy());
+        if (config.lateDataStrategy() == LateDataStrategy.DISCARD) {
+            return windows.process(function).name(node.name());
+        }
+        // Let Flink decide lateness after key partitioning, when the entire window has closed.
+        OutputTag<DataEntity> late = new OutputTag<>(node.id() + "-late", input.getType());
+        var selected = windows.sideOutputLateData(late).process(function).name(node.name());
+        return selected.union(selected.getSideOutput(late).filter(entity -> {
+            throw new IllegalStateException("DEDUPLICATE onLateData=FAIL: window closed for record " + entity.id());
+        }));
     }
 
     private static WatermarkStrategy<DataEntity> watermarkStrategy(DeduplicateConfig config) {
-        return WatermarkStrategy
+        WatermarkStrategy<DataEntity> strategy = WatermarkStrategy
                 .<DataEntity>forBoundedOutOfOrderness(Duration.ofSeconds(config.watermarkDelaySeconds()))
                 .withTimestampAssigner((SerializableTimestampAssigner<DataEntity>)
                         (element, recordTimestamp) -> eventTimestamp(element, config.eventTimeField()));
+        return config.idleTimeoutSeconds() > 0
+                ? strategy.withIdleness(Duration.ofSeconds(config.idleTimeoutSeconds())) : strategy;
     }
 
     private static Long eventTimestamp(DataEntity element, String eventTimeField) {

@@ -41,11 +41,15 @@ public final class DeduplicateConfigParser {
         Long windowSeconds = optionalLong(safeConfig, "windowSeconds", error);
         Long watermarkDelaySeconds = optionalLong(safeConfig, "watermarkDelaySeconds", error);
         String eventTimeField = text(safeConfig, "eventTimeField", "");
-        LateDataStrategy lateDataStrategy = parseEnum(
-                text(safeConfig, "lateDataStrategy", "DISCARD"),
-                LateDataStrategy.class,
-                "lateDataStrategy",
-                error);
+        String strategyField = safeConfig.hasNonNull("onLateData") ? "onLateData" : "lateDataStrategy";
+        String strategy = text(safeConfig, strategyField, "DISCARD");
+        LateDataStrategy lateDataStrategy = "DROP".equalsIgnoreCase(strategy)
+                ? LateDataStrategy.DISCARD : parseEnum(strategy, LateDataStrategy.class, strategyField, error);
+        long idleTimeoutSeconds = safeConfig.hasNonNull("idleTimeoutSeconds")
+                ? longValue(safeConfig, "idleTimeoutSeconds", error) : 0L;
+        if (idleTimeoutSeconds < 0 || idleTimeoutSeconds > Long.MAX_VALUE / 1_000_000_000L) {
+            throw error.apply(ValidationError.unsupportedValue("idleTimeoutSeconds", Long.toString(idleTimeoutSeconds)));
+        }
 
         if (timeMode == TimeMode.PROCESSING_TIME) {
             if (ttlSeconds == null || ttlSeconds <= 0) {
@@ -63,7 +67,8 @@ public final class DeduplicateConfigParser {
                     eventTimeField,
                     windowSeconds,
                     watermarkDelaySeconds,
-                    lateDataStrategy);
+                    lateDataStrategy,
+                    idleTimeoutSeconds);
         }
 
         if (eventTimeField.isBlank()) {
@@ -84,7 +89,8 @@ public final class DeduplicateConfigParser {
                 eventTimeField,
                 windowSeconds,
                 watermarkDelaySeconds,
-                lateDataStrategy);
+                lateDataStrategy,
+                idleTimeoutSeconds);
     }
 
     private static List<String> textArray(JsonNode config, String fieldName) {

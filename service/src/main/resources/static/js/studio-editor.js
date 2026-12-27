@@ -128,6 +128,11 @@ const ELASTICSEARCH_CONTROLS = [
     { key: "retryBackoffMillis", type: "number", min: 0 }
 ];
 
+const IDLE_TIMEOUT_CONTROL = {
+    key: "idleTimeoutSeconds", initial: 0, type: "number", min: 0, max: 9223372036,
+    visible: config => config.timeMode === "EVENT_TIME"
+};
+
 const OPERATOR_CATALOG = {
     kafkaSource: {
         type: "SOURCE",
@@ -713,7 +718,8 @@ const OPERATOR_CATALOG = {
             lateDataStrategy: "DISCARD",
             duplicateStrategy: "DISCARD",
             note: ""
-        }
+        },
+        extraControls: [IDLE_TIMEOUT_CONTROL]
     },
     lookupEnrich: {
         type: "TRANSFORMER",
@@ -763,7 +769,11 @@ const OPERATOR_CATALOG = {
             watermarkDelay: 30,
             lateDataStrategy: "DROP",
             note: ""
-        }
+        },
+        extraControls: [
+            IDLE_TIMEOUT_CONTROL,
+            { key: "maxRecordsPerKey", initial: 0, type: "number", min: 0, max: Number.MAX_SAFE_INTEGER }
+        ]
     },
     flatten: {
         type: "TRANSFORMER",
@@ -820,7 +830,12 @@ const OPERATOR_CATALOG = {
         operator: "AGGREGATE",
         defaultName: t("studio.operator.aggregate", "Aggregate"),
         runnableInRuntime: true,
-        defaultConfig: { mode: "GLOBAL", groupBy: [], windowType: "TUMBLING_TIME", timeMode: "PROCESSING_TIME", timeUnit: "SECONDS", windowSize: 60, windowSlide: 10, watermarkDelay: 30, eventTimeField: "", eventTimeUnit: "MILLISECONDS", outputMode: "NESTED", windowStartField: "windowStart", windowEndField: "windowEnd", countWindowSize: 100, aggregations: [{ function: "COUNT", field: "", outputField: "count" }], note: "" }
+        defaultConfig: { mode: "GLOBAL", groupBy: [], windowType: "TUMBLING_TIME", timeMode: "PROCESSING_TIME", timeUnit: "SECONDS", windowSize: 60, windowSlide: 10, watermarkDelay: 30, eventTimeField: "", eventTimeUnit: "MILLISECONDS", outputMode: "NESTED", windowStartField: "windowStart", windowEndField: "windowEnd", countWindowSize: 100, aggregations: [{ function: "COUNT", field: "", outputField: "count" }], note: "" },
+        extraControls: [
+            { key: "allowedLateness", initial: 0, type: "number", min: 0, max: Number.MAX_SAFE_INTEGER,
+                visible: config => config.timeMode === "EVENT_TIME" && config.windowType !== "COUNT" },
+            { key: "maxCollectSize", initial: 0, type: "number", min: 0 }
+        ]
     },
     customCode: {
         type: "TRANSFORMER",
@@ -5400,6 +5415,12 @@ function normalizeNode(node) {
         config.writeMode = String(node.config?.writeMode ?? "").trim().toUpperCase() || (config.enableUpsert ? "UPSERT" : "INSERT");
         if ("enableUpsert" in config) config.enableUpsert = config.writeMode === "UPSERT";
     }
+    if (node.operator === "DEDUPLICATE") {
+        const config = normalizedNode.config;
+        const policy = String(config.onLateData ?? config.lateDataStrategy).trim().toUpperCase();
+        config.lateDataStrategy = policy === "DROP" ? "DISCARD" : policy;
+        delete config.onLateData;
+    }
     if (node.operator === "CAST" && normalizedNode.config.targetType === "INTEGER") {
         normalizedNode.config.targetType = "INT";
     }
@@ -5548,8 +5569,8 @@ function validateDeduplicateConfig(node) {
         if (!["FIRST", "LAST", "EVENT_TIME_LATEST"].includes(config.keepStrategy || "EVENT_TIME_LATEST")) {
             return { ok: false, message: t("studio.validation.deduplicate.keepStrategyUnsupported", "{0}: event-time keep strategy must be FIRST, LAST, or EVENT_TIME_LATEST.", [nodeName]) };
         }
-        if ((config.lateDataStrategy || "DISCARD") !== "DISCARD") {
-            return { ok: false, message: t("studio.validation.deduplicate.lateDataStrategyUnsupported", "{0}: late data strategy must be DISCARD.", [nodeName]) };
+        if (!["DISCARD", "FAIL"].includes(config.lateDataStrategy || "DISCARD")) {
+            return { ok: false, message: t("studio.validation.deduplicate.lateDataStrategyUnsupported", "{0}: late data strategy must be DISCARD or FAIL.", [nodeName]) };
         }
     }
     if ((config.duplicateStrategy || "DISCARD") !== "DISCARD") {
@@ -7573,7 +7594,7 @@ function bindInspectorInputs() {
         updatePutValueModeUI(byId("put-value-mode")?.value || "LITERAL");
     });
 
-    ["cast-target-type"].forEach(id => {
+    ["cast-target-type", "aggregate-time-mode", "aggregate-window-type", "deduplicate-time-mode", "stream-join-time-mode"].forEach(id => {
         byId(id)?.addEventListener("change", () => {
             const node = findNodeById(state.selectedNodeId);
             if (node?.type === "TRANSFORMER") renderConnectorControls(node, "record-transform-config");

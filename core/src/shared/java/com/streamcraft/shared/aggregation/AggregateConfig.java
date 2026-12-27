@@ -11,6 +11,8 @@ public record AggregateConfig(
         long windowSize,
         long windowSlide,
         long watermarkDelay,
+        long allowedLateness,
+        int maxCollectSize,
         String eventTimeField,
         EventTimeUnit eventTimeUnit,
         OutputMode outputMode,

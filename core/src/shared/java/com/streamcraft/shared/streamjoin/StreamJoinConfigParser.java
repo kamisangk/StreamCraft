@@ -49,6 +49,15 @@ public final class StreamJoinConfigParser {
             throw error.apply(ValidationError.watermarkDelayNonNegative());
         }
 
+        long idleTimeoutSeconds = longValue(safeConfig, "idleTimeoutSeconds", 0L, error);
+        if (idleTimeoutSeconds < 0 || idleTimeoutSeconds > Long.MAX_VALUE / 1_000_000_000L) {
+            throw error.apply(ValidationError.unsupportedValue("idleTimeoutSeconds", Long.toString(idleTimeoutSeconds)));
+        }
+        long maxRecordsPerKey = longValue(safeConfig, "maxRecordsPerKey", 0L, error);
+        if (maxRecordsPerKey < 0) {
+            throw error.apply(ValidationError.unsupportedValue("maxRecordsPerKey", Long.toString(maxRecordsPerKey)));
+        }
+
         return new StreamJoinConfig(
                 leftKeyField,
                 rightKeyField,
@@ -60,7 +69,9 @@ public final class StreamJoinConfigParser {
                 parseEnum(text(safeConfig, "timeUnit", "SECONDS"), TimeUnit.class, "timeUnit", error),
                 windowBefore,
                 windowAfter,
-                watermarkDelay);
+                watermarkDelay,
+                idleTimeoutSeconds,
+                maxRecordsPerKey);
     }
 
     private static String text(JsonNode config, String fieldName, String fallback) {
