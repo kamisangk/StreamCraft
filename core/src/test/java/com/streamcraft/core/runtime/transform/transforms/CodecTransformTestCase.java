@@ -18,6 +18,8 @@ import java.util.List;
 import java.util.Map;
 import org.apache.flink.api.common.functions.DefaultOpenContext;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 class CodecTransformTestCase {
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -40,6 +42,48 @@ class CodecTransformTestCase {
         assertSame(missing, cast(missing, config));
         DataEntity empty = invalid.withField("in", null);
         assertSame(empty, cast(empty, config));
+    }
+
+    @Test
+    void castTruncatesTowardZeroBeforeCheckingIntegerBounds() {
+        ObjectNode config = JSON.createObjectNode().put("onError", "FAIL").put("targetType", "INT");
+        assertEquals(Integer.MAX_VALUE, cast(input("2147483647.99"), config).fields().get("out"));
+        assertEquals(Integer.MIN_VALUE, cast(input("-2147483648.99"), config).fields().get("out"));
+        assertEquals(0, cast(input("-1e-2147483647"), config).fields().get("out"));
+        config.put("targetType", "LONG");
+        assertEquals(Long.MAX_VALUE, cast(input("9223372036854775807.9"), config).fields().get("out"));
+        assertEquals(Long.MIN_VALUE, cast(input("-9223372036854775808.9"), config).fields().get("out"));
+        assertEquals(0L, cast(input("0e2147483647"), config).fields().get("out"));
+        assertEquals(1_000_000_000_000_000_000L, cast(input("1e18"), config).fields().get("out"));
+    }
+
+    @Test
+    void castAcceptsFiniteFloatingPointBounds() {
+        ObjectNode config = JSON.createObjectNode().put("onError", "FAIL").put("targetType", "FLOAT");
+        assertEquals(Float.MAX_VALUE, cast(input(Float.MAX_VALUE), config).fields().get("out"));
+        config.put("targetType", "DOUBLE");
+        assertEquals(-Double.MAX_VALUE, cast(input(-Double.MAX_VALUE), config).fields().get("out"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "INT, 2147483648", "INTEGER, -2147483649",
+            "LONG, 9223372036854775808", "LONG, -9223372036854775809", "LONG, 1e2147483647",
+            "FLOAT, NaN", "FLOAT, Infinity", "FLOAT, -Infinity", "FLOAT, 1e39",
+            "DOUBLE, NaN", "DOUBLE, Infinity", "DOUBLE, -Infinity", "DOUBLE, -1e309"
+    })
+    void castAppliesErrorPolicyAndRejectsInvalidNumericDefaults(String type, String value) {
+        ObjectNode config = JSON.createObjectNode().put("targetType", type);
+        DataEntity invalid = input(value).withField("out", "old");
+        assertSame(invalid, cast(invalid, config));
+        assertNull(cast(invalid, config.put("onError", "SET_NULL")).fields().get("out"));
+        config.put("onError", "FAIL");
+        assertThrows(IllegalArgumentException.class, () -> cast(invalid, config));
+        config.put("onError", "USE_DEFAULT").put("defaultValue", "9");
+        Number expected = Map.of("INT", 9, "INTEGER", 9, "LONG", 9L, "FLOAT", 9f, "DOUBLE", 9d).get(type);
+        assertEquals(expected, cast(invalid, config).fields().get("out"));
+        config.put("defaultValue", value);
+        assertThrows(IllegalArgumentException.class, () -> CodecTransformConfig.parseCast(config));
     }
 
     @Test

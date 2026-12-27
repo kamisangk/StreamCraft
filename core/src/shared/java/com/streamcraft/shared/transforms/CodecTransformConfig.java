@@ -3,6 +3,7 @@ package com.streamcraft.shared.transforms;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.io.Serializable;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.text.ParsePosition;
 import java.text.SimpleDateFormat;
 import java.util.Date;
@@ -21,10 +22,22 @@ public final class CodecTransformConfig {
         public Object convert(String value) {
             return switch (targetType) {
                 case "STRING" -> value;
-                case "INTEGER", "INT" -> new BigDecimal(value).intValue();
-                case "LONG" -> new BigDecimal(value).longValue();
-                case "DOUBLE" -> Double.parseDouble(value);
-                case "FLOAT" -> Float.parseFloat(value);
+                case "INTEGER", "INT" -> truncate(value).intValueExact();
+                case "LONG" -> truncate(value).longValueExact();
+                case "DOUBLE" -> {
+                    double result = Double.parseDouble(value);
+                    if (!Double.isFinite(result)) {
+                        throw new ArithmeticException("DOUBLE out of range");
+                    }
+                    yield result;
+                }
+                case "FLOAT" -> {
+                    float result = Float.parseFloat(value);
+                    if (!Float.isFinite(result)) {
+                        throw new ArithmeticException("FLOAT out of range");
+                    }
+                    yield result;
+                }
                 case "BOOLEAN" -> {
                     if ("true".equalsIgnoreCase(value) || "1".equals(value)) {
                         yield true;
@@ -45,6 +58,19 @@ public final class CodecTransformConfig {
                 }
                 default -> throw new IllegalArgumentException("Unsupported targetType");
             };
+        }
+
+        private static BigDecimal truncate(String value) {
+            BigDecimal number = new BigDecimal(value);
+            // Bound the exponent before setScale can materialize a huge power of ten.
+            long integerDigits = (long) number.precision() - number.scale();
+            if (number.signum() == 0 || integerDigits <= 0) {
+                return BigDecimal.ZERO;
+            }
+            if (integerDigits > 19) {
+                throw new ArithmeticException("Integer out of range");
+            }
+            return number.setScale(0, RoundingMode.DOWN);
         }
     }
 
