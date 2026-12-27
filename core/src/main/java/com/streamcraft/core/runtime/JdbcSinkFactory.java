@@ -104,11 +104,10 @@ public class JdbcSinkFactory {
         @Override
         public void close() throws Exception {
             synchronized (this) {
-                if (buffer != null) {
-                    flush();
-                }
-                if (connection != null) {
-                    connection.close();
+                try (Connection ignored = connection) {
+                    if (buffer != null) {
+                        flush();
+                    }
                 }
             }
         }
@@ -188,18 +187,14 @@ public class JdbcSinkFactory {
         private void flushUpserts(List<DataEntity> records) throws Exception {
             try (PreparedStatement updateStatement = connection.prepareStatement(updateSql(config));
                     PreparedStatement insertStatement = connection.prepareStatement(insertSql(config))) {
-                boolean hasPendingInserts = false;
                 for (DataEntity record : records) {
                     bindUpsertUpdate(updateStatement, record.fields());
                     int updatedRows = updateStatement.executeUpdate();
                     if (updatedRows == 0) {
                         bindFields(insertStatement, config.fields(), record.fields(), 1);
-                        insertStatement.addBatch();
-                        hasPendingInserts = true;
+                        // Later updates in this transaction must see new keys using the database's equality rules.
+                        insertStatement.executeUpdate();
                     }
-                }
-                if (hasPendingInserts) {
-                    insertStatement.executeBatch();
                 }
             }
         }

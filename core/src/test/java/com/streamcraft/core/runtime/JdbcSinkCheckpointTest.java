@@ -3,6 +3,7 @@ package com.streamcraft.core.runtime;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.streamcraft.core.model.DataEntity;
 import com.streamcraft.shared.jdbc.JdbcSinkConfig;
@@ -16,6 +17,46 @@ import org.apache.flink.runtime.state.FunctionSnapshotContext;
 import org.junit.jupiter.api.Test;
 
 class JdbcSinkCheckpointTest {
+
+    @Test
+    void upsertUpdatesNewKeysInTheSameTransaction() throws Exception {
+        String url = createDatabase("upsert_repeated_key");
+        JdbcSinkConfig config = new JdbcSinkConfig(url, "org.h2.Driver", "", "", "orders_out",
+                JdbcSinkConfig.WriteMode.UPSERT, List.of("id", "customer_name"), List.of("id"), 100, 60_000L);
+        try (Connection connection = DriverManager.getConnection(url)) {
+            var sink = new JdbcSinkFactory.JdbcSinkFunction(config, connection);
+            sink.open(null);
+            sink.invoke(entity(1L, "Ada"), null);
+            sink.invoke(entity(2L, "Alan"), null);
+            sink.invoke(entity(1L, "Grace"), null);
+            sink.snapshotState(context(1L));
+            try (Connection observer = DriverManager.getConnection(url);
+                    Statement statement = observer.createStatement();
+                    var rows = statement.executeQuery("select customer_name from orders_out order by id")) {
+                assertTrue(rows.next());
+                assertEquals("Grace", rows.getString(1));
+                assertTrue(rows.next());
+                assertEquals("Alan", rows.getString(1));
+                assertFalse(rows.next());
+            }
+        }
+    }
+
+    @Test
+    void failedFinalFlushRollsBackAndClosesTheConnection() throws Exception {
+        String url = createDatabase("close_rollback");
+        try (Connection connection = DriverManager.getConnection(url)) {
+            var sink = new JdbcSinkFactory.JdbcSinkFunction(config(url), connection);
+            sink.open(null);
+            sink.invoke(entity(1L, "Ada"), null);
+            sink.invoke(entity(1L, "Grace"), null);
+            assertThrows(java.sql.SQLException.class, sink::close);
+            assertTrue(connection.isClosed());
+            try (Connection observer = DriverManager.getConnection(url)) {
+                assertEquals(0, countRows(observer));
+            }
+        }
+    }
 
     @Test
     void lowVolumeRecordsAreDurableBeforeSnapshotReturns() throws Exception {
