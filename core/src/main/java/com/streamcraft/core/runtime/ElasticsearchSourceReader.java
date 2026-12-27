@@ -257,12 +257,21 @@ final class ElasticsearchSourceReader implements SourceReader<DataEntity, Elasti
                     "Elasticsearch Source request failed with status " + response.statusCode() + ": " + response.body());
         }
         JsonNode root = objectMapper.readTree(response.body());
-        List<JsonNode> hits = new ArrayList<>();
+        String scrollId = root.path("_scroll_id").asText("");
         JsonNode hitArray = root.path("hits").path("hits");
-        if (hitArray.isArray()) {
-            hitArray.forEach(hits::add);
+        boolean timedOut = root.path("timed_out").asBoolean(false);
+        int failedShards = root.path("_shards").path("failed").asInt(0);
+        if (timedOut || failedShards > 0 || root.hasNonNull("error") || !hitArray.isArray()) {
+            // Even a partial response can allocate a new scroll context. Leave the split at its last emitted key.
+            if (!scrollId.isBlank()) {
+                clearScroll(scrollId);
+            }
+            throw new IllegalStateException("Elasticsearch Source incomplete search response (timed_out="
+                    + timedOut + ", failed shards=" + failedShards + ").");
         }
-        return new SearchPage(root.path("_scroll_id").asText(""), hits);
+        List<JsonNode> hits = new ArrayList<>(hitArray.size());
+        hitArray.forEach(hits::add);
+        return new SearchPage(scrollId, hits);
     }
 
     private void appendHits(List<JsonNode> hits) {

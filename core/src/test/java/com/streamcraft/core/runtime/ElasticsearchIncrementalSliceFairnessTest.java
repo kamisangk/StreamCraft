@@ -23,6 +23,36 @@ import org.junit.jupiter.api.Timeout;
 @Timeout(10)
 class ElasticsearchIncrementalSliceFairnessTest {
     @Test
+    void rejectsTimedOutFirstPageWithoutEmittingOrAdvancing() throws Exception {
+        String partial = hits("partial", "b", 200).replaceFirst("[{]", "{\"timed_out\":true,");
+        try (Stub stub = new Stub(request -> partial);
+                var reader = reader(config(stub.url(), 1, 0), null)) {
+            List<DataEntity> rows = new ArrayList<>();
+            var before = reader.snapshotState(1);
+            var error = assertThrows(IllegalStateException.class, () -> reader.pollNext(output(rows)));
+            assertTrue(error.getMessage().contains("timed_out=true"));
+            assertTrue(rows.isEmpty());
+            assertEquals(before, reader.snapshotState(2));
+        }
+    }
+
+    @Test
+    void failedShardOnScrollKeepsLastCompletePageCursor() throws Exception {
+        String partial = hits("page-2", "b", 200).replaceFirst("[{]", "{\"_shards\":{\"failed\":1},");
+        try (Stub stub = new Stub(request -> request.has("scroll_id") ? partial : hits("page-1", "a", 100));
+                var reader = reader(config(stub.url(), 1, 0), null)) {
+            List<DataEntity> rows = new ArrayList<>();
+            reader.pollNext(output(rows));
+            var before = reader.snapshotState(1);
+            assertEquals("100", before.get(0).state().cursorValue());
+            var error = assertThrows(IllegalStateException.class, () -> reader.pollNext(output(rows)));
+            assertTrue(error.getMessage().contains("failed shards=1"));
+            assertEquals(List.of("a"), rows.stream().map(DataEntity::id).toList());
+            assertEquals(before, reader.snapshotState(2));
+        }
+    }
+
+    @Test
     void rotatesSlicesAndRestoresEachCompositeCursor() throws Exception {
         List<JsonNode> requests = new ArrayList<>();
         try (Stub stub = new Stub(request -> {
