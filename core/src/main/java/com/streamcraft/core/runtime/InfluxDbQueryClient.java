@@ -84,8 +84,16 @@ final class InfluxDbQueryClient {
             return base;
         }
         String upperBound = split.endInclusive() ? " <= " : " < ";
-        return appendPredicate(base, config.splitField() + " >= " + split.rangeStart() + " and "
-                + config.splitField() + upperBound + split.rangeEnd());
+        return appendPredicate(base, config.splitField() + " >= " + splitLiteral(split.rangeStart()) + " and "
+                + config.splitField() + upperBound + splitLiteral(split.rangeEnd()));
+    }
+
+    private String splitLiteral(String value) {
+        if (config.cursorType() == InfluxDbSourceConfig.CursorType.TIMESTAMP && config.splitField().equalsIgnoreCase("time")) {
+            // Checkpointed timestamp boundaries are milliseconds, independent of the response epoch.
+            return quote(Instant.ofEpochMilli(Long.parseLong(value)).toString());
+        }
+        return value;
     }
 
     private String cursorLiteral(String value) {

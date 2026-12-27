@@ -3,6 +3,8 @@ package com.streamcraft.shared.influxdb;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.Serializable;
+import java.math.BigInteger;
+import java.time.Instant;
 import java.util.List;
 
 public record InfluxDbSourceConfig(
@@ -82,6 +84,31 @@ public record InfluxDbSourceConfig(
     public boolean splitEnabled() {
         return readMode == ReadMode.FULL && (!splitMeasurements.isEmpty()
                 || (splitCount > 1 && !splitField.isBlank() && !splitStart.isBlank() && !splitEnd.isBlank()));
+    }
+
+    public record SplitRange(BigInteger start, BigInteger end, BigInteger width, BigInteger overlap) {}
+
+    public SplitRange splitRange() {
+        BigInteger start = splitBound(splitStart);
+        BigInteger end = splitBound(splitEnd);
+        BigInteger width = end.subtract(start).divide(BigInteger.valueOf(splitCount));
+        if (width.signum() <= 0) {
+            throw new IllegalArgumentException("InfluxDB split range is too narrow for splitCount.");
+        }
+        // InfluxQL interprets bare integers on the time column as nanoseconds.
+        BigInteger overlap = BigInteger.valueOf(splitOverlapMillis);
+        if (cursorType == CursorType.LONG && splitField.equalsIgnoreCase("time")) {
+            overlap = overlap.multiply(BigInteger.valueOf(1_000_000));
+        }
+        return new SplitRange(start, end, width, overlap);
+    }
+
+    private BigInteger splitBound(String value) {
+        return switch (cursorType) {
+            case LONG -> BigInteger.valueOf(Long.parseLong(value));
+            case TIMESTAMP -> BigInteger.valueOf(Instant.parse(value).toEpochMilli());
+            default -> throw new IllegalArgumentException("InfluxDB range splits require LONG or TIMESTAMP.");
+        };
     }
 
     public JsonNode schema() {

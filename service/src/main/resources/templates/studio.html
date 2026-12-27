@@ -1542,6 +1542,46 @@
                                         <option value="INCREMENTAL">INCREMENTAL</option>
                                     </select>
                                 </div>
+                                <div id="influxdb-split-config" class="space-y-4 hidden">
+                                    <div>
+                                        <label for="influxdb-split-measurements" class="sc-form-label" th:text="#{studio.field.splitMeasurements}">Measurements (comma-separated)</label>
+                                        <input id="influxdb-split-measurements" type="text" class="sc-input" placeholder="cpu, memory">
+                                        <p class="text-xs text-slate-500 dark:text-slate-400" th:text="#{studio.hint.splitMeasurements}">Leave blank to split by range. Otherwise each measurement replaces the name after FROM.</p>
+                                    </div>
+                                    <div id="influxdb-range-config" class="space-y-4">
+                                        <div>
+                                            <label for="influxdb-split-count" class="sc-form-label" th:text="#{studio.field.mysqlPartitionNum}">Partitions</label>
+                                            <input id="influxdb-split-count" type="number" min="1" step="1" class="sc-input" placeholder="1">
+                                        </div>
+                                        <div id="influxdb-split-range" class="space-y-4 hidden">
+                                            <div>
+                                                <label for="influxdb-split-field" class="sc-form-label" th:text="#{studio.field.splitField}">Range field</label>
+                                                <input id="influxdb-split-field" type="text" class="sc-input" placeholder="time">
+                                            </div>
+                                            <div>
+                                                <label for="influxdb-split-type" class="sc-form-label" th:text="#{studio.field.splitType}">Partition column type</label>
+                                                <select id="influxdb-split-type" class="sc-input">
+                                                    <option value="TIMESTAMP">TIMESTAMP</option>
+                                                    <option value="LONG">LONG</option>
+                                                </select>
+                                                <p class="text-xs text-slate-500 dark:text-slate-400" th:text="#{studio.hint.splitTime}">Use ISO 8601 timestamps or LONG values (nanoseconds for time).</p>
+                                            </div>
+                                            <div>
+                                                <label for="influxdb-split-start" class="sc-form-label" th:text="#{studio.field.mysqlPartitionLowerBound}">Lower bound (inclusive)</label>
+                                                <input id="influxdb-split-start" type="text" class="sc-input">
+                                            </div>
+                                            <div>
+                                                <label for="influxdb-split-end" class="sc-form-label" th:text="#{studio.field.mysqlPartitionUpperBound}">Upper bound (inclusive)</label>
+                                                <input id="influxdb-split-end" type="text" class="sc-input">
+                                            </div>
+                                            <div>
+                                                <label for="influxdb-split-overlap" class="sc-form-label" th:text="#{studio.field.splitOverlapMillis}">Range overlap (ms)</label>
+                                                <input id="influxdb-split-overlap" type="number" min="0" step="1" class="sc-input" placeholder="0">
+                                                <p class="text-xs text-slate-500 dark:text-slate-400" th:text="#{studio.hint.splitOverlap}">Overlapping ranges can return duplicate records.</p>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
                                 <div id="influxdb-incremental-config" class="space-y-4 hidden">
                                     <div>
                                         <label for="influxdb-cursor-field" class="sc-form-label" th:text="#{studio.field.cursorField}">Cursor field</label>

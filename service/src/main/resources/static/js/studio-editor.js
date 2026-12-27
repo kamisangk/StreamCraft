@@ -303,6 +303,11 @@ const OPERATOR_CATALOG = {
             sql: "",
             schema: {},
             epoch: "ms",
+            splitMeasurements: [],
+            splitCount: 1,
+            splitStart: "",
+            splitEnd: "",
+            splitOverlapMillis: 0,
             queryTimeoutSeconds: 30,
             connectTimeoutMillis: 10000,
             readMode: "FULL",
@@ -2713,7 +2718,44 @@ function updateElasticsearchReadModeUI(readMode) {
     byId("elasticsearch-incremental-config")?.classList.toggle("hidden", readMode !== "INCREMENTAL");
 }
 
+function influxDbMeasurements(config) {
+    const measurements = splitTopics(config.splitMeasurements);
+    return measurements.length ? measurements : splitTopics(config.measurements);
+}
+
+function fillInfluxDbSplits(config) {
+    byId("influxdb-split-measurements").value = influxDbMeasurements(config).join(", ");
+    byId("influxdb-split-count").value = config.splitCount ?? 1;
+    byId("influxdb-split-field").value = config.splitField || config.timestampField || config.cursorField || "time";
+    byId("influxdb-split-type").value = config.cursorType === "LONG" ? "LONG" : "TIMESTAMP";
+    byId("influxdb-split-start").value = config.splitStart ?? "";
+    byId("influxdb-split-end").value = config.splitEnd ?? "";
+    byId("influxdb-split-overlap").value = config.splitOverlapMillis ?? 0;
+}
+
+function readInfluxDbSplits(config) {
+    const full = config.readMode === "FULL";
+    config.splitMeasurements = full ? splitTopics(byId("influxdb-split-measurements").value) : [];
+    delete config.measurements;
+    config.splitCount = full && !config.splitMeasurements.length ? Number(byId("influxdb-split-count").value || 1) : 1;
+    const range = config.splitCount > 1;
+    if (range) {
+        config.cursorType = byId("influxdb-split-type").value;
+    }
+    config.splitField = range ? byId("influxdb-split-field").value.trim() : "";
+    config.splitStart = range ? byId("influxdb-split-start").value.trim() : "";
+    config.splitEnd = range ? byId("influxdb-split-end").value.trim() : "";
+    config.splitOverlapMillis = range ? Number(byId("influxdb-split-overlap").value || 0) : 0;
+}
+
 function updateInfluxDbReadModeUI(readMode) {
+    byId("influxdb-split-config").classList.toggle("hidden", readMode !== "FULL");
+    const measurements = splitTopics(byId("influxdb-split-measurements").value);
+    byId("influxdb-range-config").classList.toggle("hidden", measurements.length > 0);
+    byId("influxdb-split-range").classList.toggle("hidden", Number(byId("influxdb-split-count").value) <= 1);
+    const timestamp = byId("influxdb-split-type").value === "TIMESTAMP";
+    byId("influxdb-split-start").placeholder = timestamp ? "2026-01-01T00:00:00Z" : "0";
+    byId("influxdb-split-end").placeholder = timestamp ? "2026-01-02T00:00:00Z" : "1000000000";
     byId("influxdb-incremental-config")?.classList.toggle("hidden", readMode !== "INCREMENTAL");
 }
 
@@ -2996,6 +3038,7 @@ function syncSelectedNodeConfigFromInspector() {
             selectedNode.config.readMode = byId("influxdb-read-mode")?.value || "FULL";
             selectedNode.config.cursorField = byId("influxdb-cursor-field")?.value?.trim?.() || "";
             selectedNode.config.cursorType = byId("influxdb-cursor-type")?.value || "STRING";
+            readInfluxDbSplits(selectedNode.config);
             selectedNode.config.initialCursorValue = byId("influxdb-initial-cursor-value")?.value?.trim?.() || "";
             selectedNode.config.pollIntervalMillis = Number(byId("influxdb-poll-interval-millis")?.value || 5000);
             selectedNode.config.maxPolls = Number(byId("influxdb-max-polls")?.value || 0);
@@ -3539,6 +3582,9 @@ function fillInspectorFromSelectedNode() {
         }
         if (byId("influxdb-connect-timeout-millis")) {
             byId("influxdb-connect-timeout-millis").value = selectedNode.config.connectTimeoutMillis || 10000;
+        }
+        if (selectedNode.operator === "INFLUXDB_SOURCE") {
+            fillInfluxDbSplits(selectedNode.config);
         }
         if (byId("influxdb-read-mode")) {
             byId("influxdb-read-mode").value = selectedNode.config.readMode || "FULL";
@@ -5823,6 +5869,36 @@ function validateHdfsFileSinkConfigs(definition) {
     return { ok: true };
 }
 
+function influxDbSplitError(config, name) {
+    const measurements = influxDbMeasurements(config);
+    if (measurements.length) {
+        if (new Set(measurements).size !== measurements.length || measurements.some(value => !/^[A-Za-z_][A-Za-z0-9_.-]*$/.test(value))) {
+            return t("studio.validation.splitMeasurements", "{0}: enter distinct measurement names.", [name]);
+        }
+        return null;
+    }
+    if (config.splitCount <= 1) return null;
+    const field = config.splitField ?? (config.timestampField || config.cursorField);
+    if (!field) {
+        return t("pipeline.validation.influxDbSource.splitFieldRequired", "Enter the InfluxDB partition field.");
+    }
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(field)) {
+        return t("pipeline.validation.influxDbSource.invalidField", "Invalid InfluxDB {0}: {1}", ["splitField", field]);
+    }
+    if (!Number.isSafeInteger(Number(config.splitOverlapMillis ?? 0)) || config.splitOverlapMillis < 0) {
+        return t("studio.validation.splitOverlap", "{0}: enter a non-negative integer for range overlap.", [name]);
+    }
+    const bounds = [config.splitStart, config.splitEnd];
+    if (config.cursorType === "LONG") {
+        if (validLongRange(bounds, config.splitCount)) return null;
+    } else if (config.cursorType === "TIMESTAMP") {
+        const [start, end] = bounds.map(Date.parse);
+        const hasTimeZone = bounds.every(value => /T.+(Z|[+-][0-9]{2}:[0-9]{2})$/i.test(value));
+        if (hasTimeZone && end - start >= config.splitCount) return null;
+    }
+    return t("pipeline.validation.influxDbSource.splitRange", "Check the InfluxDB range bounds and partition count.");
+}
+
 function validJdbcRange(config) {
     const { splitColumn, splitLowerBound: lower, splitUpperBound: upper, cursorType } = config;
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(splitColumn || "") || !String(lower ?? "").trim() || !String(upper ?? "").trim()) {
@@ -5831,13 +5907,17 @@ function validJdbcRange(config) {
     if (cursorType === "DOUBLE") {
         return Number.isFinite(Number(lower)) && Number.isFinite(Number(upper)) && Number(lower) < Number(upper);
     }
-    if (cursorType !== "LONG" || !/^[+-]?[0-9]+$/.test(lower) || !/^[+-]?[0-9]+$/.test(upper)) {
+    return cursorType === "LONG" && validLongRange([lower, upper], config.splitCount);
+}
+
+function validLongRange([lower, upper], count) {
+    if (!/^[+-]?[0-9]+$/.test(lower) || !/^[+-]?[0-9]+$/.test(upper)) {
         return false;
     }
-    // JDBC bounds are strings so 64-bit IDs survive the browser round trip.
+    // Partition bounds are strings so 64-bit IDs survive the browser round trip.
     const start = BigInt(lower);
     const end = BigInt(upper);
-    return start >= -9223372036854775808n && end <= 9223372036854775807n && end - start >= BigInt(config.splitCount);
+    return start >= -9223372036854775808n && end <= 9223372036854775807n && end - start >= BigInt(count);
 }
 
 function validateSaveDefinition(definition) {
@@ -5849,11 +5929,15 @@ function validateSaveDefinition(definition) {
     }
 
     for (const { operator, config, name } of definition.nodes) {
-        if (["JDBC_SOURCE", "ELASTICSEARCH_SOURCE"].includes(operator)) {
+        if (["JDBC_SOURCE", "ELASTICSEARCH_SOURCE", "INFLUXDB_SOURCE"].includes(operator)) {
             const count = Number(config.splitCount ?? 1);
             if (!Number.isInteger(count) || count < 1 || count > 2147483647) {
                 return { ok: false, message: t("studio.validation.splitCount", "{0}: partition count must be a positive integer.", [name]) };
             }
+        }
+        if (operator === "INFLUXDB_SOURCE" && config.readMode === "FULL") {
+            const error = influxDbSplitError(config, name);
+            if (error) return { ok: false, message: error };
         }
         if (operator === "JDBC_SOURCE" && config.splitCount > 1 && !validJdbcRange(config)) {
             return { ok: false, message: t("studio.validation.jdbcRange", "{0}: check the partition column and numeric bounds.", [name]) };
@@ -6462,6 +6546,13 @@ function bindInspectorInputs() {
         "influxdb-query-timeout-seconds",
         "influxdb-connect-timeout-millis",
         "influxdb-read-mode",
+        "influxdb-split-measurements",
+        "influxdb-split-count",
+        "influxdb-split-type",
+        "influxdb-split-field",
+        "influxdb-split-start",
+        "influxdb-split-end",
+        "influxdb-split-overlap",
         "influxdb-cursor-field",
         "influxdb-cursor-type",
         "influxdb-initial-cursor-value",
@@ -7317,9 +7408,11 @@ function bindInspectorInputs() {
         updateElasticsearchReadModeUI(byId("elasticsearch-read-mode")?.value || "FULL");
     });
 
-    byId("influxdb-read-mode")?.addEventListener("change", () => {
-        updateInfluxDbReadModeUI(byId("influxdb-read-mode")?.value || "FULL");
-    });
+    const updateInfluxDbFields = () => updateInfluxDbReadModeUI(byId("influxdb-read-mode").value);
+    byId("influxdb-read-mode").addEventListener("change", updateInfluxDbFields);
+    byId("influxdb-split-type").addEventListener("change", updateInfluxDbFields);
+    byId("influxdb-split-measurements").addEventListener("input", updateInfluxDbFields);
+    byId("influxdb-split-count").addEventListener("input", updateInfluxDbFields);
 
     byId("hdfs-file-read-mode")?.addEventListener("change", () => {
         updateHdfsFileReadModeUI(byId("hdfs-file-read-mode")?.value || "FULL");

@@ -90,8 +90,9 @@ public final class InfluxDbSourceConfigParser {
         }
         List<String> splitMeasurements = strings(safeConfig, "splitMeasurements");
         if (splitMeasurements.isEmpty()) splitMeasurements = strings(safeConfig, "measurements");
+        Set<String> uniqueMeasurements = new java.util.HashSet<>();
         for (String measurement : splitMeasurements) {
-            if (!SAFE_MEASUREMENT.matcher(measurement).matches()) {
+            if (!SAFE_MEASUREMENT.matcher(measurement).matches() || !uniqueMeasurements.add(measurement)) {
                 throw error.apply(ValidationError.invalidMeasurement(measurement));
             }
         }
@@ -120,7 +121,7 @@ public final class InfluxDbSourceConfigParser {
         if (readMode == ReadMode.INCREMENTAL && !idField.isBlank() && sql.contains("${cursor}")) {
             throw error.apply(ValidationError.scalarCursorTemplateDoesNotSupportIdField());
         }
-        return new InfluxDbSourceConfig(
+        InfluxDbSourceConfig parsed = new InfluxDbSourceConfig(
                 url,
                 database,
                 sql,
@@ -144,6 +145,15 @@ public final class InfluxDbSourceConfigParser {
                 splitStart,
                 splitEnd,
                 splitOverlapMillis);
+        if (splitCount > 1 && splitMeasurements.isEmpty()) {
+            try {
+                parsed.splitRange();
+            } catch (IllegalArgumentException | java.time.DateTimeException | ArithmeticException invalidRange) {
+                throw error.apply(new ValidationError("pipeline.validation.influxDbSource.splitRange",
+                        "InfluxDB requires increasing LONG or TIMESTAMP bounds with enough space for all partitions."));
+            }
+        }
+        return parsed;
     }
 
     private static String normalizeUrl(String url) {
