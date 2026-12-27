@@ -2644,6 +2644,7 @@ function updateSinkFormatUI(format) {
 }
 
 function updateKafkaDeliveryGuaranteeUI(deliveryGuarantee) {
+    byId("sink-transaction-timeout-wrapper").classList.toggle("hidden", deliveryGuarantee !== "EXACTLY_ONCE");
     const hintKey = deliveryGuarantee === "NONE"
             ? "studio.hint.deliveryGuarantee.none"
             : deliveryGuarantee === "AT_LEAST_ONCE"
@@ -3312,6 +3313,11 @@ function syncSelectedNodeConfigFromInspector() {
             selectedNode.config.bootstrapServers = byId("sink-bootstrap-servers")?.value?.trim?.() || "";
             selectedNode.config.topic = byId("sink-topic")?.value?.trim?.() || "";
             selectedNode.config.deliveryGuarantee = byId("sink-delivery-guarantee")?.value || "AT_LEAST_ONCE";
+            if (selectedNode.config.deliveryGuarantee === "EXACTLY_ONCE") {
+                selectedNode.config.transactionTimeoutMs = Number(byId("sink-transaction-timeout-ms").value || 600000);
+            } else {
+                delete selectedNode.config.transactionTimeoutMs;
+            }
             const authConfig = readKafkaAuthConfig(
                 "sink-auth-type",
                 "sink-auth-username",
@@ -4062,6 +4068,7 @@ function fillInspectorFromSelectedNode() {
         if (byId("sink-topic")) {
             byId("sink-topic").value = selectedNode.config.topic || "";
         }
+        byId("sink-transaction-timeout-ms").value = selectedNode.config.transactionTimeoutMs ?? 600000;
         if (byId("sink-delivery-guarantee")) {
             byId("sink-delivery-guarantee").value = selectedNode.config.deliveryGuarantee || "AT_LEAST_ONCE";
             refreshStudioSelectValue("sink-delivery-guarantee");
@@ -5811,6 +5818,16 @@ function validateSaveDefinition(definition) {
         return { ok: false, message: t("studio.validation.nodeRequired", "Add at least one node before saving.") };
     }
 
+    for (const { operator, config } of definition.nodes) {
+        if (operator === "KAFKA_SINK" && config.transactionTimeoutMs != null) {
+            const timeout = config.transactionTimeoutMs;
+            if (!Number.isInteger(timeout) || timeout < 1 || timeout > 2147483647) {
+                return { ok: false, message: t("pipeline.validation.kafkaSink.transactionTimeout.positive",
+                    "Kafka Sink transactionTimeoutMs must be a positive 32-bit integer.") };
+            }
+        }
+    }
+
     const hdfsFileSourceValidation = validateHdfsFileSourceConfigs(definition);
     if (!hdfsFileSourceValidation.ok) {
         return hdfsFileSourceValidation;
@@ -6536,6 +6553,7 @@ function bindInspectorInputs() {
         "sink-bootstrap-servers",
         "sink-topic",
         "sink-delivery-guarantee",
+        "sink-transaction-timeout-ms",
         "sink-auth-type",
         "sink-auth-username",
         "sink-auth-password",

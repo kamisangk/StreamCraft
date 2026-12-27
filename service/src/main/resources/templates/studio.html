@@ -1259,7 +1259,7 @@
                                     <select id="source-consume-mode" class="sc-input">
                                         <option value="earliest">earliest</option>
                                         <option value="latest">latest</option>
-                                        <option value="committed">none</option>
+                                        <option value="committed">committed</option>
                                     </select>
                                 </div>
                                 <div class="space-y-2">
@@ -3040,6 +3040,10 @@
                                 </select>
                                 <p id="sink-delivery-guarantee-hint" class="text-xs text-slate-500 dark:text-slate-400"
                                    th:text="#{studio.hint.deliveryGuarantee.exactlyOnce}">Exactly-Once uses Flink checkpoints and Kafka transactions; consumers should use read_committed.</p>
+                            </div>
+                            <div id="sink-transaction-timeout-wrapper" class="hidden">
+                                <label for="sink-transaction-timeout-ms" class="sc-form-label" th:text="#{studio.field.transactionTimeoutMs}">Transaction timeout (ms)</label>
+                                <input id="sink-transaction-timeout-ms" type="number" min="1" max="2147483647" step="1" class="sc-input" placeholder="600000">
                             </div>
                             <div>
                                 <label for="sink-format" class="sc-form-label" th:text="#{studio.field.format}">Format</label>
