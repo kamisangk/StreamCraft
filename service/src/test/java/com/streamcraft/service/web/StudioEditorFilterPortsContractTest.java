@@ -170,7 +170,6 @@ class StudioEditorFilterPortsContractTest {
     }
 
     private String loadScript() throws IOException {
-        ClassPathResource resource = new ClassPathResource("static/js/studio-editor.js");
-        return new String(resource.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        return StudioScripts.load();
     }
 }
