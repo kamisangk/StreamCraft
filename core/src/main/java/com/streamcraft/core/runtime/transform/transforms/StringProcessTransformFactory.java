@@ -21,7 +21,13 @@ public class StringProcessTransformFactory implements TransformFactory {
     static DataEntity transform(DataEntity entity, StringProcessConfig config) {
         Object value = FieldPathSupport.lookup(entity.fields(), config.sourceField()).value();
         if (value == null) {
-            return entity;
+            return switch (config.onNull()) {
+                case SKIP -> entity;
+                case SET_NULL -> TextTransformFields.write(entity, config.targetField(), null);
+                case DEFAULT -> TextTransformFields.write(entity, config.targetField(), config.defaultValue());
+                case FAIL -> throw new IllegalArgumentException(
+                        "STRING_PROCESS missing or null source field " + config.sourceField());
+            };
         }
         String text = String.valueOf(value);
         String result = switch (config.operation()) {

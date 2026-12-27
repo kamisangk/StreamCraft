@@ -6,6 +6,7 @@ import com.streamcraft.core.runtime.transform.TransformFactory;
 import com.streamcraft.core.runtime.transform.TransformOutputs;
 import com.streamcraft.shared.fields.FieldPathSupport;
 import com.streamcraft.shared.transforms.RegexExtractConfig;
+import com.streamcraft.shared.transforms.TextFallbackPolicy;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.regex.Matcher;
@@ -21,16 +22,21 @@ public class RegexExtractTransformFactory implements TransformFactory {
 
     static DataEntity transform(DataEntity entity, RegexExtractConfig config) {
         Object value = FieldPathSupport.lookup(entity.fields(), config.sourceField()).value();
-        if (value == null) {
-            return entity;
+        Matcher matcher = value == null ? null : config.pattern().matcher(String.valueOf(value));
+        boolean matched = matcher != null && matcher.find();
+        if (!matched) {
+            if (config.onMismatch() == TextFallbackPolicy.SKIP) {
+                return entity;
+            }
+            if (config.onMismatch() == TextFallbackPolicy.FAIL) {
+                throw new IllegalArgumentException("REGEX_EXTRACT pattern did not match field " + config.sourceField());
+            }
         }
-        Matcher matcher = config.pattern().matcher(String.valueOf(value));
-        if (!matcher.find()) {
-            return entity;
-        }
+        String fallback = config.onMismatch() == TextFallbackPolicy.DEFAULT ? config.defaultValue() : null;
         DataEntity result = entity;
         for (RegexExtractConfig.Mapping mapping : config.mappings()) {
-            result = TextTransformFields.write(result, mapping.targetField(), matcher.group(mapping.group()));
+            String extracted = matched ? matcher.group(mapping.group()) : fallback;
+            result = TextTransformFields.write(result, mapping.targetField(), extracted);
         }
         return result;
     }

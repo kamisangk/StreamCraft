@@ -60,6 +60,18 @@ const HEADER_STATUS_META = {
     }
 };
 
+const FALLBACK_LABELS = {
+    SKIP: "keepOriginal", KEEP_ORIGINAL: "keepOriginal", SET_NULL: "setNull",
+    DEFAULT: "useDefault", USE_DEFAULT: "useDefault", FAIL: "failRecord"
+};
+
+function textFallbackControls(key) {
+    return [
+        { key, options: ["SKIP", "SET_NULL", "DEFAULT", "FAIL"], optionLabels: FALLBACK_LABELS },
+        { key: "defaultValue", visible: config => config[key] === "DEFAULT" }
+    ];
+}
+
 const REDIS_CONTROLS = [
     { key: "host" }, { key: "port", type: "number" },
     { key: "username" }, { key: "password", type: "password" },
@@ -488,10 +500,11 @@ const OPERATOR_CATALOG = {
         operator: "REGEX_EXTRACT",
         defaultName: t("studio.operator.regexExtract", "Regex extraction"),
         runnableInRuntime: true,
-        defaultConfig: {"sourceField": "message", "pattern": "id=([0-9]+)", "mappings": [{"group": 1, "targetField": "id"}]},
+        defaultConfig: {"sourceField": "message", "pattern": "id=([0-9]+)", "mappings": [{"group": 1, "targetField": "id"}], "onMismatch": "SKIP", "defaultValue": ""},
         controls: [
             { key: "sourceField" }, { key: "pattern" },
-            { key: "mappings", columns: [{ key: "group", type: "number", initial: 1 }, { key: "targetField" }] }
+            { key: "mappings", columns: [{ key: "group", type: "number", initial: 1 }, { key: "targetField" }] },
+            ...textFallbackControls("onMismatch")
         ]
     },
     regexReplace: {
@@ -510,7 +523,7 @@ const OPERATOR_CATALOG = {
         operator: "STRING_PROCESS",
         defaultName: t("studio.operator.stringProcess", "String processing"),
         runnableInRuntime: true,
-        defaultConfig: {"sourceField": "name", "targetField": "clean", "operation": "TRIM", "start": 0, "length": 8, "pad": "0", "fields": ["surname"], "separator": " "},
+        defaultConfig: {"sourceField": "name", "targetField": "clean", "operation": "TRIM", "start": 0, "length": 8, "pad": "0", "fields": ["surname"], "separator": " ", "onNull": "SKIP", "defaultValue": ""},
         controls: [
             { key: "sourceField" }, { key: "targetField" },
             { key: "operation", options: ["TRIM", "UPPER", "LOWER", "SUBSTRING", "LPAD", "RPAD", "CONCAT"] },
@@ -518,7 +531,8 @@ const OPERATOR_CATALOG = {
             { key: "length", type: "number", operations: ["SUBSTRING", "LPAD", "RPAD"] },
             { key: "pad", operations: ["LPAD", "RPAD"] },
             { key: "fields", type: "list", operations: ["CONCAT"] },
-            { key: "separator", operations: ["CONCAT"] }
+            { key: "separator", operations: ["CONCAT"] },
+            ...textFallbackControls("onNull")
         ]
     },
     split: {
@@ -526,10 +540,12 @@ const OPERATOR_CATALOG = {
         operator: "SPLIT",
         defaultName: t("studio.operator.split", "Split text"),
         runnableInRuntime: true,
-        defaultConfig: {"sourceField": "message", "delimiter": ",", "targetField": "parts"},
+        defaultConfig: { sourceField: "message", delimiter: ",", targetField: "parts", limit: 0, trim: false, ignoreEmpty: false },
         controls: [
             { key: "sourceField" }, { key: "delimiter" },
-            { key: "targetField" }, { key: "targetFields", type: "list" }
+            { key: "targetField" }, { key: "targetFields", type: "list" },
+            { key: "limit", label: "splitLimit", type: "number", min: 0 },
+            { key: "trim", type: "checkbox" }, { key: "ignoreEmpty", type: "checkbox" }
         ]
     },
     fillNull: {
@@ -653,7 +669,11 @@ const OPERATOR_CATALOG = {
         operator: "GROK",
         defaultName: t("studio.operator.grok", "Grok"),
         runnableInRuntime: true,
-        defaultConfig: { inputField: "", outputField: "", pattern: "", note: "" }
+        defaultConfig: { inputField: "", outputField: "", pattern: "", note: "", onMismatch: "SKIP", ignoreMissingField: true },
+        extraControls: [
+            { key: "onMismatch", options: ["SKIP", "FAIL"], optionLabels: FALLBACK_LABELS },
+            { key: "ignoreMissingField", type: "checkbox" }
+        ]
     },
     cast: {
         type: "TRANSFORMER",

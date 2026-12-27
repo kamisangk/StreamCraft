@@ -8,7 +8,8 @@ import java.util.Locale;
 
 public record StringProcessConfig(
         String sourceField, String targetField, Operation operation, int start, int length,
-        String pad, List<String> fields, String separator) implements Serializable {
+        String pad, List<String> fields, String separator,
+        TextFallbackPolicy onNull, String defaultValue) implements Serializable {
 
     private static final int MAX_PAD_LENGTH = 1_000_000;
 
@@ -31,11 +32,11 @@ public record StringProcessConfig(
         String separator = "";
         switch (operation) {
             case SUBSTRING -> {
-                start = nonNegativeInt(config, "start");
-                length = nonNegativeInt(config, "length");
+                start = TextTransformConfig.nonNegativeInt(config, "start");
+                length = TextTransformConfig.nonNegativeInt(config, "length");
             }
             case LPAD, RPAD -> {
-                length = nonNegativeInt(config, "length");
+                length = TextTransformConfig.nonNegativeInt(config, "length");
                 if (length > MAX_PAD_LENGTH) {
                     throw new IllegalArgumentException("length for padding must not exceed " + MAX_PAD_LENGTH);
                 }
@@ -58,14 +59,7 @@ public record StringProcessConfig(
                 separator = config.path("separator").asText("");
             }
         }
-        return new StringProcessConfig(source, target, operation, start, length, pad, List.copyOf(fields), separator);
-    }
-
-    private static int nonNegativeInt(JsonNode config, String key) {
-        JsonNode value = config.path(key);
-        if (!value.isIntegralNumber() || !value.canConvertToInt() || value.intValue() < 0) {
-            throw new IllegalArgumentException(key + " must be a non-negative 32-bit integer");
-        }
-        return value.intValue();
+        return new StringProcessConfig(source, target, operation, start, length, pad, List.copyOf(fields), separator,
+                TextFallbackPolicy.parse(config, "onNull"), config.path("defaultValue").textValue());
     }
 }

@@ -171,6 +171,7 @@ public class PipelineDefinitionValidator {
             if (TRANSFORM_TYPE.equals(node.path("type").asText(null))) {
                 String operator = node.path("operator").asText(null);
                 if (("FILTER".equals(operator) && node.path("config").has("onError"))
+                        || ("GROK".equals(operator) && node.path("config").has("onMismatch"))
                         || "PUT".equals(operator)
                         || "RENAME".equals(operator)
                         || "AGGREGATE".equals(operator)

@@ -6,6 +6,7 @@ import com.streamcraft.core.runtime.transform.TransformFactory;
 import com.streamcraft.core.runtime.transform.TransformOutputs;
 import com.streamcraft.shared.fields.FieldPathSupport;
 import com.streamcraft.shared.pattern.GrokPatternSupport;
+import com.streamcraft.shared.transforms.GrokConfig;
 import java.util.Map;
 import org.apache.flink.api.common.functions.OpenContext;
 import org.apache.flink.api.common.functions.RichMapFunction;
@@ -15,40 +16,41 @@ public class GrokTransformFactory implements TransformFactory {
 
     @Override
     public TransformOutputs apply(DataStream<DataEntity> input, PipelineNode node) {
-        String inputField = node.config().path("inputField").asText("_streamcraft_message");
-        String outputField = node.config().path("outputField").asText();
-        String pattern = node.config().path("pattern").asText();
-
+        GrokConfig config = GrokConfig.parse(node.config());
         return TransformOutputs.single(input.map(new RichMapFunction<DataEntity, DataEntity>() {
             private static final long serialVersionUID = 1L;
             private transient GrokPatternSupport.CompiledPattern compiledPattern;
 
             @Override
             public void open(OpenContext openContext) {
-                compiledPattern = GrokPatternSupport.compile(pattern, "Grok pattern");
+                compiledPattern = GrokPatternSupport.compile(config.pattern(), "Grok pattern");
             }
 
             @Override
             public DataEntity map(DataEntity entity) {
-                FieldPathSupport.Lookup sourceLookup = FieldPathSupport.lookup(entity.fields(), inputField);
-                if (!sourceLookup.found() || sourceLookup.value() == null) {
-                    return entity;
-                }
-
-                Map<String, String> extracted = compiledPattern.extractFirst(String.valueOf(sourceLookup.value()));
-                if (extracted.isEmpty()) {
-                    return entity;
-                }
-
-                DataEntity nextEntity = entity;
-                for (Map.Entry<String, String> entry : extracted.entrySet()) {
-                    String targetField = outputField == null || outputField.isBlank()
-                            ? entry.getKey()
-                            : outputField + "." + entry.getKey();
-                    nextEntity = nextEntity.withField(targetField, entry.getValue());
-                }
-                return nextEntity;
+                return transform(entity, config, compiledPattern);
             }
         }).name(node.name()));
+    }
+
+    static DataEntity transform(DataEntity entity, GrokConfig config, GrokPatternSupport.CompiledPattern compiledPattern) {
+        Object value = FieldPathSupport.lookup(entity.fields(), config.inputField()).value();
+        if (value == null) {
+            if (!config.ignoreMissingField()) {
+                throw new IllegalArgumentException("GROK missing or null input field " + config.inputField());
+            }
+            return entity;
+        }
+
+        Map<String, String> extracted = compiledPattern.extractFirst(String.valueOf(value));
+        if (extracted.isEmpty() && config.onMismatch() == GrokConfig.OnMismatch.FAIL) {
+            throw new IllegalArgumentException("GROK pattern did not match field " + config.inputField());
+        }
+        DataEntity result = entity;
+        for (Map.Entry<String, String> entry : extracted.entrySet()) {
+            String target = config.outputField().isBlank() ? entry.getKey() : config.outputField() + "." + entry.getKey();
+            result = result.withField(target, entry.getValue());
+        }
+        return result;
     }
 }

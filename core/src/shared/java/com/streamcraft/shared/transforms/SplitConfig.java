@@ -8,7 +8,8 @@ import java.util.Set;
 import java.util.regex.Pattern;
 
 public record SplitConfig(
-        String sourceField, Pattern delimiter, String targetField, List<String> targetFields) implements Serializable {
+        String sourceField, Pattern delimiter, String targetField, List<String> targetFields,
+        int limit, boolean trim, boolean ignoreEmpty) implements Serializable {
 
     public static SplitConfig parse(JsonNode config) {
         TextTransformConfig.requireObject(config);
@@ -21,9 +22,12 @@ public record SplitConfig(
             throw new IllegalArgumentException("specify exactly one of targetField or targetFields");
         }
         Pattern literal = Pattern.compile(delimiter, Pattern.LITERAL);
+        int limit = config.hasNonNull("limit") ? TextTransformConfig.nonNegativeInt(config, "limit") : 0;
+        boolean trim = TransformBooleanOptions.read(config, "trim", false);
+        boolean ignoreEmpty = TransformBooleanOptions.read(config, "ignoreEmpty", false);
         if (config.has("targetField")) {
             String target = TextTransformConfig.field(config.path("targetField"), "targetField");
-            return new SplitConfig(source, literal, target, List.of());
+            return new SplitConfig(source, literal, target, List.of(), limit, trim, ignoreEmpty);
         }
         JsonNode names = config.path("targetFields");
         if (!names.isArray() || names.isEmpty()) {
@@ -36,6 +40,6 @@ public record SplitConfig(
                 throw new IllegalArgumentException(path + " must be unique");
             }
         }
-        return new SplitConfig(source, literal, null, List.copyOf(targets));
+        return new SplitConfig(source, literal, null, List.copyOf(targets), limit, trim, ignoreEmpty);
     }
 }

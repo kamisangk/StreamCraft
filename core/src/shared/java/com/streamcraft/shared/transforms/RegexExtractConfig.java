@@ -9,7 +9,9 @@ import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 
-public record RegexExtractConfig(String sourceField, Pattern pattern, List<Mapping> mappings) implements Serializable {
+public record RegexExtractConfig(
+        String sourceField, Pattern pattern, List<Mapping> mappings,
+        TextFallbackPolicy onMismatch, String defaultValue) implements Serializable {
 
     public record Mapping(int group, String targetField) implements Serializable {
     }
@@ -39,7 +41,8 @@ public record RegexExtractConfig(String sourceField, Pattern pattern, List<Mappi
             }
             parsed.add(new Mapping(group.intValue(), target));
         }
-        return new RegexExtractConfig(source, pattern, List.copyOf(parsed));
+        return new RegexExtractConfig(source, pattern, List.copyOf(parsed),
+                TextFallbackPolicy.parse(config, "onMismatch"), config.path("defaultValue").textValue());
     }
 }
 
@@ -52,6 +55,14 @@ final class TextTransformConfig {
         if (config == null || !config.isObject()) {
             throw new IllegalArgumentException("config must be an object");
         }
+    }
+
+    static int nonNegativeInt(JsonNode config, String key) {
+        JsonNode value = config.path(key);
+        if (!value.isIntegralNumber() || !value.canConvertToInt() || value.intValue() < 0) {
+            throw new IllegalArgumentException(key + " must be a non-negative 32-bit integer");
+        }
+        return value.intValue();
     }
 
     static String field(JsonNode node, String path) {

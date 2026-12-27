@@ -7,7 +7,6 @@ import com.streamcraft.core.runtime.transform.TransformOutputs;
 import com.streamcraft.shared.fields.FieldPathSupport;
 import com.streamcraft.shared.transforms.SplitConfig;
 import java.util.ArrayList;
-import java.util.Arrays;
 import org.apache.flink.streaming.api.datastream.DataStream;
 
 public class SplitTransformFactory implements TransformFactory {
@@ -23,13 +22,21 @@ public class SplitTransformFactory implements TransformFactory {
         if (value == null) {
             return entity;
         }
-        String[] parts = config.delimiter().split(String.valueOf(value), -1);
+        // Java's zero limit would discard trailing empty parts.
+        String[] raw = config.delimiter().split(String.valueOf(value), config.limit() == 0 ? -1 : config.limit());
+        ArrayList<String> parts = new ArrayList<>(raw.length);
+        for (String part : raw) {
+            String text = config.trim() ? part.strip() : part;
+            if (!config.ignoreEmpty() || !text.isEmpty()) {
+                parts.add(text);
+            }
+        }
         if (config.targetField() != null) {
-            return TextTransformFields.write(entity, config.targetField(), new ArrayList<>(Arrays.asList(parts)));
+            return TextTransformFields.write(entity, config.targetField(), parts);
         }
         DataEntity output = entity;
         for (int i = 0; i < config.targetFields().size(); i++) {
-            output = TextTransformFields.write(output, config.targetFields().get(i), i < parts.length ? parts[i] : null);
+            output = TextTransformFields.write(output, config.targetFields().get(i), i < parts.size() ? parts.get(i) : null);
         }
         return output;
     }

@@ -41,6 +41,7 @@ import com.streamcraft.shared.transforms.MetadataConfig;
 import com.streamcraft.shared.transforms.FieldMapperConfig;
 import com.streamcraft.shared.transforms.JsonPathConfig;
 import com.streamcraft.shared.transforms.FilterErrorPolicy;
+import com.streamcraft.shared.transforms.GrokConfig;
 import com.streamcraft.shared.transforms.PutConfig;
 import com.streamcraft.shared.transforms.RenameConfig;
 import com.streamcraft.shared.transforms.RegexExtractConfig;
@@ -432,6 +433,7 @@ public final class PipelineNodeConfigValidationSupport {
         requireText(config, "inputField", error);
         requireText(config, "outputField", error);
         GrokPatternSupport.validate(pathText(config, "pattern"), "Grok pattern");
+        validateParsedConfig("GROK", config, error, GrokConfig::parse);
     }
 
     private static void validateCast(JsonNode config, ValidationErrorFactory error) {
