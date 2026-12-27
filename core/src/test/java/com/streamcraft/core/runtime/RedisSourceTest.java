@@ -13,6 +13,8 @@ import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import org.apache.flink.api.connector.source.Boundedness;
 import org.apache.flink.api.connector.source.ReaderOutput;
 import org.apache.flink.api.connector.source.SplitEnumeratorContext;
 import org.apache.flink.core.io.InputStatus;
@@ -28,6 +30,9 @@ class RedisSourceTest {
         assertEquals(6379, config.redis().port());
         assertEquals("*", config.keyPattern());
         assertEquals(100, config.scanCount());
+        assertEquals(100, config.pipelineSize());
+        assertEquals(256, RedisSourceConfig.parse(json.deepCopy().put("scanCount", 512)).pipelineSize());
+        assertEquals(RedisSourceConfig.ReadMode.FULL, config.readMode());
         assertFalse(config.toString().contains("private"));
         var env = StreamExecutionEnvironment.getExecutionEnvironment().setParallelism(4);
         var node = new PipelineNode("id", "source", null, null, json);
@@ -35,6 +40,8 @@ class RedisSourceTest {
         for (var invalid : List.of(json.deepCopy().put("mode", "CLUSTER"), json.deepCopy().put("dataType", "LIST"),
                 json.deepCopy().put("port", 65536), json.deepCopy().put("database", -1),
                 json.deepCopy().put("timeoutMs", 0), json.deepCopy().put("scanCount", 0),
+                json.deepCopy().put("readMode", "INCREMENTAL"), json.deepCopy().put("pollIntervalMillis", 0),
+                json.deepCopy().put("pipelineSize", 4097), json.deepCopy().put("maxPolls", -1),
                 json.deepCopy().put("valueField", "key"), json.deepCopy().put("keyPattern", " "))) {
             var error = assertThrows(IllegalArgumentException.class, () -> RedisSourceConfig.parse(invalid));
             assertFalse(error.getMessage().contains("private"));
@@ -87,7 +94,53 @@ class RedisSourceTest {
             var scans = server.commands().stream().filter(cmd -> cmd.get(0).equals("SCAN")).toList();
             assertEquals(List.of("0", "17", "19"), scans.stream().map(cmd -> cmd.get(1)).toList());
             assertTrue(scans.get(0).containsAll(List.of("MATCH", "u:*", "COUNT", "2")));
-            assertThrows(IOException.class, () -> codec.deserialize(2, new byte[0]));
+            assertThrows(IOException.class, () -> codec.deserialize(3, new byte[0]));
+        }
+    }
+
+    @Test
+    void restoresPollingDelayAndCountsFullScansAcrossCheckpoints() throws Exception {
+        try (var server = new RedisFixture(command -> switch (command.get(0)) {
+            case "SCAN" -> command.get(1).equals("0") ? "*2\r\n" + bulk("2") + array()
+                    : "*2\r\n" + bulk("0") + array("u:1");
+            case "GET" -> bulk("data");
+            default -> throw new AssertionError(command);
+        })) {
+            var json = server.config().put("readMode", "POLLING").put("pollIntervalMillis", 60_000);
+            assertEquals(Boundedness.CONTINUOUS_UNBOUNDED, new RedisSource(RedisSourceConfig.parse(json)).getBoundedness());
+            var source = new RedisSource(RedisSourceConfig.parse(json.put("maxPolls", 2)));
+            assertEquals(Boundedness.BOUNDED, source.getBoundedness());
+            var codec = source.getSplitSerializer();
+            var legacy = codec.deserialize(1, "{\"nextCursor\":\"0\",\"unreadKeys\":[]}".getBytes());
+            assertEquals(RedisSource.Split.INITIAL, legacy);
+            List<DataEntity> rows = new ArrayList<>();
+            var output = output(rows);
+            RedisSource.Split checkpoint;
+            try (var reader = source.createReader(null)) {
+                reader.addSplits(List.of(legacy));
+                assertEquals(InputStatus.MORE_AVAILABLE, reader.pollNext(output));
+                assertEquals(InputStatus.NOTHING_AVAILABLE, reader.pollNext(output));
+                checkpoint = codec.deserialize(codec.getVersion(), codec.serialize(reader.snapshotState(1).get(0)));
+                assertEquals(1, checkpoint.completedPolls());
+                assertTrue(checkpoint.nextPollAtMillis() > System.currentTimeMillis());
+            }
+            try (var reader = source.createReader(null)) {
+                reader.addSplits(List.of(checkpoint));
+                reader.notifyNoMoreSplits();
+                assertFalse(reader.isAvailable().isDone());
+                assertEquals(InputStatus.NOTHING_AVAILABLE, reader.pollNext(output));
+                assertEquals(List.of(checkpoint), reader.snapshotState(2));
+            }
+            try (var reader = source.createReader(null)) {
+                reader.addSplits(List.of(new RedisSource.Split(checkpoint.nextCursor(), checkpoint.unreadKeys(),
+                        checkpoint.completedPolls(), System.currentTimeMillis() + 10)));
+                reader.isAvailable().get(2, TimeUnit.SECONDS);
+                assertEquals(InputStatus.MORE_AVAILABLE, reader.pollNext(output));
+                assertEquals(InputStatus.MORE_AVAILABLE, reader.pollNext(output));
+                assertEquals(InputStatus.END_OF_INPUT, reader.pollNext(output));
+                assertTrue(reader.snapshotState(3).isEmpty());
+            }
+            assertEquals(List.of("u:1", "u:1"), rows.stream().map(DataEntity::id).toList());
         }
     }
 
@@ -99,7 +152,7 @@ class RedisSourceTest {
             case "two" -> bulk("a") + bulk("b");
             case "three" -> bulk("c");
             default -> throw new AssertionError(command);
-        }); var reader = new RedisSourceReader(RedisSourceConfig.parse(server.config().put("scanCount", 2)))) {
+        }); var reader = new RedisSourceReader(RedisSourceConfig.parse(server.config().put("pipelineSize", 2)))) {
             reader.addSplits(List.of(new RedisSource.Split(null, List.of("one", "two", "three"))));
             List<DataEntity> rows = new ArrayList<>();
             reader.pollNext(output(rows));

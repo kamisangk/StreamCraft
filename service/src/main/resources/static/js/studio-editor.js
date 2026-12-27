@@ -196,12 +196,19 @@ const OPERATOR_CATALOG = {
             "valueField": "value",
             "keyPattern": "*",
             "scanCount": 100,
+            "readMode": "FULL",
+            "pollIntervalMillis": 5000,
+            "maxPolls": 0,
             "sampleData": [
                 "{\"key\":\"user:7\",\"value\":\"Ada\"}"
             ]
         },
         controls: [
-            ...REDIS_CONTROLS, { key: "keyPattern" }, { key: "scanCount", type: "number" }
+            ...REDIS_CONTROLS, { key: "keyPattern" }, { key: "scanCount", type: "number", min: 1 },
+            { key: "pipelineSize", type: "number", min: 1, max: 4096, optional: true },
+            { key: "readMode", options: ["FULL", "POLLING"], optionLabels: { FULL: "redisFull", POLLING: "redisPolling" } },
+            { key: "pollIntervalMillis", type: "number", min: 1, visible: config => config.readMode === "POLLING" },
+            { key: "maxPolls", type: "number", min: 0, visible: config => config.readMode === "POLLING" }
         ]
     },
     httpSource: {
@@ -552,7 +559,8 @@ const OPERATOR_CATALOG = {
         controls: [
             ...REDIS_CONTROLS, { key: "key", label: "redisKey" },
             { key: "joinType", options: ["LEFT", "INNER"] }, { key: "cacheEnabled", type: "checkbox" },
-            { key: "cacheMaxSize", type: "number" }, { key: "cacheTtlMs", type: "number" }
+            { key: "cacheMaxSize", type: "number", min: 1 }, { key: "cacheTtlMs", type: "number", min: 1 },
+            { key: "cacheMissTtlMs", type: "number", min: 0, optional: true }
         ]
     },
     sqlTransform: {
@@ -833,10 +841,18 @@ const OPERATOR_CATALOG = {
             "dataType": "STRING",
             "valueField": "value",
             "key": "${key}",
-            "expireSeconds": 0
+            "expireSeconds": 0,
+            "batchSize": 1,
+            "flushIntervalMillis": 1000,
+            "maxRetries": 0,
+            "retryBackoffMillis": 500
         },
         controls: [
-            ...REDIS_CONTROLS, { key: "key", label: "redisKey" }, { key: "expireSeconds", type: "number" }
+            ...REDIS_CONTROLS, { key: "key", label: "redisKey" }, { key: "expireSeconds", type: "number" },
+            { key: "batchSize", type: "number", min: 1, max: 4096 },
+            { key: "flushIntervalMillis", type: "number", min: 1 },
+            { key: "maxRetries", type: "number", min: 0, max: 10 },
+            { key: "retryBackoffMillis", type: "number", min: 0, max: 60000 }
         ]
     },
     httpSink: {

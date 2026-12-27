@@ -33,6 +33,8 @@ class RedisLookupTransformTest {
         assertTrue(defaults.cacheEnabled());
         assertEquals(1000, defaults.cacheMaxSize());
         assertEquals(60_000, defaults.cacheTtlMs());
+        assertEquals(123, RedisLookupConfig.parse(json.deepCopy().put("cacheTtlMs", 123)).cacheMissTtlMs());
+        assertThrows(IllegalArgumentException.class, () -> RedisLookupConfig.parse(json.deepCopy().put("cacheMissTtlMs", -1)));
         for (var invalid : List.of(json.deepCopy().put("joinType", "RIGHT"), json.deepCopy().put("cacheEnabled", 1),
                 json.deepCopy().put("cacheMaxSize", 0), json.deepCopy().put("cacheTtlMs", -1))) {
             assertThrows(IllegalArgumentException.class, () -> RedisLookupConfig.parse(invalid));
@@ -89,6 +91,24 @@ class RedisLookupTransformTest {
                 function.flatMap(row(1), output);
                 assertEquals(Map.of("name", "Ada"), rows.get(1).fields().get("value"));
                 assertEquals(List.of(List.of("HGETALL", "u:2"), List.of("HGETALL", "u:1")), server.commands());
+            } finally {
+                function.close();
+            }
+        }
+    }
+
+    @Test
+    void disabledMissCachingLeavesPositiveEntriesInTheLru() throws Exception {
+        try (var server = new RedisFixture(command -> bulk(command.get(1).equals("u:1") ? "hit" : null))) {
+            var function = new LookupFunction(RedisLookupConfig.parse(server.config().put("key", "u:${id}")
+                    .put("cacheMaxSize", 1).put("cacheMissTtlMs", 0)));
+            try {
+                function.open(DefaultOpenContext.INSTANCE);
+                var output = new ListCollector<DataEntity>(new ArrayList<>());
+                for (int id : List.of(1, 2, 2, 1)) {
+                    function.flatMap(row(id), output);
+                }
+                assertEquals(List.of(List.of("GET", "u:1"), List.of("GET", "u:2"), List.of("GET", "u:2")), server.commands());
             } finally {
                 function.close();
             }

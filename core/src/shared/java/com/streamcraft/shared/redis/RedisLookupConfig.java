@@ -5,7 +5,8 @@ import java.io.Serializable;
 import java.util.Locale;
 
 public record RedisLookupConfig(RedisConfig redis, RedisKeyTemplate key, JoinType joinType,
-                                boolean cacheEnabled, int cacheMaxSize, int cacheTtlMs) implements Serializable {
+                                boolean cacheEnabled, int cacheMaxSize, int cacheTtlMs,
+                                int cacheMissTtlMs) implements Serializable {
 
     public enum JoinType { LEFT, INNER }
 
@@ -21,8 +22,9 @@ public record RedisLookupConfig(RedisConfig redis, RedisKeyTemplate key, JoinTyp
         if (config.hasNonNull("cacheEnabled") && !config.path("cacheEnabled").isBoolean()) {
             throw new IllegalArgumentException("REDIS_LOOKUP cacheEnabled must be a boolean.");
         }
+        int ttl = RedisConfig.integer(config, "cacheTtlMs", 60_000, 1, Integer.MAX_VALUE);
         return new RedisLookupConfig(redis, key, joinType, config.path("cacheEnabled").asBoolean(true),
                 RedisConfig.integer(config, "cacheMaxSize", 1000, 1, Integer.MAX_VALUE),
-                RedisConfig.integer(config, "cacheTtlMs", 60_000, 1, Integer.MAX_VALUE));
+                ttl, RedisConfig.integer(config, "cacheMissTtlMs", ttl, 0, Integer.MAX_VALUE));
     }
 }

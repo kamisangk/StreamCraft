@@ -73,14 +73,18 @@ public final class RedisLookupTransformFactory implements TransformFactory {
 
         private Object lookup(String key) {
             CacheEntry entry = cache == null ? null : cache.get(key);
-            if (entry != null && System.nanoTime() - entry.createdNanos() < TimeUnit.MILLISECONDS.toNanos(config.cacheTtlMs())) {
-                return entry.value();
+            if (entry != null) {
+                int ttl = entry.value() == null ? config.cacheMissTtlMs() : config.cacheTtlMs();
+                if (System.nanoTime() - entry.createdNanos() < TimeUnit.MILLISECONDS.toNanos(ttl)) {
+                    return entry.value();
+                }
+                cache.remove(key);
             }
             if (client == null) {
                 client = RedisClientSupport.connect(config.redis());
             }
             Object value = RedisClientSupport.read(client, config.redis().dataType(), key);
-            if (cache != null) {
+            if (cache != null && (value != null || config.cacheMissTtlMs() > 0)) {
                 cache.put(key, new CacheEntry(value, System.nanoTime()));
                 if (cache.size() > config.cacheMaxSize()) {
                     cache.remove(cache.keySet().iterator().next());

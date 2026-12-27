@@ -13,6 +13,16 @@ public final class RedisClientSupport {
     }
 
     public static Jedis connect(RedisConfig config) {
+        try {
+            return openClient(config);
+        } catch (JedisException failure) {
+            // Server diagnostics can contain credentials or key data.
+            throw new IllegalStateException("Redis connection failed.");
+        }
+    }
+
+    // The sink needs the Jedis exception type to distinguish transient failures before redacting errors.
+    static Jedis openClient(RedisConfig config) {
         var client = DefaultJedisClientConfig.builder().timeoutMillis(config.timeoutMs()).database(config.database());
         if (!config.username().isEmpty()) {
             client.user(config.username());
@@ -20,12 +30,7 @@ public final class RedisClientSupport {
         if (!config.password().isEmpty()) {
             client.password(config.password());
         }
-        try {
-            return new Jedis(config.host(), config.port(), client.build());
-        } catch (JedisException failure) {
-            // Server diagnostics can contain credentials or key data.
-            throw new IllegalStateException("Redis connection failed.");
-        }
+        return new Jedis(config.host(), config.port(), client.build());
     }
 
     public static Object read(Jedis client, RedisConfig.DataType type, String key) {

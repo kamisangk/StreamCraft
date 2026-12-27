@@ -9,6 +9,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import org.apache.flink.api.connector.source.ReaderOutput;
 import org.apache.flink.api.connector.source.SourceReader;
 import org.apache.flink.core.io.InputStatus;
@@ -19,12 +20,13 @@ import redis.clients.jedis.params.ScanParams;
 
 final class RedisSourceReader implements SourceReader<DataEntity, RedisSource.Split> {
 
-    private static final int MAX_PIPELINE_SIZE = 256;
     private final RedisSourceConfig config;
     private final ScanParams params;
     private final ArrayDeque<String> unreadKeys = new ArrayDeque<>();
     private final ArrayDeque<Response<?>> responses = new ArrayDeque<>();
-    private final CompletableFuture<Void> available = new CompletableFuture<>();
+    private CompletableFuture<Void> available = new CompletableFuture<>();
+    private long completedPolls;
+    private long nextPollAtMillis;
     private String nextCursor;
     private Jedis client;
 
@@ -45,6 +47,7 @@ final class RedisSourceReader implements SourceReader<DataEntity, RedisSource.Sp
         if (unreadKeys.isEmpty() && nextCursor == null) {
             return InputStatus.END_OF_INPUT;
         }
+        nextPollAtMillis = 0;
         if (client == null) {
             client = RedisClientSupport.connect(config.redis());
         }
@@ -63,18 +66,28 @@ final class RedisSourceReader implements SourceReader<DataEntity, RedisSource.Sp
             unreadKeys.removeFirst();
             responses.removeFirst();
         }
+        if (nextCursor == null && unreadKeys.isEmpty() && config.readMode() == RedisSourceConfig.ReadMode.POLLING) {
+            completedPolls++;
+            if (config.maxPolls() == 0 || completedPolls < config.maxPolls()) {
+                // A poll is a complete SCAN, including all pages with no matching keys.
+                nextCursor = "0";
+                nextPollAtMillis = System.currentTimeMillis() + config.pollIntervalMillis();
+                available = new CompletableFuture<>();
+                available.completeOnTimeout(null, config.pollIntervalMillis(), TimeUnit.MILLISECONDS);
+                return InputStatus.NOTHING_AVAILABLE;
+            }
+        }
         return InputStatus.MORE_AVAILABLE;
     }
 
     private Object nextValue() {
         try {
             if (responses.isEmpty()) {
-                int limit = Math.min(config.scanCount(), MAX_PIPELINE_SIZE);
                 try (var pipeline = client.pipelined()) {
                     for (String key : unreadKeys) {
                         responses.add(config.redis().dataType() == RedisConfig.DataType.STRING
                                 ? pipeline.get(key) : pipeline.hgetAll(key));
-                        if (responses.size() == limit) {
+                        if (responses.size() == config.pipelineSize()) {
                             break;
                         }
                     }
@@ -107,7 +120,7 @@ final class RedisSourceReader implements SourceReader<DataEntity, RedisSource.Sp
         if (nextCursor == null && unreadKeys.isEmpty()) {
             return List.of();
         }
-        return List.of(new RedisSource.Split(nextCursor, List.copyOf(unreadKeys)));
+        return List.of(new RedisSource.Split(nextCursor, List.copyOf(unreadKeys), completedPolls, nextPollAtMillis));
     }
 
     @Override
@@ -126,16 +139,26 @@ final class RedisSourceReader implements SourceReader<DataEntity, RedisSource.Sp
         RedisSource.Split split = splits.get(0);
         nextCursor = split.nextCursor();
         unreadKeys.addAll(split.unreadKeys());
-        available.complete(null);
+        completedPolls = split.completedPolls();
+        nextPollAtMillis = split.nextPollAtMillis();
+        long delay = nextPollAtMillis - System.currentTimeMillis();
+        if (delay > 0) {
+            available.completeOnTimeout(null, delay, TimeUnit.MILLISECONDS);
+        } else {
+            available.complete(null);
+        }
     }
 
     @Override
     public void notifyNoMoreSplits() {
-        available.complete(null);
+        if (nextCursor == null && unreadKeys.isEmpty()) {
+            available.complete(null);
+        }
     }
 
     @Override
     public void close() {
+        available.complete(null);
         responses.clear();
         if (client != null) {
             client.close();

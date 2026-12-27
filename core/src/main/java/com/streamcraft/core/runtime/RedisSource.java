@@ -23,9 +23,14 @@ final class RedisSource implements Source<DataEntity, RedisSource.Split, RedisSo
     }
 
     // A null next cursor marks the last page. Its unread keys are still part of the checkpoint.
-    record Split(String nextCursor, List<String> unreadKeys) implements SourceSplit {
+    record Split(String nextCursor, List<String> unreadKeys, long completedPolls, long nextPollAtMillis)
+            implements SourceSplit {
         static final Split INITIAL = new Split("0", List.of());
         static final Split DONE = new Split(null, List.of());
+
+        Split(String nextCursor, List<String> unreadKeys) {
+            this(nextCursor, unreadKeys, 0, 0);
+        }
 
         Split {
             unreadKeys = List.copyOf(unreadKeys);
@@ -39,7 +44,8 @@ final class RedisSource implements Source<DataEntity, RedisSource.Split, RedisSo
 
     @Override
     public Boundedness getBoundedness() {
-        return Boundedness.BOUNDED;
+        return config.readMode() == RedisSourceConfig.ReadMode.POLLING && config.maxPolls() == 0
+                ? Boundedness.CONTINUOUS_UNBOUNDED : Boundedness.BOUNDED;
     }
 
     @Override
@@ -116,7 +122,7 @@ final class RedisSource implements Source<DataEntity, RedisSource.Split, RedisSo
 
         @Override
         public int getVersion() {
-            return 1;
+            return 2;
         }
 
         @Override
@@ -126,7 +132,8 @@ final class RedisSource implements Source<DataEntity, RedisSource.Split, RedisSo
 
         @Override
         public Split deserialize(int version, byte[] bytes) throws IOException {
-            if (version != getVersion()) {
+            // Version 1 only stored the cursor and unread keys. Missing counters deserialize as zero.
+            if (version != 1 && version != getVersion()) {
                 throw new IOException("Unsupported Redis split version.");
             }
             return MAPPER.readValue(bytes, Split.class);
