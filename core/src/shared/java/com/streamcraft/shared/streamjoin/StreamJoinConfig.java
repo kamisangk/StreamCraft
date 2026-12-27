@@ -46,6 +46,10 @@ public record StreamJoinConfig(
         MILLISECONDS,
         SECONDS,
         MINUTES,
-        HOURS
+        HOURS;
+
+        public long millisPerUnit() {
+            return java.util.concurrent.TimeUnit.valueOf(name()).toMillis(1);
+        }
     }
 }

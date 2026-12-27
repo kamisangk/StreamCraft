@@ -144,6 +144,53 @@ class AggregateDeduplicateStreamJoinTestCase {
     }
 
     @Test
+    void timeOptionsMustFitInMilliseconds() throws Exception {
+        long maxHours = Long.MAX_VALUE / 3_600_000L;
+        var join = config(JOIN).put("timeUnit", "HOURS").put("windowBefore", maxHours);
+        var aggregate = config(AGGREGATE).put("timeUnit", "HOURS").put("windowSize", maxHours);
+        assertEquals(maxHours, StreamJoinConfigParser.parse(join, IllegalArgumentException::new).windowBefore());
+        assertEquals(maxHours, AggregateConfigParser.parse(aggregate, IllegalArgumentException::new).windowSize());
+        for (String field : List.of("windowBefore", "windowAfter", "watermarkDelay")) {
+            assertThrows(IllegalArgumentException.class, () -> StreamJoinConfigParser.parse(
+                    join.deepCopy().put(field, maxHours + 1), IllegalArgumentException::new));
+        }
+        for (String field : List.of("windowSize", "watermarkDelay")) {
+            assertThrows(IllegalArgumentException.class, () -> AggregateConfigParser.parse(
+                    aggregate.deepCopy().put(field, maxHours + 1), IllegalArgumentException::new));
+        }
+        long overflowSeconds = Long.MAX_VALUE / 1000 + 1;
+        for (String field : List.of("ttlSeconds", "windowSeconds", "watermarkDelaySeconds")) {
+            var dedup = config(DEDUPLICATE).put(field, overflowSeconds);
+            if (field.equals("ttlSeconds")) {
+                dedup.put("timeMode", "PROCESSING_TIME");
+            }
+            assertThrows(IllegalArgumentException.class, () -> DeduplicateConfigParser.parse(
+                    dedup, IllegalArgumentException::new));
+        }
+    }
+
+    @Test
+    void aggregateSecondsCannotWrapIntoAnUnrelatedEventWindow() throws Exception {
+        var aggregate = config(AGGREGATE).put("eventTimeField", "ts").put("eventTimeUnit", "SECONDS");
+        var runtime = AggregateRuntimeConfig.from(AggregateConfigParser.parse(aggregate, IllegalArgumentException::new));
+        var assigner = AggregateTimeSupport.watermarkStrategy(runtime).createTimestampAssigner(null);
+        assertEquals(-2000L, assigner.extractTimestamp(row(-2, "valid"), 0));
+        assertThrows(ArithmeticException.class, () -> assigner.extractTimestamp(row(Long.MAX_VALUE, "overflow"), 0));
+    }
+
+    @Test
+    void joinWindowBoundsDoNotWrapAtEitherEndOfTheTimestampRange() throws Exception {
+        var env = environment();
+        var node = node(PipelineOperator.STREAM_JOIN, config(JOIN).put("timeUnit", "MILLISECONDS"));
+        var early = row(Long.MIN_VALUE + 5, "early").withField("key", "early");
+        var late = row(Long.MAX_VALUE - 5, "late").withField("key", "late");
+        execute(env, new StreamJoinTransformFactory().apply(Map.of(
+                "left", env.fromData(early, late), "right", env.fromData(early, late)), node));
+        assertEquals(2, RESULTS.size());
+        assertTrue(RESULTS.stream().allMatch(record -> record.fields().containsKey("right")));
+    }
+
+    @Test
     void parsersRejectInvalidLimitsAndPolicies() throws Exception {
         var aggregate = config(AGGREGATE);
         var dedup = config(DEDUPLICATE);

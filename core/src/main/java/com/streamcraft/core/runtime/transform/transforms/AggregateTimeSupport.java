@@ -17,20 +17,13 @@ final class AggregateTimeSupport {
     static WatermarkStrategy<DataEntity> watermarkStrategy(
             AggregateRuntimeConfig.RuntimeAggregateConfig config) {
         return WatermarkStrategy
-                .<DataEntity>forBoundedOutOfOrderness(Duration.ofMillis(toMillis(
-                        config.watermarkDelay(),
-                        config.timeUnit())))
+                .<DataEntity>forBoundedOutOfOrderness(duration(config.watermarkDelay(), config.timeUnit()))
                 .withTimestampAssigner((SerializableTimestampAssigner<DataEntity>)
                         (element, recordTimestamp) -> eventTimestamp(element, config));
     }
 
     static Duration duration(long value, TimeUnit unit) {
-        return switch (unit) {
-            case MILLISECONDS -> Duration.ofMillis(value);
-            case SECONDS -> Duration.ofSeconds(value);
-            case MINUTES -> Duration.ofMinutes(value);
-            case HOURS -> Duration.ofHours(value);
-        };
+        return Duration.ofMillis(Math.multiplyExact(value, unit.millisPerUnit()));
     }
 
     private static long eventTimestamp(
@@ -71,16 +64,7 @@ final class AggregateTimeSupport {
     private static long eventTimeNumber(long value, EventTimeUnit unit) {
         return switch (unit) {
             case MILLISECONDS -> value;
-            case SECONDS -> value * 1000L;
-        };
-    }
-
-    private static long toMillis(long value, TimeUnit unit) {
-        return switch (unit) {
-            case MILLISECONDS -> value;
-            case SECONDS -> value * 1000L;
-            case MINUTES -> value * 60_000L;
-            case HOURS -> value * 3_600_000L;
+            case SECONDS -> Math.multiplyExact(value, 1000L);
         };
     }
 }

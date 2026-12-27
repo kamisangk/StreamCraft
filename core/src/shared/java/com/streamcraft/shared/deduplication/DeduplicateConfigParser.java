@@ -55,6 +55,9 @@ public final class DeduplicateConfigParser {
             if (ttlSeconds == null || ttlSeconds <= 0) {
                 throw error.apply(ValidationError.ttlSecondsPositive());
             }
+            if (ttlSeconds > Long.MAX_VALUE / 1000) {
+                throw error.apply(ValidationError.unsupportedValue("ttlSeconds", ttlSeconds.toString()));
+            }
             if (keepStrategy == KeepStrategy.EVENT_TIME_LATEST) {
                 throw error.apply(ValidationError.unsupportedValue("keepStrategy", keepStrategy.name()));
             }
@@ -79,6 +82,12 @@ public final class DeduplicateConfigParser {
         }
         if (watermarkDelaySeconds == null || watermarkDelaySeconds < 0) {
             throw error.apply(ValidationError.watermarkDelaySecondsNonNegative());
+        }
+        if (windowSeconds > Long.MAX_VALUE / 1000) {
+            throw error.apply(ValidationError.unsupportedValue("windowSeconds", windowSeconds.toString()));
+        }
+        if (watermarkDelaySeconds > Long.MAX_VALUE / 1000) {
+            throw error.apply(ValidationError.unsupportedValue("watermarkDelaySeconds", watermarkDelaySeconds.toString()));
         }
         return new DeduplicateConfig(
                 keyFields,

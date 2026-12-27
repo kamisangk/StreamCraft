@@ -65,11 +65,10 @@ public class AggregateTransformFactory implements TransformFactory {
         Duration windowSize = AggregateTimeSupport.duration(
                 context.config().windowSize(),
                 context.config().timeUnit());
-        Duration windowSlide = AggregateTimeSupport.duration(
-                context.config().windowSlide(),
-                context.config().timeUnit());
-
         boolean sliding = context.config().windowType() == WindowType.SLIDING_TIME;
+        Duration windowSlide = sliding
+                ? AggregateTimeSupport.duration(context.config().windowSlide(), context.config().timeUnit())
+                : Duration.ZERO;
         WindowAssigner<Object, TimeWindow> windows;
         Duration allowedLateness = Duration.ZERO;
         if (context.config().timeMode() == TimeMode.EVENT_TIME) {

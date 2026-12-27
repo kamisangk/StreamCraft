@@ -73,12 +73,7 @@ public class StreamJoinTransformFactory implements TransformFactory {
     }
 
     private static long toMillis(long value, TimeUnit unit) {
-        return switch (unit) {
-            case MILLISECONDS -> value;
-            case SECONDS -> value * 1000L;
-            case MINUTES -> value * 60_000L;
-            case HOURS -> value * 3_600_000L;
-        };
+        return Math.multiplyExact(value, unit.millisPerUnit());
     }
 
     private record StreamJoinRuntimeConfig(
@@ -168,7 +163,7 @@ public class StreamJoinTransformFactory implements TransformFactory {
         @Override
         public void processElement1(DataEntity left, Context context, Collector<DataEntity> out) throws Exception {
             long referenceTime = referenceTime(left, context);
-            long expiry = referenceTime + config.windowAfterMillis();
+            long expiry = WindowTime.deadline(referenceTime, config.windowAfterMillis());
             if (windowClosed(expiry, context)) {
                 return;
             }
@@ -182,7 +177,7 @@ public class StreamJoinTransformFactory implements TransformFactory {
             BufferedJoinRecord currentLeft = BufferedJoinRecord.left(left, referenceTime, expiry);
             boolean matched = false;
             for (BufferedJoinRecord rightRecord : rightState.get()) {
-                if (!matches(currentLeft.timestamp(), rightRecord.timestamp())) {
+                if (!matches(currentLeft, rightRecord)) {
                     continue;
                 }
                 matched = true;
@@ -194,7 +189,7 @@ public class StreamJoinTransformFactory implements TransformFactory {
         @Override
         public void processElement2(DataEntity right, Context context, Collector<DataEntity> out) throws Exception {
             long referenceTime = referenceTime(right, context);
-            long expiry = referenceTime + config.windowBeforeMillis();
+            long expiry = WindowTime.deadline(referenceTime, config.windowBeforeMillis());
             if (windowClosed(expiry, context)) {
                 return;
             }
@@ -204,9 +199,10 @@ public class StreamJoinTransformFactory implements TransformFactory {
             }
 
             reserveRecord(joinKey);
+            BufferedJoinRecord currentRight = BufferedJoinRecord.right(right, referenceTime, expiry);
             boolean markMatches = false;
             for (BufferedJoinRecord leftRecord : leftState.get()) {
-                if (matches(leftRecord.timestamp(), referenceTime)) {
+                if (matches(leftRecord, currentRight)) {
                     out.collect(join(leftRecord.entity(), right));
                     markMatches |= config.joinType() == JoinType.LEFT && !leftRecord.matched();
                 }
@@ -215,12 +211,12 @@ public class StreamJoinTransformFactory implements TransformFactory {
                 // Only LEFT joins need a persisted match flag, and only on the first match.
                 List<BufferedJoinRecord> updated = new ArrayList<>();
                 for (BufferedJoinRecord record : leftState.get()) {
-                    updated.add(!record.matched() && matches(record.timestamp(), referenceTime)
+                    updated.add(!record.matched() && matches(record, currentRight)
                             ? record.withMatched(true) : record);
                 }
                 leftState.update(updated);
             }
-            append(rightState, rightExpiry, BufferedJoinRecord.right(right, referenceTime, expiry), context.timerService());
+            append(rightState, rightExpiry, currentRight, context.timerService());
         }
 
         private void reserveRecord(String joinKey) throws Exception {
@@ -336,10 +332,9 @@ public class StreamJoinTransformFactory implements TransformFactory {
             }
         }
 
-        private boolean matches(long leftTimestamp, long rightTimestamp) {
-            long lowerBound = leftTimestamp - config.windowBeforeMillis();
-            long upperBound = leftTimestamp + config.windowAfterMillis();
-            return rightTimestamp >= lowerBound && rightTimestamp <= upperBound;
+        private static boolean matches(BufferedJoinRecord left, BufferedJoinRecord right) {
+            // The right deadline already includes windowBefore, so no timestamp subtraction is needed.
+            return left.timestamp() <= right.expireAt() && right.timestamp() <= left.expireAt();
         }
 
         private DataEntity join(DataEntity left, DataEntity right) {

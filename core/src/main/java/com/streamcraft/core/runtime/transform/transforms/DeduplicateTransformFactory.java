@@ -192,7 +192,8 @@ public class DeduplicateTransformFactory implements TransformFactory {
             if (keepStrategy == KeepStrategy.LAST) {
                 bufferedLast.update(value);
                 if (emitTimer.value() == null) {
-                    long timer = context.timerService().currentProcessingTime() + ttlSeconds * 1000L;
+                    long timer = WindowTime.deadline(context.timerService().currentProcessingTime(),
+                            Math.multiplyExact(ttlSeconds, 1000L));
                     emitTimer.update(timer);
                     context.timerService().registerProcessingTimeTimer(timer);
                     // Bounded inputs emit the terminal watermark even when the TTL has not elapsed.

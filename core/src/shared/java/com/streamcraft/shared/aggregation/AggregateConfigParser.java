@@ -72,6 +72,13 @@ public final class AggregateConfigParser {
             if (windowSize <= 0) {
                 throw error.apply(ValidationError.positive("windowSize"));
             }
+            long maximum = Long.MAX_VALUE / timeUnit.millisPerUnit();
+            if (windowSize > maximum) {
+                throw error.apply(ValidationError.unsupportedValue("windowSize", Long.toString(windowSize)));
+            }
+            if (timeMode == TimeMode.EVENT_TIME && watermarkDelay > maximum) {
+                throw error.apply(ValidationError.unsupportedValue("watermarkDelay", Long.toString(watermarkDelay)));
+            }
             if (windowType == WindowType.SLIDING_TIME) {
                 if (windowSlide <= 0) {
                     throw error.apply(ValidationError.positive("windowSlide"));

@@ -59,7 +59,11 @@ public record AggregateConfig(
         MILLISECONDS,
         SECONDS,
         MINUTES,
-        HOURS
+        HOURS;
+
+        public long millisPerUnit() {
+            return java.util.concurrent.TimeUnit.valueOf(name()).toMillis(1);
+        }
     }
 
     public enum EventTimeUnit {

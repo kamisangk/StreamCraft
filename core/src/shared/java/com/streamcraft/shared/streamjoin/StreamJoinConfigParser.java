@@ -63,6 +63,17 @@ public final class StreamJoinConfigParser {
             throw error.apply(ValidationError.unsupportedValue("maxRecordsPerKey", Long.toString(maxRecordsPerKey)));
         }
 
+        TimeUnit unit = parseEnum(text(safeConfig, "timeUnit", "SECONDS"), TimeUnit.class, "timeUnit", error);
+        long maximum = Long.MAX_VALUE / unit.millisPerUnit();
+        if (windowBefore > maximum) {
+            throw error.apply(ValidationError.unsupportedValue("windowBefore", Long.toString(windowBefore)));
+        }
+        if (windowAfter > maximum) {
+            throw error.apply(ValidationError.unsupportedValue("windowAfter", Long.toString(windowAfter)));
+        }
+        if (watermarkDelay > maximum) {
+            throw error.apply(ValidationError.unsupportedValue("watermarkDelay", Long.toString(watermarkDelay)));
+        }
         return new StreamJoinConfig(
                 leftKeyField,
                 rightKeyField,
@@ -71,7 +82,7 @@ public final class StreamJoinConfigParser {
                 parseEnum(text(safeConfig, "missingStrategy", "KEEP_ORIGINAL"), MissingStrategy.class, "missingStrategy", error),
                 booleanValue(safeConfig, "overwriteTargetField", false),
                 parseEnum(text(safeConfig, "timeMode", "PROCESSING_TIME"), TimeMode.class, "timeMode", error),
-                parseEnum(text(safeConfig, "timeUnit", "SECONDS"), TimeUnit.class, "timeUnit", error),
+                unit,
                 windowBefore,
                 windowAfter,
                 watermarkDelay,
