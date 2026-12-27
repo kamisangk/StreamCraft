@@ -24,13 +24,19 @@ public record ElasticsearchSourceConfig(
         String username,
         String password,
         String apiKey,
-        int splitCount) implements Serializable {
+        int splitCount,
+        List<String> excludeFields,
+        int connectTimeoutMillis,
+        int requestTimeoutMillis,
+        int maxRetries,
+        int retryBackoffMillis) implements Serializable {
 
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
     public static final long DEFAULT_POLL_INTERVAL_MILLIS = 5_000L;
     public static final int DEFAULT_SCROLL_SIZE = 100;
     public static final String DEFAULT_SCROLL_TIME = "1m";
+    public static final int DEFAULT_MAX_RETRIES = 3;
 
     public ElasticsearchSourceConfig {
         hosts = hosts == null ? List.of() : List.copyOf(hosts);
@@ -58,6 +64,18 @@ public record ElasticsearchSourceConfig(
         password = password == null ? "" : password;
         apiKey = clean(apiKey);
         splitCount = splitCount <= 0 ? 1 : splitCount;
+        excludeFields = excludeFields == null ? List.of() : List.copyOf(excludeFields);
+    }
+
+    public ElasticsearchSourceConfig(
+            List<String> hosts, String index, List<String> sourceFields, String queryJson,
+            ReadMode readMode, String cursorField, CursorType cursorType, String initialCursorValue,
+            long pollIntervalMillis, int scrollSize, String scrollTime, int maxPolls, String idField,
+            String timestampField, AuthType authType, String username, String password, String apiKey, int splitCount) {
+        this(hosts, index, sourceFields, queryJson, readMode, cursorField, cursorType, initialCursorValue,
+                pollIntervalMillis, scrollSize, scrollTime, maxPolls, idField, timestampField, authType,
+                username, password, apiKey, splitCount, List.of(), ElasticsearchOptions.CONNECT_TIMEOUT_MILLIS,
+                ElasticsearchOptions.REQUEST_TIMEOUT_MILLIS, DEFAULT_MAX_RETRIES, ElasticsearchOptions.RETRY_BACKOFF_MILLIS);
     }
 
     public ElasticsearchSourceConfig(

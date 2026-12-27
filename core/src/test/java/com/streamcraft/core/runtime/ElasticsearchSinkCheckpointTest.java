@@ -5,14 +5,17 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.streamcraft.core.model.DataEntity;
 import com.streamcraft.shared.elasticsearch.ElasticsearchSinkConfig;
+import com.streamcraft.shared.elasticsearch.ElasticsearchSinkConfigParser;
 import com.sun.net.httpserver.HttpServer;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -231,6 +234,84 @@ class ElasticsearchSinkCheckpointTest {
             assertEquals(server.requestBodies().get(0), server.requestBodies().get(1));
             assertEquals(0, sink.bufferedRecordCount());
         }
+    }
+
+    @Test
+    void writesRoutedBulkActionsWithModeSpecificPayloads() throws Exception {
+        for (var mode : ElasticsearchSinkConfig.WriteMode.values()) {
+            String operation = mode == ElasticsearchSinkConfig.WriteMode.UPSERT ? "update" : mode.name().toLowerCase(Locale.ROOT);
+            String response = """
+                    {"items":[{"%s":{"status":200}}]}
+                    """.formatted(operation);
+            try (TestServer server = new TestServer(raw(response))) {
+                var sink = configuredSink(server, mode.name(), "tenant.id", 0);
+                sink.open(null);
+                sink.invoke(entity(1, "Ada").withField("tenant", Map.of("id", 42)), null);
+                sink.snapshotState(context(1));
+                String action = """
+                        {"%s":{"_index":"orders","_id":"1","routing":"42"}}
+                        """.formatted(operation);
+                String payload = switch (mode) {
+                    case INDEX, CREATE -> "{\"name\":\"Ada\"}\n";
+                    case UPDATE -> "{\"doc\":{\"name\":\"Ada\"}}\n";
+                    case UPSERT -> "{\"doc\":{\"name\":\"Ada\"},\"doc_as_upsert\":true}\n";
+                    case DELETE -> "";
+                };
+                assertEquals(List.of(action + payload), server.requestBodies(), mode.name());
+            }
+        }
+    }
+
+    @Test
+    void missingRoutingFailsBeforeSending() throws Exception {
+        try (TestServer server = new TestServer()) {
+            var sink = configuredSink(server, "UPDATE", "tenant.id", 0);
+            sink.open(null);
+            sink.invoke(entity(1, "Ada"), null);
+            assertThrows(IllegalArgumentException.class, () -> sink.snapshotState(context(1)));
+            assertEquals(0, server.requestCount());
+        }
+    }
+
+    @Test
+    void byteLimitIncludesActionNewlinesAndUtf8AndResetsAfterFlush() throws Exception {
+        String expected = """
+                {"index":{"_index":"orders","_id":"1"}}
+                {"name":"张"}
+                """;
+        int size = expected.getBytes(StandardCharsets.UTF_8).length;
+        try (TestServer server = new TestServer(items(201), items(201), items(201))) {
+            var sink = configuredSink(server, "INDEX", "", size * 2 - 1);
+            sink.open(null);
+            sink.invoke(entity(1, "张"), null);
+            assertEquals(0, server.requestCount());
+            sink.invoke(entity(2, "李"), null);
+            assertEquals(List.of(expected), server.requestBodies());
+            assertEquals(1, sink.bufferedRecordCount());
+            sink.snapshotState(context(2));
+            sink.invoke(entity(3, "王"), null);
+            assertEquals(2, server.requestCount());
+            sink.close();
+            assertEquals(3, server.requestCount());
+        }
+        try (TestServer server = new TestServer(items(201))) {
+            var sink = configuredSink(server, "INDEX", "", size);
+            sink.open(null);
+            sink.invoke(entity(1, "张"), null);
+            assertEquals(List.of(expected), server.requestBodies());
+            assertThrows(IllegalArgumentException.class, () -> sink.invoke(entity(2, "李李"), null));
+            assertEquals(0, sink.bufferedRecordCount());
+        }
+    }
+
+    private static ElasticsearchSinkFactory.ElasticsearchSinkFunction configuredSink(
+            TestServer server, String mode, String routing, int bytes) throws Exception {
+        var config = new ObjectMapper().readTree("""
+                {"hosts":"%s", "index":"orders", "primaryKeys":["id"], "fields":["name"], "writeMode":"%s",
+                 "routingField":"%s", "maxBatchBytes":%d, "retryBackoffMillis":0}
+                """.formatted(server.url(), mode, routing, bytes));
+        return new ElasticsearchSinkFactory.ElasticsearchSinkFunction(
+                ElasticsearchSinkConfigParser.parse(config, IllegalArgumentException::new));
     }
 
     private static ElasticsearchSinkFactory.ElasticsearchSinkFunction sink(TestServer server, int maxRetryCount) {

@@ -6,13 +6,18 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.streamcraft.core.model.DataEntity;
 import com.streamcraft.shared.elasticsearch.ElasticsearchSourceConfig;
+import com.streamcraft.shared.elasticsearch.ElasticsearchSourceConfigParser;
 import com.sun.net.httpserver.HttpServer;
 import java.lang.reflect.Proxy;
 import java.net.InetSocketAddress;
+import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import org.apache.flink.api.connector.source.ReaderOutput;
 import org.apache.flink.api.connector.source.SourceReaderContext;
@@ -22,6 +27,84 @@ import org.junit.jupiter.api.Timeout;
 
 @Timeout(10)
 class ElasticsearchIncrementalSliceFairnessTest {
+    @Test
+    void filtersSourceFieldsAndRetriesTransientSearchAndScrollRequests() throws Exception {
+        List<JsonNode> requests = new ArrayList<>();
+        try (Stub stub = new Stub(request -> {
+            requests.add(request);
+            return request.has("scroll_id") ? hits("", "b", 200) : hits("page-1", "a", 100);
+        }, 429, 200, 503, 200)) {
+            var config = ElasticsearchSourceConfigParser.parse(new ObjectMapper().readTree("""
+                    {"hosts":"%s", "index":"orders", "readMode":"INCREMENTAL", "cursorField":"updated_at",
+                     "idField":"id", "source":["value","_id"], "excludeFields":["profile.secret","_id"],
+                     "maxRetries":1, "retryBackoffMillis":0}
+                    """.formatted(stub.url())), IllegalArgumentException::new);
+            try (var reader = reader(config, null)) {
+                List<DataEntity> rows = new ArrayList<>();
+                reader.pollNext(output(rows));
+                reader.pollNext(output(rows));
+                assertEquals(List.of("a", "b"), rows.stream().map(DataEntity::id).toList());
+                assertFalse(rows.get(0).fields().containsKey("_id"));
+                assertEquals("200", reader.snapshotState(1).get(0).state().cursorValue());
+                assertEquals(4, requests.size());
+                assertEquals(requests.get(0), requests.get(1));
+                assertEquals(requests.get(2), requests.get(3));
+                assertEquals(new ObjectMapper().readTree("""
+                        {"includes":["value","updated_at","id"],"excludes":["profile.secret","_id"]}
+                        """), requests.get(0).get("_source"));
+            }
+        }
+    }
+
+    @Test
+    void deadlineIncludesStalledResponseBody() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        CountDownLatch release = new CountDownLatch(1);
+        server.createContext("/", exchange -> {
+            try (exchange) {
+                exchange.getRequestBody().readAllBytes();
+                exchange.sendResponseHeaders(200, 100);
+                exchange.getResponseBody().flush();
+                release.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        server.start();
+        try {
+            var config = ElasticsearchSourceConfigParser.parse(new ObjectMapper().readTree("""
+                    {"hosts":"http://127.0.0.1:%d", "index":"orders", "requestTimeoutMillis":250, "maxRetries":0}
+                    """.formatted(server.getAddress().getPort())), IllegalArgumentException::new);
+            try (var reader = reader(config, null)) {
+                assertThrows(HttpTimeoutException.class, () -> reader.pollNext(output(new ArrayList<>())));
+            }
+        } finally {
+            release.countDown();
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void retriesAreBoundedAndPermanentErrorsKeepTheOriginalCursor() throws Exception {
+        for (int status : List.of(403, 503)) {
+            AtomicInteger requests = new AtomicInteger();
+            try (Stub stub = new Stub(request -> {
+                requests.incrementAndGet();
+                return "{}";
+            }, status, status)) {
+                var config = ElasticsearchSourceConfigParser.parse(new ObjectMapper().readTree("""
+                        {"hosts":"%s", "index":"orders", "maxRetries":1, "retryBackoffMillis":0}
+                        """.formatted(stub.url())), IllegalArgumentException::new);
+                try (var reader = reader(config, null)) {
+                    var before = reader.snapshotState(1);
+                    assertThrows(IllegalStateException.class, () -> reader.pollNext(output(new ArrayList<>())));
+                    assertEquals(status == 403 ? 1 : 2, requests.get());
+                    assertEquals(before, reader.snapshotState(2));
+                }
+            }
+        }
+    }
+
     @Test
     void rejectsTimedOutFirstPageWithoutEmittingOrAdvancing() throws Exception {
         String partial = hits("partial", "b", 200).replaceFirst("[{]", "{\"timed_out\":true,");
@@ -193,13 +276,18 @@ class ElasticsearchIncrementalSliceFairnessTest {
 
     private static final class Stub implements AutoCloseable {
         private final HttpServer server;
-        Stub(Function<JsonNode, String> response) throws Exception {
+        Stub(Function<JsonNode, String> response, int... statuses) throws Exception {
+            AtomicInteger attempts = new AtomicInteger();
             ObjectMapper mapper = new ObjectMapper();
             server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
             server.createContext("/", exchange -> {
                 JsonNode request = mapper.readTree(exchange.getRequestBody());
-                String value = exchange.getRequestMethod().equals("DELETE") ? "{}" : response.apply(request);
-                byte[] bytes = value.getBytes(StandardCharsets.UTF_8); exchange.sendResponseHeaders(200, bytes.length);
+                boolean clear = exchange.getRequestMethod().equals("DELETE");
+                String value = clear ? "{}" : response.apply(request);
+                int attempt = clear ? -1 : attempts.getAndIncrement();
+                int status = attempt >= 0 && attempt < statuses.length ? statuses[attempt] : 200;
+                byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(status, bytes.length);
                 exchange.getResponseBody().write(bytes); exchange.close();
             }); server.start();
         }

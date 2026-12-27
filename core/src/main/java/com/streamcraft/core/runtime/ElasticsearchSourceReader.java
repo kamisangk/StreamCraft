@@ -9,9 +9,9 @@ import com.streamcraft.shared.elasticsearch.ElasticsearchSourceConfig;
 import com.streamcraft.shared.elasticsearch.ElasticsearchSourceConfig.AuthType;
 import com.streamcraft.shared.elasticsearch.ElasticsearchSourceConfig.CursorType;
 import com.streamcraft.shared.elasticsearch.ElasticsearchSourceConfig.ReadMode;
+import java.io.IOException;
 import java.net.URI;
 import java.net.URLEncoder;
-import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
@@ -44,7 +44,7 @@ final class ElasticsearchSourceReader implements SourceReader<DataEntity, Elasti
     private final ArrayDeque<EsRecord> records = new ArrayDeque<>();
     private final ArrayDeque<ElasticsearchSourceSplit> pendingSplits = new ArrayDeque<>();
     private final Map<String, Long> nextSplitPollAtMillis = new HashMap<>();
-    private final HttpClient httpClient = HttpClient.newHttpClient();
+    private final ElasticsearchHttpClient httpClient;
     private final ObjectMapper objectMapper = new ObjectMapper();
     private ElasticsearchSourceSplit split;
     private boolean started;
@@ -60,6 +60,7 @@ final class ElasticsearchSourceReader implements SourceReader<DataEntity, Elasti
     ElasticsearchSourceReader(SourceReaderContext context, ElasticsearchSourceConfig config) {
         this.context = context;
         this.config = config;
+        this.httpClient = new ElasticsearchHttpClient(config.connectTimeoutMillis(), config.requestTimeoutMillis());
     }
 
     @Override
@@ -246,12 +247,31 @@ final class ElasticsearchSourceReader implements SourceReader<DataEntity, Elasti
         return executeSearch(firstHost() + "/_search/scroll", body);
     }
 
+    private HttpResponse<String> sendSearch(HttpRequest request, boolean scroll) throws Exception {
+        for (int attempt = 0; ; attempt++) {
+            if (attempt > 0) {
+                ElasticsearchHttpClient.backoff(config.retryBackoffMillis(), attempt);
+            }
+            try {
+                HttpResponse<String> response = httpClient.send(request);
+                if (attempt >= config.maxRetries() || !ElasticsearchHttpClient.retryableStatus(response.statusCode())) {
+                    return response;
+                }
+            } catch (IOException failure) {
+                // A lost scroll response may already have advanced the server cursor.
+                if (scroll || attempt >= config.maxRetries()) {
+                    throw failure;
+                }
+            }
+        }
+    }
+
     private SearchPage executeSearch(String url, JsonNode body) throws Exception {
         HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(url))
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(body)));
         applyAuth(builder);
-        HttpResponse<String> response = httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+        HttpResponse<String> response = sendSearch(builder.build(), body.has("scroll_id"));
         if (response.statusCode() < 200 || response.statusCode() >= 300) {
             throw new IllegalStateException(
                     "Elasticsearch Source request failed with status " + response.statusCode() + ": " + response.body());
@@ -293,8 +313,14 @@ final class ElasticsearchSourceReader implements SourceReader<DataEntity, Elasti
                 LOG.warn("Skipping Elasticsearch Source document because idField '{}' is null.", config.idField());
                 continue;
             }
+            DataEntity entity = new DataEntity(resolveId(hit, fields), resolveTimestamp(fields), fields, headers(hit));
+            for (String field : config.excludeFields()) {
+                if (resolveField(fields, field) != null || fields.containsKey(field)) {
+                    entity = entity.withoutField(field);
+                }
+            }
             records.add(new EsRecord(
-                    new DataEntity(resolveId(hit, fields), resolveTimestamp(fields), fields, headers(hit)),
+                    entity,
                     cursor == null ? null : String.valueOf(cursor),
                     uniqueId == null ? null : String.valueOf(uniqueId)));
         }
@@ -371,17 +397,22 @@ final class ElasticsearchSourceReader implements SourceReader<DataEntity, Elasti
     }
 
     private void appendSourceFilter(ObjectNode body) {
-        if (config.sourceFields().isEmpty()) return;
-        List<String> filtered = new ArrayList<>(config.sourceFields().stream()
-                .filter(field -> !"_id".equals(field))
-                .toList());
-        addRequiredField(filtered, config.cursorField());
-        addRequiredField(filtered, config.idField());
-        if (filtered.isEmpty()) {
-            return;
+        List<String> includes = new ArrayList<>();
+        if (!config.sourceFields().isEmpty()) {
+            config.sourceFields().stream().filter(field -> !"_id".equals(field)).forEach(includes::add);
+            addRequiredField(includes, config.cursorField());
+            addRequiredField(includes, config.idField());
+            addRequiredField(includes, config.timestampField());
         }
-        ArrayNode source = body.putArray("_source");
-        filtered.forEach(source::add);
+        if (!config.excludeFields().isEmpty()) {
+            ObjectNode source = body.putObject("_source");
+            if (!includes.isEmpty()) {
+                source.set("includes", objectMapper.valueToTree(includes));
+            }
+            source.set("excludes", objectMapper.valueToTree(config.excludeFields()));
+        } else if (!includes.isEmpty()) {
+            body.set("_source", objectMapper.valueToTree(includes));
+        }
     }
 
     private void appendSlice(ObjectNode body) {
@@ -405,7 +436,9 @@ final class ElasticsearchSourceReader implements SourceReader<DataEntity, Elasti
                     .header("Content-Type", "application/json")
                     .method("DELETE", HttpRequest.BodyPublishers.ofString(body.toString()));
             applyAuth(builder);
-            httpClient.send(builder.build(), HttpResponse.BodyHandlers.discarding());
+            httpClient.send(builder.build());
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
         } catch (Exception exception) {
             LOG.debug("Unable to clear Elasticsearch scroll context", exception);
         }

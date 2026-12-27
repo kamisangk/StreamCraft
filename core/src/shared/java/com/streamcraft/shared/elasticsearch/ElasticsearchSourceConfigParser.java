@@ -97,6 +97,31 @@ public final class ElasticsearchSourceConfigParser {
             validateField(timestampField, "timestampField", error);
         }
 
+        JsonNode exclusions = safeConfig.path("excludeFields");
+        if (exclusions.isArray()) {
+            for (JsonNode field : exclusions) {
+                if (!field.isTextual()) {
+                    throw error.apply(ValidationError.invalidField("excludeFields", field.getNodeType().name()));
+                }
+            }
+        } else if (safeConfig.hasNonNull("excludeFields") && !exclusions.isTextual()) {
+            throw error.apply(ValidationError.invalidField("excludeFields", exclusions.getNodeType().name()));
+        }
+        List<String> excludeFields = strings(safeConfig, "excludeFields");
+        for (String field : excludeFields) {
+            validateField(field, "excludeFields", error);
+            for (String required : List.of(cursorField, idField, timestampField)) {
+                if (required.equals(field) || required.startsWith(field + ".")) {
+                    throw error.apply(ValidationError.invalidField("excludeFields", field));
+                }
+            }
+        }
+        ElasticsearchOptions options = ElasticsearchOptions.parse(safeConfig,
+                field -> error.apply(ValidationError.positive(field)),
+                field -> error.apply(ValidationError.nonNegative(field)));
+        int maxRetries = ElasticsearchOptions.number(safeConfig, "maxRetries", ElasticsearchSourceConfig.DEFAULT_MAX_RETRIES,
+                0, field -> error.apply(ValidationError.nonNegative(field)));
+
         AuthType authType = parseEnum(text(safeConfig, "authType", "NONE"), AuthType.class, "authType", error);
         String username = text(safeConfig, "username", "");
         String password = text(safeConfig, "password", "");
@@ -127,7 +152,12 @@ public final class ElasticsearchSourceConfigParser {
                 username,
                 password,
                 apiKey,
-                splitCount);
+                splitCount,
+                excludeFields,
+                options.connectTimeoutMillis(),
+                options.requestTimeoutMillis(),
+                maxRetries,
+                options.retryBackoffMillis());
     }
 
     private static void validateHost(String host, ValidationErrorFactory error) {

@@ -7,19 +7,17 @@ import com.streamcraft.core.model.DataEntity;
 import com.streamcraft.core.model.PipelineNode;
 import com.streamcraft.shared.elasticsearch.ElasticsearchSinkConfig;
 import com.streamcraft.shared.elasticsearch.ElasticsearchSinkConfig.AuthType;
+import com.streamcraft.shared.elasticsearch.ElasticsearchSinkConfig.WriteMode;
 import com.streamcraft.shared.elasticsearch.ElasticsearchSinkConfigParser;
 import java.net.URI;
-import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.apache.flink.api.common.functions.OpenContext;
@@ -48,23 +46,26 @@ public class ElasticsearchSinkFactory {
         private static final Pattern INDEX_PLACEHOLDER = Pattern.compile("\\$\\{([A-Za-z_][A-Za-z0-9_.]*)}");
 
         private final ElasticsearchSinkConfig config;
-        private transient HttpClient httpClient;
+        private transient ElasticsearchHttpClient httpClient;
         private transient ObjectMapper objectMapper;
         private transient Counter writeRetries;
 
         ElasticsearchSinkFunction(ElasticsearchSinkConfig config) {
-            super(config.maxBatchSize(), config.flushIntervalMillis());
+            super(config.maxBatchSize(), config.flushIntervalMillis(), config.maxBatchBytes());
             this.config = config;
         }
 
         @Override
         public void open(OpenContext openContext) throws Exception {
-            httpClient = HttpClient.newBuilder()
-                    .connectTimeout(Duration.ofSeconds(10))
-                    .build();
+            httpClient = new ElasticsearchHttpClient(config.connectTimeoutMillis(), config.requestTimeoutMillis());
             objectMapper = new ObjectMapper();
             super.open(openContext);
             writeRetries = counter("write_retries");
+        }
+
+        @Override
+        int recordBytes(DataEntity record) {
+            return bulkBody(List.of(record)).getBytes(StandardCharsets.UTF_8).length;
         }
 
         private String bulkBody(List<DataEntity> records) {
@@ -72,7 +73,9 @@ public class ElasticsearchSinkFactory {
             try {
                 for (DataEntity record : records) {
                     body.append(objectMapper.writeValueAsString(action(record))).append('\n');
-                    body.append(objectMapper.writeValueAsString(document(record))).append('\n');
+                    if (config.writeMode() != WriteMode.DELETE) {
+                        body.append(objectMapper.writeValueAsString(payload(record))).append('\n');
+                    }
                 }
             } catch (java.io.IOException exception) {
                 throw new ElasticsearchBulkResponseException(
@@ -82,18 +85,43 @@ public class ElasticsearchSinkFactory {
             return body.toString();
         }
 
+        private String operationName() {
+            return config.writeMode() == WriteMode.UPSERT ? "update" : config.writeMode().name().toLowerCase(Locale.ROOT);
+        }
+
         private ObjectNode action(DataEntity record) {
             ObjectNode root = objectMapper.createObjectNode();
-            ObjectNode index = root.putObject("index");
-            index.put("_index", resolveIndex(record.fields()));
+            ObjectNode action = root.putObject(operationName());
+            action.put("_index", resolveIndex(record.fields()));
             if (!config.indexType().isBlank()) {
-                index.put("_type", config.indexType());
+                action.put("_type", config.indexType());
             }
             String documentId = documentId(record);
             if (!documentId.isBlank()) {
-                index.put("_id", documentId);
+                action.put("_id", documentId);
+            }
+            if (!config.routingField().isBlank()) {
+                Object routing = resolveField(record.fields(), config.routingField());
+                if (routing == null || routing.toString().isBlank()) {
+                    throw new IllegalArgumentException(
+                            "Elasticsearch Sink routingField is blank or missing: " + config.routingField());
+                }
+                action.put("routing", routing.toString());
             }
             return root;
+        }
+
+        private ObjectNode payload(DataEntity record) {
+            ObjectNode document = document(record);
+            if (config.writeMode() != WriteMode.UPDATE && config.writeMode() != WriteMode.UPSERT) {
+                return document;
+            }
+            ObjectNode update = objectMapper.createObjectNode();
+            update.set("doc", document);
+            if (config.writeMode() == WriteMode.UPSERT) {
+                update.put("doc_as_upsert", true);
+            }
+            return update;
         }
 
         private ObjectNode document(DataEntity record) {
@@ -133,9 +161,9 @@ public class ElasticsearchSinkFactory {
             List<String> values = new ArrayList<>();
             for (String primaryKey : config.primaryKeys()) {
                 Object value = resolveField(record.fields(), primaryKey);
-                if (value == null) {
+                if (value == null || value.toString().isBlank()) {
                     throw new IllegalArgumentException(
-                            "Elasticsearch Sink primary key field is null or missing: " + primaryKey);
+                            "Elasticsearch Sink primary key field is blank or missing: " + primaryKey);
                 }
                 values.add(String.valueOf(value));
             }
@@ -146,7 +174,7 @@ public class ElasticsearchSinkFactory {
         void writeBatch(List<DataEntity> pending) throws Exception {
             for (int attempt = 0; ; attempt++) {
                 if (attempt > 0) {
-                    Thread.sleep(Math.min(1_000L * attempt, 5_000L));
+                    ElasticsearchHttpClient.backoff(config.retryBackoffMillis(), attempt);
                     writeRetries.inc();
                 }
                 try {
@@ -169,8 +197,7 @@ public class ElasticsearchSinkFactory {
 
         private boolean isRetryable(Exception exception) {
             if (exception instanceof ElasticsearchBulkException bulkException) {
-                int status = bulkException.statusCode();
-                return status == 429 || status >= 500;
+                return ElasticsearchHttpClient.retryableStatus(bulkException.statusCode());
             }
             return exception instanceof java.io.IOException;
         }
@@ -181,7 +208,7 @@ public class ElasticsearchSinkFactory {
                     .header("Content-Type", "application/x-ndjson")
                     .POST(HttpRequest.BodyPublishers.ofString(body));
             applyAuth(builder);
-            HttpResponse<String> response = httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+            HttpResponse<String> response = httpClient.send(builder.build());
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
                 throw new ElasticsearchBulkException(
                         response.statusCode(),
@@ -212,7 +239,7 @@ public class ElasticsearchSinkFactory {
                     throw malformedResponse("item " + index + " must contain exactly one operation object");
                 }
                 String operationName = item.fieldNames().next();
-                if (!Set.of("index", "create", "update", "delete").contains(operationName)) {
+                if (!operationName().equals(operationName)) {
                     throw malformedResponse("item " + index + " has unsupported operation: " + operationName);
                 }
                 JsonNode operation = item.get(operationName);
@@ -230,7 +257,11 @@ public class ElasticsearchSinkFactory {
                 if (status >= 200 && status < 300) {
                     continue;
                 }
-                if (status == 429 || status >= 500) {
+                if (config.writeMode() == WriteMode.DELETE && status == 404
+                        && "not_found".equals(operation.path("result").asText()) && !operation.hasNonNull("error")) {
+                    continue;
+                }
+                if (ElasticsearchHttpClient.retryableStatus(status)) {
                     retryRecords.add(records.get(index));
                     continue;
                 }

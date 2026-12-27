@@ -2,6 +2,7 @@ package com.streamcraft.shared.elasticsearch;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.streamcraft.shared.elasticsearch.ElasticsearchSinkConfig.AuthType;
+import com.streamcraft.shared.elasticsearch.ElasticsearchSinkConfig.WriteMode;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -47,6 +48,25 @@ public final class ElasticsearchSinkConfigParser {
 
         List<String> primaryKeys = strings(safeConfig, "primaryKeys");
         validateFields(primaryKeys, "primary key field", error);
+        for (String key : List.of("writeMode", "routingField")) {
+            if (safeConfig.hasNonNull(key) && !safeConfig.get(key).isTextual()) {
+                throw error.apply(ValidationError.unsupportedValue(key, safeConfig.get(key).getNodeType().name()));
+            }
+        }
+        String mode = text(safeConfig, "writeMode", "INDEX");
+        WriteMode writeMode;
+        try {
+            writeMode = WriteMode.valueOf(mode.toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException invalid) {
+            throw error.apply(ValidationError.unsupportedValue("writeMode", mode));
+        }
+        if (primaryKeys.isEmpty() && writeMode != WriteMode.INDEX && writeMode != WriteMode.CREATE) {
+            throw error.apply(ValidationError.required("primaryKeys"));
+        }
+        String routingField = text(safeConfig, "routingField", "");
+        if (!routingField.isBlank()) {
+            validateField(routingField, "routingField", error);
+        }
         List<String> fields = strings(safeConfig, "fields");
         validateFields(fields, "field", error);
 
@@ -65,6 +85,12 @@ public final class ElasticsearchSinkConfigParser {
         if (maxRetryCount < 0) {
             throw error.apply(ValidationError.nonNegative("maxRetryCount"));
         }
+
+        ElasticsearchOptions options = ElasticsearchOptions.parse(safeConfig,
+                field -> error.apply(ValidationError.positive(field)),
+                field -> error.apply(ValidationError.nonNegative(field)));
+        int maxBatchBytes = ElasticsearchOptions.number(safeConfig, "maxBatchBytes", 0, 0,
+                field -> error.apply(ValidationError.nonNegative(field)));
 
         AuthType authType = parseAuthType(text(safeConfig, "authType", "NONE"), error);
         String username = text(safeConfig, "username", "");
@@ -89,7 +115,13 @@ public final class ElasticsearchSinkConfigParser {
                 password,
                 apiKeyId,
                 apiKey,
-                apiKeyEncoded);
+                apiKeyEncoded,
+                writeMode,
+                routingField,
+                maxBatchBytes,
+                options.connectTimeoutMillis(),
+                options.requestTimeoutMillis(),
+                options.retryBackoffMillis());
     }
 
     private static String normalizeHost(String host) {

@@ -84,6 +84,12 @@ const HTTP_CONTROLS = [
     { key: "retryBackoffMillis", type: "number" }
 ];
 
+const ELASTICSEARCH_DEFAULTS = { connectTimeoutMillis: 10000, requestTimeoutMillis: 30000, retryBackoffMillis: 1000 };
+const ELASTICSEARCH_CONTROLS = [
+    { key: "connectTimeoutMillis", type: "number", min: 1 }, { key: "requestTimeoutMillis", type: "number", min: 1 },
+    { key: "retryBackoffMillis", type: "number", min: 0 }
+];
+
 const OPERATOR_CATALOG = {
     kafkaSource: {
         type: "SOURCE",
@@ -292,6 +298,9 @@ const OPERATOR_CATALOG = {
             hosts: [],
             index: "",
             source: [],
+            ...ELASTICSEARCH_DEFAULTS,
+            excludeFields: [],
+            maxRetries: 3,
             query: {},
             readMode: "FULL",
             cursorField: "",
@@ -310,7 +319,11 @@ const OPERATOR_CATALOG = {
             apiKey: "",
             format: "JSON",
             sampleData: [""]
-        }
+        },
+        extraControls: [
+            { key: "excludeFields", type: "list" }, { key: "maxRetries", type: "number", min: 0 },
+            ...ELASTICSEARCH_CONTROLS
+        ]
     },
     influxDbSource: {
         type: "SOURCE",
@@ -885,6 +898,8 @@ const OPERATOR_CATALOG = {
             hosts: [],
             index: "",
             indexType: "",
+            ...ELASTICSEARCH_DEFAULTS,
+            writeMode: "INDEX", routingField: "", maxBatchBytes: 0,
             primaryKeys: [],
             keyDelimiter: "_",
             fields: [],
@@ -897,7 +912,12 @@ const OPERATOR_CATALOG = {
             apiKeyId: "",
             apiKey: "",
             apiKeyEncoded: ""
-        }
+        },
+        extraControls: [
+            { key: "writeMode", options: ["INDEX", "CREATE", "UPDATE", "UPSERT", "DELETE"] },
+            { key: "routingField" }, { key: "maxBatchBytes", type: "number", min: 0 },
+            ...ELASTICSEARCH_CONTROLS
+        ]
     },
     influxDbSink: {
         type: "SINK",
@@ -2925,7 +2945,7 @@ function renderOperatorControls(node, controls, panelId) {
             input.value = JSON.stringify(record[key], null, 2);
         }
         else if (type === "json") input.value = JSON.stringify(record[key]);
-        else if (type === "list") input.value = (record[key] ?? []).join(", ");
+        else if (type === "list") input.value = Array.isArray(record[key]) ? record[key].join(", ") : record[key] ?? "";
         else input.value = record[key] ?? "";
         input.addEventListener(options || type === "checkbox" ? "change" : "input", () => {
             if (type === "number") record[key] = input.value === "" ? null : input.valueAsNumber;
@@ -5982,6 +6002,19 @@ function validateSaveDefinition(definition) {
         }
         if (operator === "JDBC_SOURCE" && config.splitCount > 1 && !validJdbcRange(config)) {
             return { ok: false, message: t("studio.validation.jdbcRange", "{0}: check the partition column and numeric bounds.", [name]) };
+        }
+        if (operator === "ELASTICSEARCH_SOURCE") {
+            const required = [config.cursorField, config.idField, config.timestampField].filter(Boolean);
+            const excluded = Array.isArray(config.excludeFields) ? config.excludeFields : splitTopics(config.excludeFields || "");
+            if (excluded.some(field => required.some(key => key === field || key.startsWith(`${field}.`)))) {
+                return { ok: false, message: t("studio.validation.excludedSourceField",
+                    "{0}: keep the cursor, ID and timestamp fields in the source.", [name]) };
+            }
+        }
+        if (operator === "ELASTICSEARCH_SINK" && ["UPDATE", "UPSERT", "DELETE"].includes(config.writeMode)
+                && !config.primaryKeys?.length) {
+            return { ok: false, message: t("pipeline.validation.elasticsearchSink.required",
+                "Elasticsearch Sink config {0} is required.", ["primaryKeys"]) };
         }
         if (operator === "KAFKA_SINK" && config.transactionTimeoutMs != null) {
             const timeout = config.transactionTimeoutMs;

@@ -19,6 +19,8 @@ abstract class CheckpointedBatchSink extends RichSinkFunction<DataEntity>
 
     private final int batchSize;
     private final long flushIntervalMillis;
+    private final long maxBatchBytes;
+    private transient long bufferedBytes;
     private transient List<DataEntity> buffer;
     private transient long lastFlushAt;
     private transient Counter recordsFlushed;
@@ -26,6 +28,11 @@ abstract class CheckpointedBatchSink extends RichSinkFunction<DataEntity>
     private transient Counter writeFailures;
 
     CheckpointedBatchSink(int batchSize, long flushIntervalMillis) {
+        this(batchSize, flushIntervalMillis, 0L);
+    }
+
+    CheckpointedBatchSink(int batchSize, long flushIntervalMillis, long maxBatchBytes) {
+        this.maxBatchBytes = maxBatchBytes;
         this.batchSize = batchSize;
         this.flushIntervalMillis = flushIntervalMillis;
     }
@@ -33,6 +40,7 @@ abstract class CheckpointedBatchSink extends RichSinkFunction<DataEntity>
     @Override
     public void open(OpenContext context) throws Exception {
         buffer = new ArrayList<>();
+        bufferedBytes = 0;
         lastFlushAt = System.currentTimeMillis();
         recordsFlushed = counter("records_flushed");
         checkpointFlushes = counter("checkpoint_flushes");
@@ -50,8 +58,19 @@ abstract class CheckpointedBatchSink extends RichSinkFunction<DataEntity>
 
     @Override
     public final synchronized void invoke(DataEntity value, Context context) throws Exception {
+        if (maxBatchBytes > 0) {
+            int bytes = recordBytes(value);
+            if (bytes > maxBatchBytes) {
+                throw new IllegalArgumentException("Record size " + bytes + " exceeds maxBatchBytes " + maxBatchBytes);
+            }
+            if (bufferedBytes + bytes > maxBatchBytes) {
+                flush();
+            }
+            bufferedBytes += bytes;
+        }
         buffer.add(value);
-        if (buffer.size() >= batchSize || System.currentTimeMillis() - lastFlushAt >= flushIntervalMillis) {
+        if (buffer.size() >= batchSize || (maxBatchBytes > 0 && bufferedBytes >= maxBatchBytes)
+                || System.currentTimeMillis() - lastFlushAt >= flushIntervalMillis) {
             flush();
         }
     }
@@ -97,8 +116,13 @@ abstract class CheckpointedBatchSink extends RichSinkFunction<DataEntity>
             throw failure;
         }
         buffer.clear();
+        bufferedBytes = 0;
         recordsFlushed.inc(records.size());
         lastFlushAt = System.currentTimeMillis();
+    }
+
+    int recordBytes(DataEntity record) {
+        throw new UnsupportedOperationException("Byte-limited sinks must provide a record size.");
     }
 
     abstract void writeBatch(List<DataEntity> records) throws Exception;
