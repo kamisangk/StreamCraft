@@ -2,6 +2,7 @@ package com.streamcraft.service.pipeline.service;
 
 import com.streamcraft.service.config.UiMessageService;
 import com.streamcraft.service.pipeline.client.FlinkMetricsClient;
+import com.streamcraft.service.pipeline.client.FlinkMetricsClient.JobDetails;
 import com.streamcraft.service.pipeline.model.Pipeline;
 import com.streamcraft.service.pipeline.model.PipelineMetrics;
 import com.streamcraft.service.pipeline.model.PipelineRunStatus;
@@ -66,20 +67,18 @@ public class PipelineRuntimeStateSupport {
     }
 
     Pipeline withResolvedRuntimeStatus(Pipeline pipeline, FlinkRuntimeTarget runtimeTarget) {
-        Pipeline pipelineSnapshot = copyPipeline(pipeline);
-        pipelineSnapshot.setLastRunStatus(resolveRuntimeStatus(pipeline, runtimeTarget));
-        return pipelineSnapshot;
+        return buildRuntimeStatusSnapshot(pipeline, runtimeTarget).pipeline();
     }
 
-    PipelineRuntimeSnapshot buildRuntimeSnapshot(
-            Pipeline pipeline,
-            FlinkRuntimeTarget runtimeTarget) {
-        PipelineRuntimeStatusSnapshot statusSnapshot = buildRuntimeStatusSnapshot(pipeline, runtimeTarget);
-        PipelineMetrics metrics = resolveMetricsIfEligible(statusSnapshot.pipeline(), runtimeTarget);
-        return new PipelineRuntimeSnapshot(
-                statusSnapshot.pipeline(),
-                metrics,
-                statusSnapshot.statusResolution());
+    PipelineRuntimeSnapshot buildRuntimeSnapshot(Pipeline pipeline, FlinkRuntimeTarget runtimeTarget) {
+        Pipeline snapshot = copyPipeline(pipeline);
+        JobLookup lookup = lookupJob(pipeline, runtimeTarget);
+        snapshot.setLastRunStatus(lookup.resolution().status());
+        PipelineMetrics metrics = null;
+        if (isRunning(snapshot) && lookup.resolution().availability() != RuntimeDataAvailability.NOT_REQUESTED) {
+            metrics = snapshotMetrics(snapshot, lookup.job());
+        }
+        return new PipelineRuntimeSnapshot(snapshot, metrics, lookup.resolution());
     }
 
     PipelineRuntimeStatusSnapshot buildRuntimeStatusSnapshot(
@@ -104,63 +103,52 @@ public class PipelineRuntimeStateSupport {
     PipelineRuntimeStatusResolution resolveRuntimeStatusResolution(
             Pipeline pipeline,
             FlinkRuntimeTarget runtimeTarget) {
-        if (!hasResolvableRunningJob(pipeline)
-                || runtimeTarget == null
-                || !hasText(runtimeTarget.getJobManagerUrl())) {
-            return PipelineRuntimeStatusResolution.notRequested(pipeline.getLastRunStatus());
-        }
+        return lookupJob(pipeline, runtimeTarget).resolution();
+    }
 
+    private record JobLookup(PipelineRuntimeStatusResolution resolution, JobDetails job) {
+    }
+
+    private JobLookup lookupJob(Pipeline pipeline, FlinkRuntimeTarget runtimeTarget) {
+        PipelineRunStatus stored = pipeline.getLastRunStatus();
+        if (!hasResolvableRunningJob(pipeline) || runtimeTarget == null || !hasText(runtimeTarget.getJobManagerUrl())) {
+            return new JobLookup(PipelineRuntimeStatusResolution.notRequested(stored), null);
+        }
         try {
-            PipelineRunStatus liveStatus = flinkMetricsClient.getJobStatus(
-                    runtimeTarget.getJobManagerUrl(),
-                    pipeline.getLastJobId());
-            if (liveStatus == null) {
-                return PipelineRuntimeStatusResolution.storedFallback(
-                        pipeline.getLastRunStatus(),
-                        RuntimeDataAvailability.NO_DATA,
-                        "JOB_STATUS_EMPTY");
+            JobDetails job = flinkMetricsClient.getJobDetails(runtimeTarget.getJobManagerUrl(), pipeline.getLastJobId());
+            if (job == null || job.status() == null) {
+                return new JobLookup(PipelineRuntimeStatusResolution.storedFallback(
+                        stored, RuntimeDataAvailability.NO_DATA, "JOB_STATUS_EMPTY"), null);
             }
-            return PipelineRuntimeStatusResolution.fromFlink(liveStatus);
-        } catch (HttpClientErrorException exception) {
-            return exception.getStatusCode() == HttpStatus.NOT_FOUND
-                    ? PipelineRuntimeStatusResolution.missingJob()
-                    : PipelineRuntimeStatusResolution.storedFallback(
-                            pipeline.getLastRunStatus(),
-                            "JOB_STATUS_QUERY_FAILED");
+            return new JobLookup(PipelineRuntimeStatusResolution.fromFlink(job.status()), job);
         } catch (RuntimeException exception) {
-            return PipelineRuntimeStatusResolution.storedFallback(
-                    pipeline.getLastRunStatus(),
-                    "JOB_STATUS_QUERY_FAILED");
+            if (exception instanceof HttpClientErrorException http && http.getStatusCode() == HttpStatus.NOT_FOUND) {
+                return new JobLookup(PipelineRuntimeStatusResolution.missingJob(), null);
+            }
+            return new JobLookup(PipelineRuntimeStatusResolution.storedFallback(stored, "JOB_STATUS_QUERY_FAILED"), null);
         }
     }
 
-    PipelineMetrics resolveMetricsIfEligible(
-            Pipeline pipeline,
-            FlinkRuntimeTarget runtimeTarget) {
-        if (!hasResolvableRunningJob(pipeline)) {
-            return null;
+    private PipelineMetrics snapshotMetrics(Pipeline pipeline, JobDetails job) {
+        if (job != null) {
+            try {
+                return resolveMetrics(pipeline, job);
+            } catch (RuntimeException exception) {
+                // A metrics failure must not discard the live job status.
+            }
         }
-
-        if (runtimeTarget == null || !hasText(runtimeTarget.getJobManagerUrl())) {
-            return null;
-        }
-
-        try {
-            return resolveMetrics(pipeline, runtimeTarget);
-        } catch (RuntimeException exception) {
-            return PipelineMetrics.unavailable(pipeline.getLastJobId(), "JOB_METRICS_QUERY_FAILED");
-        }
+        return PipelineMetrics.unavailable(pipeline.getLastJobId(), "JOB_METRICS_QUERY_FAILED");
     }
 
     PipelineMetrics resolveMetrics(Pipeline pipeline, FlinkRuntimeTarget runtimeTarget) {
+        return resolveMetrics(pipeline, flinkMetricsClient.getJobDetails(
+                runtimeTarget.getJobManagerUrl(), pipeline.getLastJobId()));
+    }
+
+    private PipelineMetrics resolveMetrics(Pipeline pipeline, JobDetails job) {
         try {
-            PipelineDefinitionService.DefinitionNodes definitionNodes =
-                    definitionService.parseDefinitionNodes(pipeline.getDefinitionJson());
-            return flinkMetricsClient.getJobMetrics(
-                    runtimeTarget.getJobManagerUrl(),
-                    pipeline.getLastJobId(),
-                    definitionNodes.nodeIds(),
-                    definitionNodes.nodeNames());
+            var nodes = definitionService.parseDefinitionNodes(pipeline.getDefinitionJson());
+            return flinkMetricsClient.getJobMetrics(job, nodes.nodeIds(), nodes.nodeNames());
         } catch (IOException ex) {
             throw new IllegalStateException(messages.get("pipeline.error.parseDefinitionFailed"), ex);
         }

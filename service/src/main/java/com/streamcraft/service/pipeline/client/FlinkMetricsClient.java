@@ -33,9 +33,15 @@ public class FlinkMetricsClient {
         this.objectMapper = new ObjectMapper();
     }
 
-    public PipelineRunStatus getJobStatus(String flinkRestUrl, String jobId) {
+    public record JobDetails(String jobUrl, String jobId, PipelineRunStatus status, long startTime, JsonNode vertices) {
+    }
+
+    public JobDetails getJobDetails(String flinkRestUrl, String jobId) {
+        String jobUrl = flinkRestUrl + "/jobs/" + jobId;
         try {
-            return mapFlinkStateToRunStatus(fetchJobNode(flinkRestUrl, jobId).path("state").asText());
+            JsonNode job = objectMapper.readTree(restTemplate.getForObject(jobUrl, String.class));
+            return new JobDetails(jobUrl, jobId, mapFlinkStateToRunStatus(job.path("state").asText()),
+                    job.path("start-time").asLong(), job.path("vertices"));
         } catch (HttpClientErrorException exception) {
             throw exception;
         } catch (Exception exception) {
@@ -43,17 +49,20 @@ public class FlinkMetricsClient {
         }
     }
 
+    public PipelineRunStatus getJobStatus(String flinkRestUrl, String jobId) {
+        return getJobDetails(flinkRestUrl, jobId).status();
+    }
+
     public PipelineMetrics getJobMetrics(String flinkRestUrl, String jobId, List<String> nodeIds, Map<String, String> nodeNames) {
+        return getJobMetrics(getJobDetails(flinkRestUrl, jobId), nodeIds, nodeNames);
+    }
+
+    public PipelineMetrics getJobMetrics(JobDetails job, List<String> nodeIds, Map<String, String> nodeNames) {
         PipelineMetrics metrics = new PipelineMetrics();
-        metrics.setJobId(jobId);
-
+        metrics.setJobId(job.jobId());
+        metrics.setStatus(job.status());
         try {
-            JsonNode jobNode = fetchJobNode(flinkRestUrl, jobId);
-
-            String state = jobNode.path("state").asText();
-            metrics.setStatus(mapFlinkStateToRunStatus(state));
-
-            long startTime = jobNode.path("start-time").asLong();
+            long startTime = job.startTime();
             if (startTime > 0) {
                 metrics.setStartTime(Instant.ofEpochMilli(startTime));
                 metrics.setDuration(System.currentTimeMillis() - startTime);
@@ -63,8 +72,8 @@ public class FlinkMetricsClient {
             for (String nodeId : nodeIds) {
                 counters.put(nodeId, new NodeCounters());
             }
-            String verticesUrl = flinkRestUrl + "/jobs/" + jobId + "/vertices/";
-            for (JsonNode vertex : jobNode.path("vertices")) {
+            String verticesUrl = job.jobUrl() + "/vertices/";
+            for (JsonNode vertex : job.vertices()) {
                 readVertex(verticesUrl + vertex.path("id").asText() + "/metrics", vertex.path("name").asText(), counters);
             }
             List<NodeMetrics> nodeMetricsList = new ArrayList<>();
@@ -107,12 +116,6 @@ public class FlinkMetricsClient {
         }
 
         return metrics;
-    }
-
-    private JsonNode fetchJobNode(String flinkRestUrl, String jobId) throws Exception {
-        String jobUrl = flinkRestUrl + "/jobs/" + jobId;
-        String jobResponse = restTemplate.getForObject(jobUrl, String.class);
-        return objectMapper.readTree(jobResponse);
     }
 
     private void readVertex(String url, String name, Map<String, NodeCounters> counters) {

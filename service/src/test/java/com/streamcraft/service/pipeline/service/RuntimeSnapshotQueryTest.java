@@ -8,7 +8,10 @@ import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.streamcraft.service.overview.service.OverviewService;
+import com.streamcraft.service.pipeline.client.FlinkMetricsClient;
 import com.streamcraft.service.pipeline.model.Pipeline;
+import com.streamcraft.service.pipeline.model.PipelineRunStatus;
+import com.streamcraft.service.pipeline.model.RuntimeDataAvailability;
 import com.streamcraft.service.pipeline.monitor.service.GlobalTaskMonitorService;
 import com.streamcraft.service.pipeline.persistence.PipelineRepository;
 import com.streamcraft.service.runtime.model.FlinkRuntimeTarget;
@@ -16,6 +19,10 @@ import com.streamcraft.service.runtime.service.FlinkRuntimeTargetService;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.client.ResourceAccessException;
+import org.springframework.web.client.RestTemplate;
 
 class RuntimeSnapshotQueryTest {
     private final FlinkRuntimeTargetService targets = mock(FlinkRuntimeTargetService.class);
@@ -37,5 +44,65 @@ class RuntimeSnapshotQueryTest {
         verify(targets).findTarget();
         assertThat(monitor.getMonitor().summary().totalSlots()).isEqualTo(12);
         verify(targets, times(2)).findTarget();
+    }
+
+    @Test
+    void statusAndMetricsUseOneJobResponsePerRefresh() {
+        RestTemplate rest = mock(RestTemplate.class);
+        when(rest.getForObject("http://flink/jobs/job", String.class))
+                .thenReturn("{\"state\":\"RUNNING\",\"start-time\":1234,\"vertices\":[]}",
+                        "{\"state\":\"FINISHED\"}");
+        var support = support(rest);
+        var stored = runningPipeline();
+        var target = target();
+
+        var running = support.buildRuntimeSnapshot(stored, target);
+        verify(rest).getForObject("http://flink/jobs/job", String.class);
+        assertThat(running.metrics().getStatus()).isEqualTo(PipelineRunStatus.RUNNING);
+        assertThat(running.metrics().getStartTime().toEpochMilli()).isEqualTo(1234);
+
+        var finished = support.buildRuntimeSnapshot(stored, target);
+        assertThat(finished.pipeline().getLastRunStatus()).isEqualTo(PipelineRunStatus.STOPPED);
+        assertThat(finished.metrics()).isNull();
+        assertThat(stored.getLastRunStatus()).isEqualTo(PipelineRunStatus.RUNNING);
+        verify(rest, times(2)).getForObject("http://flink/jobs/job", String.class);
+    }
+
+    @Test
+    void failedLookupPreservesStoredStateAndDoesNotRetryForMetrics() {
+        RestTemplate rest = mock(RestTemplate.class);
+        when(rest.getForObject("http://flink/jobs/job", String.class))
+                .thenThrow(new ResourceAccessException("offline"))
+                .thenThrow(new HttpClientErrorException(HttpStatus.NOT_FOUND));
+        var support = support(rest);
+        var offline = support.buildRuntimeSnapshot(runningPipeline(), target());
+        assertThat(offline.pipeline().getLastRunStatus()).isEqualTo(PipelineRunStatus.RUNNING);
+        assertThat(offline.runtimeStatusAvailability()).isEqualTo(RuntimeDataAvailability.UNAVAILABLE);
+        assertThat(offline.metricsCollectionStatus()).isEqualTo(RuntimeDataAvailability.UNAVAILABLE);
+        verify(rest).getForObject("http://flink/jobs/job", String.class);
+
+        var missing = support.buildRuntimeSnapshot(runningPipeline(), target());
+        assertThat(missing.runtimeStatusUnavailableReason()).isEqualTo("JOB_NOT_FOUND");
+        assertThat(missing.metrics()).isNull();
+        verify(rest, times(2)).getForObject("http://flink/jobs/job", String.class);
+    }
+
+    private PipelineRuntimeStateSupport support(RestTemplate rest) {
+        var definitions = new PipelineDefinitionService(repository, mapper, null, null);
+        return new PipelineRuntimeStateSupport(definitions, targets, new FlinkMetricsClient(rest));
+    }
+
+    private static FlinkRuntimeTarget target() {
+        var target = new FlinkRuntimeTarget();
+        target.setJobManagerUrl("http://flink");
+        return target;
+    }
+
+    private static Pipeline runningPipeline() {
+        var pipeline = new Pipeline();
+        pipeline.setLastRunStatus(PipelineRunStatus.RUNNING);
+        pipeline.setLastJobId("job");
+        pipeline.setDefinitionJson("{\"nodes\":[]}");
+        return pipeline;
     }
 }
