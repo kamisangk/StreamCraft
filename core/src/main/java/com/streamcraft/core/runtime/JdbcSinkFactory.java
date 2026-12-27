@@ -10,11 +10,12 @@ import com.streamcraft.shared.jdbc.JdbcSinkConfigParser;
 import com.streamcraft.shared.jdbc.MysqlConnectorConfig;
 import com.streamcraft.shared.jdbc.PostgresqlConnectorConfig;
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.PreparedStatement;
+import java.sql.SQLException;
+import java.sql.SQLRecoverableException;
 import java.util.List;
 import java.util.Map;
-import java.util.Properties;
+import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import org.apache.flink.api.common.functions.OpenContext;
 import org.apache.flink.streaming.api.datastream.DataStream;
@@ -47,6 +48,8 @@ public class JdbcSinkFactory {
         private final PipelineOperator operator;
         private transient Connection connection;
         private transient ObjectMapper objectMapper;
+        private transient Exception uncertainTransaction;
+        private transient boolean failedFlush;
 
         JdbcSinkFunction(JdbcSinkConfig config, Connection connection) {
             this(config, connection, PipelineOperator.JDBC_SINK);
@@ -61,50 +64,137 @@ public class JdbcSinkFactory {
 
         @Override
         public void open(OpenContext openContext) throws Exception {
-            if (connection == null) {
-                Class.forName(config.driver());
-                connection = DriverManager.getConnection(config.url(), connectionProperties(config));
+            for (int retries = 0; ; retries++) {
+                try {
+                    ensureConnection();
+                    break;
+                } catch (SQLException failure) {
+                    if (!JdbcConnections.retry(failure, retries, config.options())) {
+                        throw failure;
+                    }
+                }
             }
-            connection.setAutoCommit(false);
             objectMapper = new ObjectMapper();
             super.open(openContext);
         }
 
+        private void ensureConnection() throws Exception {
+            if (connection == null) {
+                Class.forName(config.driver());
+                connection = JdbcConnections.open(config.url(), config.username(), config.password(), config.options(), false);
+            }
+            try {
+                connection.setAutoCommit(false);
+            } catch (SQLException failure) {
+                discardConnection(failure);
+                throw failure;
+            }
+        }
+
+        private void discardConnection(SQLException failure) {
+            try {
+                connection.close();
+            } catch (SQLException closeFailure) {
+                failure.addSuppressed(closeFailure);
+            } finally {
+                connection = null;
+            }
+        }
+
         @Override
         public synchronized void close() throws Exception {
-            try (Connection ignored = connection) {
-                super.close();
+            // A final flush can replace a failed connection. Close the active one after all attempts.
+            try {
+                if (!failedFlush) {
+                    super.close();
+                }
+            } finally {
+                if (connection != null) {
+                    connection.close();
+                }
             }
         }
 
         @Override
         void writeBatch(List<DataEntity> records) throws Exception {
+            if (uncertainTransaction != null) {
+                throw new SQLException("JDBC transaction outcome is unknown.", uncertainTransaction);
+            }
+            failedFlush = true;
+            for (int retries = 0; ; retries++) {
+                try {
+                    if (connection == null) {
+                        ensureConnection();
+                    }
+                    executeTransaction(records);
+                    failedFlush = false;
+                    return;
+                } catch (SQLException failure) {
+                    if (uncertainTransaction != null || !JdbcConnections.retry(failure, retries, config.options())) {
+                        throw failure;
+                    }
+                    if (connection != null && (failure instanceof SQLRecoverableException
+                            || failure.getSQLState() != null && failure.getSQLState().startsWith("08"))) {
+                        discardConnection(failure);
+                    }
+                }
+            }
+        }
+
+        private void executeTransaction(List<DataEntity> records) throws Exception {
+            boolean committing = false;
             try {
                 if (config.writeMode() == WriteMode.UPSERT && operator == PipelineOperator.JDBC_SINK) {
                     flushUpserts(records);
                 } else {
-                    flushInserts(records);
+                    flushBatch(records);
                 }
+                committing = true;
                 connection.commit();
-            } catch (Exception exception) {
+            } catch (Exception failure) {
+                // A rollback after a lost commit acknowledgement cannot establish whether the commit succeeded.
+                if (committing) {
+                    uncertainTransaction = failure;
+                }
                 try {
                     connection.rollback();
-                } catch (Exception rollbackException) {
-                    exception.addSuppressed(rollbackException);
+                } catch (Exception rollbackFailure) {
+                    uncertainTransaction = failure;
+                    failure.addSuppressed(rollbackFailure);
                 }
-                throw exception;
+                throw failure;
             }
         }
 
-        private void flushInserts(List<DataEntity> records) throws Exception {
-            String sql = switch (operator) {
-                case MYSQL_SINK -> mysqlInsertSql(config);
-                case POSTGRESQL_SINK -> postgresqlInsertSql(config);
-                default -> insertSql(config);
+        private void applyTimeout(PreparedStatement statement) throws SQLException {
+            if (config.options().queryTimeoutSeconds() > 0) {
+                statement.setQueryTimeout(config.options().queryTimeoutSeconds());
+            }
+        }
+
+        private void flushBatch(List<DataEntity> records) throws Exception {
+            UnaryOperator<String> quote = switch (operator) {
+                case MYSQL_SINK -> JdbcSinkFactory::mysqlColumn;
+                case POSTGRESQL_SINK -> PostgresqlConnectorConfig::quote;
+                default -> UnaryOperator.identity();
+            };
+            String sql = switch (config.writeMode()) {
+                case UPDATE -> updateSql(config, quote);
+                case DELETE -> "delete from " + config.tablePath() + " where " + predicates(config, quote);
+                case INSERT, UPSERT -> switch (operator) {
+                    case MYSQL_SINK -> mysqlInsertSql(config);
+                    case POSTGRESQL_SINK -> postgresqlInsertSql(config);
+                    default -> insertSql(config);
+                };
             };
             try (PreparedStatement statement = connection.prepareStatement(sql)) {
+                applyTimeout(statement);
                 for (DataEntity record : records) {
-                    bindFields(statement, config.fields(), record.fields(), 1);
+                    switch (config.writeMode()) {
+                        case UPDATE -> bindUpdate(statement, record.fields());
+                        case DELETE -> bindFields(statement, config.keyFields(), record.fields(), 1);
+                        case INSERT, UPSERT -> bindFields(statement, config.fields(), record.fields(), 1);
+                    }
                     statement.addBatch();
                 }
                 statement.executeBatch();
@@ -114,8 +204,10 @@ public class JdbcSinkFactory {
         private void flushUpserts(List<DataEntity> records) throws Exception {
             try (PreparedStatement updateStatement = connection.prepareStatement(updateSql(config));
                     PreparedStatement insertStatement = connection.prepareStatement(insertSql(config))) {
+                applyTimeout(updateStatement);
+                applyTimeout(insertStatement);
                 for (DataEntity record : records) {
-                    bindUpsertUpdate(updateStatement, record.fields());
+                    bindUpdate(updateStatement, record.fields());
                     int updatedRows = updateStatement.executeUpdate();
                     if (updatedRows == 0) {
                         bindFields(insertStatement, config.fields(), record.fields(), 1);
@@ -126,7 +218,7 @@ public class JdbcSinkFactory {
             }
         }
 
-        private void bindUpsertUpdate(PreparedStatement statement, Map<String, Object> fields) throws Exception {
+        private void bindUpdate(PreparedStatement statement, Map<String, Object> fields) throws Exception {
             int index = bindFields(statement, config.nonKeyFields(), fields, 1);
             bindFields(statement, config.keyFields(), fields, index);
         }
@@ -138,7 +230,8 @@ public class JdbcSinkFactory {
                 int startIndex) throws Exception {
             int index = startIndex;
             for (String fieldName : fieldNames) {
-                statement.setObject(index, normalizeJdbcValue(resolveField(fields, fieldName)));
+                String path = config.fieldMappings().getOrDefault(fieldName, fieldName);
+                statement.setObject(index, normalizeJdbcValue(resolveField(fields, path)));
                 index++;
             }
             return index;
@@ -163,17 +256,24 @@ public class JdbcSinkFactory {
     }
 
     static String updateSql(JdbcSinkConfig config) {
+        return updateSql(config, UnaryOperator.identity());
+    }
+
+    private static String updateSql(JdbcSinkConfig config, UnaryOperator<String> quote) {
         String assignments = config.nonKeyFields().stream()
-                .map(field -> field + " = ?")
+                .map(field -> quote.apply(field) + " = ?")
                 .reduce((left, right) -> left + ", " + right)
                 .orElseThrow(() -> new IllegalArgumentException(
-                        "JDBC Sink UPSERT mode requires at least one non-key field."));
-        String predicates = config.keyFields().stream()
-                .map(field -> field + " = ?")
+                        "JDBC Sink update requires at least one non-key field."));
+        return "update " + config.tablePath() + " set " + assignments + " where " + predicates(config, quote);
+    }
+
+    private static String predicates(JdbcSinkConfig config, UnaryOperator<String> quote) {
+        return config.keyFields().stream()
+                .map(field -> quote.apply(field) + " = ?")
                 .reduce((left, right) -> left + " and " + right)
                 .orElseThrow(() -> new IllegalArgumentException(
-                        "JDBC Sink UPSERT mode requires at least one key field."));
-        return "update " + config.tablePath() + " set " + assignments + " where " + predicates;
+                        "JDBC Sink requires at least one key field for a WHERE clause."));
     }
 
     static String postgresqlInsertSql(JdbcSinkConfig config) {
@@ -233,16 +333,5 @@ public class JdbcSinkFactory {
             }
         }
         return current;
-    }
-
-    private static Properties connectionProperties(JdbcSinkConfig config) {
-        Properties properties = new Properties();
-        if (!config.username().isBlank()) {
-            properties.setProperty("user", config.username());
-        }
-        if (!config.password().isEmpty()) {
-            properties.setProperty("password", config.password());
-        }
-        return properties;
     }
 }

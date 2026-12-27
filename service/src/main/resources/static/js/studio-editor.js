@@ -84,6 +84,19 @@ const HTTP_CONTROLS = [
     { key: "retryBackoffMillis", type: "number" }
 ];
 
+const JDBC_DEFAULTS = {
+    connectionTimeoutMs: 10000, queryTimeoutSeconds: 0, connectionProperties: {}, maxRetries: 0, retryBackoffMillis: 500
+};
+const JDBC_CONTROLS = [
+    { key: "connectionTimeoutMs", type: "number", min: 0 }, { key: "queryTimeoutSeconds", type: "number", min: 0 },
+    { key: "connectionProperties", type: "jsonText" }, { key: "maxRetries", type: "number", min: 0 },
+    { key: "retryBackoffMillis", type: "number", min: 0 }
+];
+const JDBC_SOURCE_CONTROLS = [
+    { key: "pageSize", label: "jdbcPageSize", type: "number", min: 1, max: 1024, optional: true }, ...JDBC_CONTROLS
+];
+const JDBC_SINK_CONTROLS = [{ key: "fieldMappings", type: "jsonText" }, ...JDBC_CONTROLS];
+
 const ELASTICSEARCH_DEFAULTS = { connectTimeoutMillis: 10000, requestTimeoutMillis: 30000, retryBackoffMillis: 1000 };
 const ELASTICSEARCH_CONTROLS = [
     { key: "connectTimeoutMillis", type: "number", min: 1 }, { key: "requestTimeoutMillis", type: "number", min: 1 },
@@ -129,6 +142,7 @@ const OPERATOR_CATALOG = {
         defaultName: t("studio.operator.jdbcSource", "JDBC Source"),
         runnableInRuntime: true,
         defaultConfig: {
+            ...JDBC_DEFAULTS,
             url: "",
             driver: "",
             username: "",
@@ -150,7 +164,8 @@ const OPERATOR_CATALOG = {
             timestampField: "",
             format: "JSON",
             sampleData: [""]
-        }
+        },
+        extraControls: JDBC_SOURCE_CONTROLS
     },
     redisSource: {
         type: "SOURCE",
@@ -240,12 +255,14 @@ const OPERATOR_CATALOG = {
         defaultName: t("studio.operator.postgresqlSource", "PostgreSQL Source"),
         runnableInRuntime: true,
         defaultConfig: {
+            ...JDBC_DEFAULTS,
             url: "", username: "", password: "", query: "", tablePath: "", readMode: "FULL",
             cursorField: "", cursorType: "STRING", initialCursorValue: "", pollIntervalMillis: 5000,
             fetchSize: 1000, maxPolls: 0, idField: "", timestampField: "", partitionNum: 1,
             partitionColumn: "", partitionLowerBound: "", partitionUpperBound: "",
             format: "JSON", sampleData: ['{"id":1,"name":"Ada"}']
-        }
+        },
+        extraControls: JDBC_SOURCE_CONTROLS
     },
     mysqlCdcSource: {
         type: "SOURCE",
@@ -282,12 +299,14 @@ const OPERATOR_CATALOG = {
         defaultName: t("studio.operator.mysqlSource", "MySQL Source"),
         runnableInRuntime: true,
         defaultConfig: {
+            ...JDBC_DEFAULTS,
             url: "", username: "", password: "", query: "", tablePath: "", readMode: "FULL",
             cursorField: "", cursorType: "STRING", initialCursorValue: "", pollIntervalMillis: 5000,
             fetchSize: 1000, maxPolls: 0, idField: "", timestampField: "", partitionNum: 1,
             partitionColumn: "", partitionLowerBound: "", partitionUpperBound: "",
             format: "JSON", sampleData: [""]
-        }
+        },
+        extraControls: JDBC_SOURCE_CONTROLS
     },
     elasticsearchSource: {
         type: "SOURCE",
@@ -767,6 +786,7 @@ const OPERATOR_CATALOG = {
         defaultName: t("studio.operator.jdbcSink", "JDBC Sink"),
         runnableInRuntime: true,
         defaultConfig: {
+            ...JDBC_DEFAULTS, fieldMappings: {},
             url: "",
             driver: "",
             username: "",
@@ -777,7 +797,8 @@ const OPERATOR_CATALOG = {
             keyFields: [],
             batchSize: 500,
             flushIntervalMillis: 5000
-        }
+        },
+        extraControls: JDBC_SINK_CONTROLS
     },
     redisSink: {
         type: "SINK",
@@ -834,14 +855,19 @@ const OPERATOR_CATALOG = {
         defaultName: t("studio.operator.postgresqlSink", "PostgreSQL Sink"),
         runnableInRuntime: true,
         defaultConfig: {
+            ...JDBC_DEFAULTS, fieldMappings: {},
             url: "", username: "", password: "", schema: "public", table: "", fields: [],
-            primaryKeys: [], enableUpsert: false, batchSize: 1000, batchIntervalMs: 5000
+            primaryKeys: [], writeMode: "INSERT", enableUpsert: false, batchSize: 1000, batchIntervalMs: 5000
         },
         controls: [
             { key: "url", label: "postgresqlUrl" }, { key: "username" }, { key: "password", type: "password" },
             { key: "schema" }, { key: "table" }, { key: "fields", type: "list", label: "writeFields" },
-            { key: "enableUpsert", type: "checkbox" }, { key: "primaryKeys", type: "list" },
-            { key: "batchSize", type: "number" }, { key: "batchIntervalMs", type: "number" }
+            { key: "writeMode", options: ["INSERT", "UPSERT", "UPDATE", "DELETE"], onChange: config => {
+                config.enableUpsert = config.writeMode === "UPSERT";
+            } },
+            { key: "primaryKeys", type: "list", visible: config => config.writeMode !== "INSERT" },
+            { key: "batchSize", type: "number" }, { key: "batchIntervalMs", type: "number" },
+            ...JDBC_SINK_CONTROLS
         ]
     },
     clickHouseSink: {
@@ -885,9 +911,11 @@ const OPERATOR_CATALOG = {
         defaultName: t("studio.operator.mysqlSink", "MySQL Sink"),
         runnableInRuntime: true,
         defaultConfig: {
+            ...JDBC_DEFAULTS, fieldMappings: {},
             url: "", username: "", password: "", database: "", table: "", fields: [],
-            primaryKeys: [], enableUpsert: false, batchSize: 1000, batchIntervalMs: 5000
-        }
+            primaryKeys: [], writeMode: "INSERT", enableUpsert: false, batchSize: 1000, batchIntervalMs: 5000
+        },
+        extraControls: JDBC_SINK_CONTROLS
     },
     elasticsearchSink: {
         type: "SINK",
@@ -2729,7 +2757,7 @@ function updateSinkConfigSections(operator) {
 }
 
 function updateJdbcSinkWriteModeUI(writeMode) {
-    byId("jdbc-sink-key-fields-wrapper")?.classList.toggle("hidden", writeMode !== "UPSERT");
+    byId("jdbc-sink-key-fields-wrapper")?.classList.toggle("hidden", writeMode === "INSERT");
 }
 
 function updateHdfsFileSinkFilenameUI(customFilename) {
@@ -3337,7 +3365,8 @@ function syncSelectedNodeConfigFromInspector() {
             selectedNode.config.password = byId("jdbc-sink-password")?.value || "";
             selectedNode.config.database = byId("mysql-sink-database")?.value.trim() || "";
             selectedNode.config.table = byId("mysql-sink-table")?.value.trim() || "";
-            selectedNode.config.enableUpsert = byId("jdbc-sink-write-mode")?.value === "UPSERT";
+            selectedNode.config.writeMode = byId("jdbc-sink-write-mode").value;
+            selectedNode.config.enableUpsert = selectedNode.config.writeMode === "UPSERT";
             selectedNode.config.fields = splitTopics(byId("jdbc-sink-fields")?.value || "");
             selectedNode.config.primaryKeys = splitTopics(byId("jdbc-sink-key-fields")?.value || "");
             selectedNode.config.batchSize = Number(byId("jdbc-sink-batch-size")?.value || 1000);
@@ -3349,6 +3378,7 @@ function syncSelectedNodeConfigFromInspector() {
             selectedNode.config.password = byId("jdbc-sink-password")?.value || "";
             selectedNode.config.tablePath = byId("jdbc-sink-table-path")?.value?.trim?.() || "";
             selectedNode.config.writeMode = byId("jdbc-sink-write-mode")?.value || "INSERT";
+            if ("enableUpsert" in selectedNode.config) selectedNode.config.enableUpsert = selectedNode.config.writeMode === "UPSERT";
             selectedNode.config.fields = splitTopics(byId("jdbc-sink-fields")?.value || "");
             selectedNode.config.keyFields = splitTopics(byId("jdbc-sink-key-fields")?.value || "");
             selectedNode.config.batchSize = Number(byId("jdbc-sink-batch-size")?.value || 500);
@@ -4215,8 +4245,7 @@ function fillInspectorFromSelectedNode() {
             byId("jdbc-sink-table-path").value = selectedNode.config.tablePath || "";
         }
         if (byId("jdbc-sink-write-mode")) {
-            byId("jdbc-sink-write-mode").value = mysqlSink
-                ? (selectedNode.config.enableUpsert ? "UPSERT" : "INSERT") : (selectedNode.config.writeMode || "INSERT");
+            byId("jdbc-sink-write-mode").value = selectedNode.config.writeMode || "INSERT";
             refreshStudioSelectValue("jdbc-sink-write-mode");
         }
         if (byId("jdbc-sink-fields")) {
@@ -5260,6 +5289,15 @@ function normalizeNode(node) {
             y: Number(node.ui?.y ?? 120)
         }
     };
+    if (["MYSQL_SINK", "POSTGRESQL_SINK", "JDBC_SINK"].includes(node.operator)) {
+        const config = normalizedNode.config;
+        const keyField = node.operator === "JDBC_SINK" ? "keyFields" : "primaryKeys";
+        for (const field of ["fields", keyField]) {
+            if (typeof config[field] === "string") config[field] = splitTopics(config[field]);
+        }
+        config.writeMode = String(node.config?.writeMode ?? "").trim().toUpperCase() || (config.enableUpsert ? "UPSERT" : "INSERT");
+        if ("enableUpsert" in config) config.enableUpsert = config.writeMode === "UPSERT";
+    }
     if (node.operator === "SPLIT" && Array.isArray(node.config?.targetFields)) {
         delete normalizedNode.config.targetField;
     }
@@ -5966,6 +6004,33 @@ function validLongRange([lower, upper], count) {
     return start >= -9223372036854775808n && end <= 9223372036854775807n && end - start >= BigInt(count);
 }
 
+function jdbcOptionsError(config, name) {
+    for (const key of ["connectionProperties", "fieldMappings"]) {
+        const raw = config[key];
+        if (raw == null || (typeof raw === "string" && !raw.trim())) continue;
+        const options = typeof raw === "string" ? parseJsonValue(raw, null) : raw;
+        const invalid = !options || typeof options !== "object" || Array.isArray(options)
+            || Object.entries(options).some(([field, value]) => {
+                if (key === "fieldMappings") {
+                    return !config.fields?.includes(field) || typeof value !== "string" || !value.trim()
+                        || value.trim().split(".").some(part => !part);
+                }
+                return !field || field !== field.trim() || /^(user|username|password)$/i.test(field)
+                    || !["string", "number", "boolean"].includes(typeof value);
+            });
+        if (invalid) return t("studio.validation.jdbcObject", "{0}: check the JSON object for {1}.",
+            [name, t(`studio.record.${key}`, key)]);
+    }
+    if (["UPSERT", "UPDATE", "DELETE"].includes(config.writeMode)) {
+        const keys = config.keyFields ?? config.primaryKeys;
+        if (!keys?.length || keys.some(key => !config.fields?.includes(key))
+                || (config.writeMode !== "DELETE" && !config.fields.some(field => !keys.includes(field)))) {
+            return t("studio.validation.jdbcKeys", "{0}: check key columns and write columns for {1}.", [name, config.writeMode]);
+        }
+    }
+    return null;
+}
+
 function validateSaveDefinition(definition) {
     if (!state.pipelineMeta.name) {
         return { ok: false, message: t("studio.validation.nameRequired", "Enter a pipeline name first.") };
@@ -5979,6 +6044,7 @@ function validateSaveDefinition(definition) {
         for (const control of entry?.controls ?? entry?.extraControls ?? []) {
             if (control.min == null || (control.visible && !control.visible(config))) continue;
             const value = config[control.key];
+            if (control.optional && value == null) continue;
             const max = control.max ?? 2147483647;
             if (!Number.isInteger(value) || value < control.min || value > max) {
                 return { ok: false, message: t("studio.validation.integerRange", "{0}: {1} must be an integer from {2} to {3}.",
@@ -5998,6 +6064,10 @@ function validateSaveDefinition(definition) {
         }
         if (operator === "INFLUXDB_SOURCE" && config.readMode === "FULL") {
             const error = influxDbSplitError(config, name);
+            if (error) return { ok: false, message: error };
+        }
+        if (/^(JDBC|MYSQL|POSTGRESQL)_(SOURCE|SINK)$/.test(operator)) {
+            const error = jdbcOptionsError(config, name);
             if (error) return { ok: false, message: error };
         }
         if (operator === "JDBC_SOURCE" && config.splitCount > 1 && !validJdbcRange(config)) {

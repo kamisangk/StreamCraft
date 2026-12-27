@@ -40,11 +40,7 @@ public final class PostgresqlConnectorConfig {
                 .compareTo(BigInteger.valueOf(partitions)) < 0) {
             throw new IllegalArgumentException("partitionNum exceeds the integer range.");
         }
-        return new JdbcSourceConfig(parsed.url(), DRIVER, parsed.username(), jdbc.path("password").asText(""),
-                parsed.query(), parsed.tablePath(), parsed.readMode(), parsed.cursorField(), parsed.cursorType(),
-                parsed.initialCursorValue(), parsed.pollIntervalMillis(), parsed.fetchSize(), parsed.maxPolls(),
-                parsed.idField(), parsed.timestampField(), parsed.splitCount(), parsed.splitColumn(),
-                parsed.splitLowerBound(), parsed.splitUpperBound());
+        return parsed;
     }
 
     public static JdbcSinkConfig parseSink(JsonNode config) {
@@ -52,17 +48,10 @@ public final class PostgresqlConnectorConfig {
         String schema = jdbc.path("schema").asText("").trim();
         String table = quote(jdbc.path("table").asText("").trim());
         jdbc.put("tablePath", schema.isEmpty() ? table : quote(schema) + "." + table);
-        if (jdbc.hasNonNull("enableUpsert") && !jdbc.get("enableUpsert").isBoolean()) {
-            throw new IllegalArgumentException("enableUpsert must be a boolean.");
-        }
-        jdbc.put("writeMode", jdbc.path("enableUpsert").asBoolean(false) ? "UPSERT" : "INSERT");
         jdbc.set("keyFields", jdbc.path("primaryKeys"));
         jdbc.put("batchSize", positiveInt(jdbc, "batchSize", 1000));
         jdbc.put("flushIntervalMillis", positiveInt(jdbc, "batchIntervalMs", 5000));
-        JdbcSinkConfig parsed = JdbcSinkConfigParser.parse(jdbc, IllegalArgumentException::new);
-        return new JdbcSinkConfig(parsed.url(), DRIVER, parsed.username(), jdbc.path("password").asText(""),
-                parsed.tablePath(), parsed.writeMode(), parsed.fields(), parsed.keyFields(),
-                parsed.batchSize(), parsed.flushIntervalMillis());
+        return JdbcSinkConfigParser.parse(jdbc, IllegalArgumentException::new);
     }
 
     private static ObjectNode connection(JsonNode config) {

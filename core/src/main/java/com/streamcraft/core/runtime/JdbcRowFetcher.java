@@ -6,7 +6,6 @@ import com.streamcraft.shared.jdbc.PostgresqlConnectorConfig;
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.Date;
-import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
@@ -17,7 +16,6 @@ import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.Properties;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -25,7 +23,6 @@ import org.slf4j.LoggerFactory;
 /** Owns a forward-only JDBC cursor across bounded fetches of one split. */
 final class JdbcRowFetcher implements AutoCloseable {
     private static final Logger LOG = LoggerFactory.getLogger(JdbcRowFetcher.class);
-    private static final int MAX_PAGE_SIZE = 1024;
 
     record JdbcRecord(DataEntity entity, String cursorValue, String uniqueId) {
     }
@@ -50,10 +47,29 @@ final class JdbcRowFetcher implements AutoCloseable {
     }
 
     Page fetch(JdbcSourceSplit current) throws Exception {
-        if (resultSet == null) {
-            openQuery(current);
+        // Reopening a partially emitted query would duplicate rows, including ties spanning two pages.
+        if (resultSet != null) {
+            return readPage();
         }
-        int limit = Math.min(MAX_PAGE_SIZE, config.fetchSize());
+        for (int retries = 0; ; retries++) {
+            try {
+                openQuery(current);
+                return readPage();
+            } catch (SQLException failure) {
+                try {
+                    close();
+                } catch (SQLException closeFailure) {
+                    failure.addSuppressed(closeFailure);
+                }
+                if (!JdbcConnections.retry(failure, retries, config.options())) {
+                    throw failure;
+                }
+            }
+        }
+    }
+
+    private Page readPage() throws SQLException {
+        int limit = config.pageSize();
         ArrayDeque<JdbcRecord> rows = new ArrayDeque<>(limit);
         if (lookahead != null) {
             rows.add(lookahead);
@@ -90,6 +106,9 @@ final class JdbcRowFetcher implements AutoCloseable {
                     state.cursorValue() != null);
         }
         statement = connection.prepareStatement(query);
+        if (config.options().queryTimeoutSeconds() > 0) {
+            statement.setQueryTimeout(config.options().queryTimeoutSeconds());
+        }
         applyFetchSize(statement);
         if (config.readMode() == JdbcSourceConfig.ReadMode.FULL && hasRange(current)) {
             bindRangeParameters(statement, current);
@@ -140,6 +159,12 @@ final class JdbcRowFetcher implements AutoCloseable {
     public void close() throws SQLException {
         try (Connection ignored = connection) {
             closeQuery();
+        } finally {
+            connection = null;
+            statement = null;
+            resultSet = null;
+            metadata = null;
+            lookahead = null;
         }
     }
 
@@ -207,7 +232,7 @@ final class JdbcRowFetcher implements AutoCloseable {
             return;
         }
         Class.forName(config.driver());
-        connection = DriverManager.getConnection(config.url(), connectionProperties(config));
+        connection = JdbcConnections.open(config.url(), config.username(), config.password(), config.options(), true);
         if (PostgresqlConnectorConfig.DRIVER.equals(config.driver())) {
             // pgJDBC only uses a fetch cursor inside a transaction.
             connection.setReadOnly(true);
@@ -217,7 +242,7 @@ final class JdbcRowFetcher implements AutoCloseable {
 
     private void applyFetchSize(PreparedStatement statement) {
         try {
-            statement.setFetchSize(Math.min(MAX_PAGE_SIZE, config.fetchSize()));
+            statement.setFetchSize(config.fetchSize());
         } catch (SQLException exception) {
             LOG.warn("JDBC driver ignored fetchSize {}: {}", config.fetchSize(), exception.getMessage());
         }
@@ -293,20 +318,6 @@ final class JdbcRowFetcher implements AutoCloseable {
             return timestamp.toInstant().toString();
         }
         return String.valueOf(value);
-    }
-
-    private static Properties connectionProperties(JdbcSourceConfig config) {
-        Properties properties = new Properties();
-        if (config.url().startsWith("jdbc:mysql:")) {
-            properties.setProperty("useCursorFetch", "true");
-        }
-        if (!config.username().isBlank()) {
-            properties.setProperty("user", config.username());
-        }
-        if (!config.password().isEmpty()) {
-            properties.setProperty("password", config.password());
-        }
-        return properties;
     }
 
     private static int findColumnIndex(ResultSetMetaData metadata, String fieldName) throws SQLException {

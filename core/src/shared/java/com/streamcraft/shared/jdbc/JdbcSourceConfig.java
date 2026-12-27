@@ -21,10 +21,13 @@ public record JdbcSourceConfig(
         int splitCount,
         String splitColumn,
         String splitLowerBound,
-        String splitUpperBound) implements Serializable {
+        String splitUpperBound,
+        int pageSize,
+        JdbcOptions options) implements Serializable {
 
     public static final long DEFAULT_POLL_INTERVAL_MILLIS = 5_000L;
     public static final int DEFAULT_FETCH_SIZE = 1_000;
+    public static final int MAX_PAGE_SIZE = 1_024;
 
     public JdbcSourceConfig {
         url = clean(url);
@@ -46,6 +49,18 @@ public record JdbcSourceConfig(
         splitColumn = clean(splitColumn);
         splitLowerBound = clean(splitLowerBound);
         splitUpperBound = clean(splitUpperBound);
+        pageSize = pageSize <= 0 ? Math.min(fetchSize, MAX_PAGE_SIZE) : Math.min(pageSize, MAX_PAGE_SIZE);
+        options = options == null ? JdbcOptions.DEFAULT : options;
+    }
+
+    public JdbcSourceConfig(
+            String url, String driver, String username, String password, String query, String tablePath,
+            ReadMode readMode, String cursorField, CursorType cursorType, String initialCursorValue,
+            long pollIntervalMillis, int fetchSize, int maxPolls, String idField, String timestampField,
+            int splitCount, String splitColumn, String splitLowerBound, String splitUpperBound) {
+        this(url, driver, username, password, query, tablePath, readMode, cursorField, cursorType,
+                initialCursorValue, pollIntervalMillis, fetchSize, maxPolls, idField, timestampField,
+                splitCount, splitColumn, splitLowerBound, splitUpperBound, 0, JdbcOptions.DEFAULT);
     }
 
     /** Compatibility constructor for configurations created before range splitting was introduced. */

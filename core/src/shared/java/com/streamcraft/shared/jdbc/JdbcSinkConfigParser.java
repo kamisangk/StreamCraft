@@ -3,9 +3,11 @@ package com.streamcraft.shared.jdbc;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.streamcraft.shared.jdbc.JdbcSinkConfig.WriteMode;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.regex.Pattern;
@@ -40,12 +42,34 @@ public final class JdbcSinkConfigParser {
             throw error.apply(ValidationError.invalidTablePath(tablePath));
         }
 
-        WriteMode writeMode = parseEnum(text(safeConfig, "writeMode", "INSERT"), WriteMode.class, "writeMode", error);
+        Function<String, IllegalArgumentException> invalid = message -> error.apply(new ValidationError(
+                "pipeline.validation.recordTransform.invalid", "JDBC Sink config " + message, "JDBC Sink", message));
+        if (safeConfig.hasNonNull("enableUpsert") && !safeConfig.get("enableUpsert").isBoolean()) {
+            throw invalid.apply("enableUpsert must be a boolean.");
+        }
+        if (safeConfig.hasNonNull("writeMode") && !safeConfig.get("writeMode").isTextual()) {
+            throw invalid.apply("writeMode must be INSERT, UPSERT, UPDATE or DELETE.");
+        }
+        String fallbackMode = safeConfig.path("enableUpsert").asBoolean(false) ? "UPSERT" : "INSERT";
+        WriteMode writeMode = parseEnum(text(safeConfig, "writeMode", fallbackMode), WriteMode.class, "writeMode", error);
         List<String> fields = strings(safeConfig, "fields");
         if (fields.isEmpty()) {
             throw error.apply(ValidationError.fieldsRequired());
         }
         validateFields(fields, "field", error);
+        Map<String, String> mappings = new LinkedHashMap<>();
+        JdbcOptions.object(safeConfig, "fieldMappings", invalid).fields().forEachRemaining(entry -> {
+            String target = entry.getKey();
+            JsonNode source = entry.getValue();
+            if (!fields.contains(target) || !source.isTextual() || source.asText().isBlank()) {
+                throw invalid.apply("fieldMappings must map columns in fields to nonblank input paths.");
+            }
+            String path = source.asText().trim();
+            if (path.startsWith(".") || path.endsWith(".") || path.contains("..")) {
+                throw invalid.apply("fieldMappings paths must contain nonempty segments.");
+            }
+            mappings.put(target, path);
+        });
 
         List<String> keyFields = strings(safeConfig, "keyFields");
         if (!keyFields.isEmpty()) {
@@ -66,6 +90,13 @@ public final class JdbcSinkConfigParser {
             }
         }
 
+        if ((writeMode == WriteMode.UPDATE || writeMode == WriteMode.DELETE) && keyFields.isEmpty()) {
+            throw invalid.apply("keyFields (primaryKeys) is required for " + writeMode + " write mode.");
+        }
+        if (writeMode == WriteMode.UPDATE && fields.size() == keyFields.size()) {
+            throw invalid.apply("UPDATE mode requires at least one non-key field.");
+        }
+
         int batchSize = intValue(safeConfig, "batchSize", JdbcSinkConfig.DEFAULT_BATCH_SIZE);
         if (batchSize <= 0) {
             throw error.apply(ValidationError.positive("batchSize"));
@@ -80,13 +111,15 @@ public final class JdbcSinkConfigParser {
                 url,
                 driver,
                 text(safeConfig, "username", ""),
-                text(safeConfig, "password", ""),
+                safeConfig.path("password").asText(""),
                 tablePath,
                 writeMode,
                 fields,
                 keyFields,
                 batchSize,
-                flushIntervalMillis);
+                flushIntervalMillis,
+                mappings,
+                JdbcOptions.parse(safeConfig, invalid));
     }
 
     private static void validateFields(List<String> fields, String fieldLabel, ValidationErrorFactory error) {

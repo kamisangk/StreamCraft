@@ -40,12 +40,7 @@ public final class MysqlConnectorConfig {
         if (partitions > 1) {
             jdbc.put("cursorType", "LONG");
         }
-        JdbcSourceConfig parsed = JdbcSourceConfigParser.parseValidated(jdbc, error);
-        return new JdbcSourceConfig(parsed.url(), parsed.driver(), parsed.username(), jdbc.path("password").asText(""),
-                parsed.query(), parsed.tablePath(), parsed.readMode(), parsed.cursorField(), parsed.cursorType(),
-                parsed.initialCursorValue(), parsed.pollIntervalMillis(), parsed.fetchSize(), parsed.maxPolls(),
-                parsed.idField(), parsed.timestampField(), parsed.splitCount(), parsed.splitColumn(),
-                parsed.splitLowerBound(), parsed.splitUpperBound());
+        return JdbcSourceConfigParser.parseValidated(jdbc, error);
     }
 
     public static JdbcSinkConfig parseSink(JsonNode config, Function<String, IllegalArgumentException> error) {
@@ -65,21 +60,14 @@ public final class MysqlConnectorConfig {
         if (!IDENTIFIER.matcher(table).matches()) {
             throw invalid.apply("table");
         }
-        if (jdbc.hasNonNull("enableUpsert") && !jdbc.get("enableUpsert").isBoolean()) {
-            throw invalid.apply("enableUpsert");
-        }
         jdbc.put("tablePath", database.isEmpty() ? quote(table) : quote(database) + "." + quote(table));
-        jdbc.put("writeMode", jdbc.path("enableUpsert").asBoolean(false) ? "UPSERT" : "INSERT");
         jdbc.set("keyFields", jdbc.path("primaryKeys"));
         jdbc.set("flushIntervalMillis", jdbc.path("batchIntervalMs"));
         if (!jdbc.hasNonNull("batchSize")) {
             jdbc.put("batchSize", 1000);
         }
 
-        JdbcSinkConfig parsed = JdbcSinkConfigParser.parseValidated(jdbc, error);
-        return new JdbcSinkConfig(parsed.url(), parsed.driver(), parsed.username(), jdbc.path("password").asText(""),
-                parsed.tablePath(), parsed.writeMode(), parsed.fields(), parsed.keyFields(),
-                parsed.batchSize(), parsed.flushIntervalMillis());
+        return JdbcSinkConfigParser.parseValidated(jdbc, error);
     }
 
     private static JdbcSourceConfigParser.ValidationError invalidSourceField(String field) {

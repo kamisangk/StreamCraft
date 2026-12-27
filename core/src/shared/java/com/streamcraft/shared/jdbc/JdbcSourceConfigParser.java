@@ -62,6 +62,12 @@ public final class JdbcSourceConfigParser {
         if (fetchSize <= 0) {
             throw error.apply(ValidationError.positive("fetchSize"));
         }
+        Function<String, IllegalArgumentException> invalid = message -> error.apply(new ValidationError(
+                "pipeline.validation.recordTransform.invalid", "JDBC Source config " + message, "JDBC Source", message));
+        int pageSize = JdbcOptions.number(safeConfig, "pageSize", Math.min(fetchSize, JdbcSourceConfig.MAX_PAGE_SIZE), invalid);
+        if (pageSize < 1 || pageSize > JdbcSourceConfig.MAX_PAGE_SIZE) {
+            throw invalid.apply("pageSize must be between 1 and " + JdbcSourceConfig.MAX_PAGE_SIZE + ".");
+        }
         int maxPolls = intValue(safeConfig, "maxPolls", 0);
         if (maxPolls < 0) {
             throw error.apply(ValidationError.nonNegative("maxPolls"));
@@ -107,7 +113,7 @@ public final class JdbcSourceConfigParser {
                 url,
                 driver,
                 text(safeConfig, "username", ""),
-                text(safeConfig, "password", ""),
+                safeConfig.path("password").asText(""),
                 query,
                 tablePath,
                 readMode,
@@ -122,7 +128,9 @@ public final class JdbcSourceConfigParser {
                 splitCount,
                 splitColumn,
                 splitLowerBound,
-                splitUpperBound);
+                splitUpperBound,
+                pageSize,
+                JdbcOptions.parse(safeConfig, invalid));
     }
 
     private static void validateQuery(String query, ValidationErrorFactory error) {
