@@ -412,28 +412,6 @@ function validateHdfsFileSinkConfig(node) {
     return { ok: true };
 }
 
-function validateAggregateConfigs(definition) {
-    const aggregateNodes = (definition.nodes || []).filter(node => node.operator === "AGGREGATE");
-    for (const node of aggregateNodes) {
-        const validation = validateAggregateConfig(node);
-        if (!validation.ok) {
-            return validation;
-        }
-    }
-    return { ok: true };
-}
-
-function validateDeduplicateConfigs(definition) {
-    const deduplicateNodes = (definition.nodes || []).filter(node => node.operator === "DEDUPLICATE");
-    for (const node of deduplicateNodes) {
-        const validation = validateDeduplicateConfig(node);
-        if (!validation.ok) {
-            return validation;
-        }
-    }
-    return { ok: true };
-}
-
 function validateRenameConfig(node) {
     const config = node.config || {};
     const mapping = config.mapping;
@@ -448,23 +426,6 @@ function validateRenameConfig(node) {
         }
         if (!String(targetField || "").trim()) {
             return { ok: false, message: t("studio.validation.rename.targetFieldRequired", "{0}: every mapping needs an output field.", [nodeName]) };
-        }
-    }
-    return { ok: true };
-}
-
-function validateRenameConfigs(definition) {
-    const validators = {
-        RENAME: validateRenameConfig
-    };
-    for (const node of definition.nodes || []) {
-        const validator = validators[node.operator];
-        if (!validator) {
-            continue;
-        }
-        const validation = validator(node);
-        if (!validation.ok) {
-            return validation;
         }
     }
     return { ok: true };
@@ -508,114 +469,6 @@ function validateDataQualityConfig(node) {
             } catch (error) {
                 return { ok: false, message: t("studio.validation.dataQuality.invalidPattern", "{0}: rule pattern is invalid.", [nodeName]) };
             }
-        }
-    }
-    return { ok: true };
-}
-
-function validateLookupEnrichConfigs(definition) {
-    const lookupEnrichNodes = (definition.nodes || []).filter(node => node.operator === "LOOKUP_ENRICH");
-    for (const node of lookupEnrichNodes) {
-        const validation = validateLookupEnrichConfig(node);
-        if (!validation.ok) {
-            return validation;
-        }
-    }
-    return { ok: true };
-}
-
-function validateLookupJoinConfigs(definition) {
-    const lookupJoinNodes = (definition.nodes || []).filter(node => node.operator === "LOOKUP_JOIN");
-    for (const node of lookupJoinNodes) {
-        const validation = validateLookupJoinConfig(node);
-        if (!validation.ok) {
-            return validation;
-        }
-    }
-    return { ok: true };
-}
-
-function validateStreamJoinConfigs(definition) {
-    const streamJoinNodes = (definition.nodes || []).filter(node => node.operator === "STREAM_JOIN");
-    for (const node of streamJoinNodes) {
-        const validation = validateStreamJoinConfig(node, definition);
-        if (!validation.ok) {
-            return validation;
-        }
-    }
-    return { ok: true };
-}
-
-function validateFlattenConfigs(definition) {
-    const flattenNodes = (definition.nodes || []).filter(node => node.operator === "FLATTEN");
-    for (const node of flattenNodes) {
-        const validation = validateFlattenConfig(node);
-        if (!validation.ok) {
-            return validation;
-        }
-    }
-    return { ok: true };
-}
-
-function validateExplodeConfigs(definition) {
-    const explodeNodes = (definition.nodes || []).filter(node => node.operator === "EXPLODE");
-    for (const node of explodeNodes) {
-        const validation = validateExplodeConfig(node);
-        if (!validation.ok) {
-            return validation;
-        }
-    }
-    return { ok: true };
-}
-
-function validateDataQualityConfigs(definition) {
-    const dataQualityNodes = (definition.nodes || []).filter(node => node.operator === "DATA_QUALITY");
-    for (const node of dataQualityNodes) {
-        const validation = validateDataQualityConfig(node);
-        if (!validation.ok) {
-            return validation;
-        }
-    }
-    return { ok: true };
-}
-
-function validateSecondBatchTransformConfigs(definition) {
-    const validators = {
-        TIME_DERIVE: validateTimeDeriveConfig,
-        MASK_HASH: validateMaskHashConfig,
-        CASE_WHEN: validateCaseWhenConfig,
-        ROUTE: validateRouteConfig
-    };
-    for (const node of definition.nodes || []) {
-        const validator = validators[node.operator];
-        if (!validator) {
-            continue;
-        }
-        const validation = validator(node);
-        if (!validation.ok) {
-            return validation;
-        }
-    }
-    return { ok: true };
-}
-
-function validateHdfsFileSourceConfigs(definition) {
-    const nodes = (definition.nodes || []).filter(node => node.operator === "HDFS_FILE_SOURCE");
-    for (const node of nodes) {
-        const validation = validateHdfsFileSourceConfig(node);
-        if (!validation.ok) {
-            return validation;
-        }
-    }
-    return { ok: true };
-}
-
-function validateHdfsFileSinkConfigs(definition) {
-    const nodes = (definition.nodes || []).filter(node => node.operator === "HDFS_FILE_SINK");
-    for (const node of nodes) {
-        const validation = validateHdfsFileSinkConfig(node);
-        if (!validation.ok) {
-            return validation;
         }
     }
     return { ok: true };
@@ -699,6 +552,24 @@ function jdbcOptionsError(config, name) {
     return null;
 }
 
+const NODE_VALIDATORS = Object.freeze({
+    HDFS_FILE_SOURCE: validateHdfsFileSourceConfig,
+    HDFS_FILE_SINK: validateHdfsFileSinkConfig,
+    AGGREGATE: validateAggregateConfig,
+    DEDUPLICATE: validateDeduplicateConfig,
+    RENAME: validateRenameConfig,
+    LOOKUP_ENRICH: validateLookupEnrichConfig,
+    LOOKUP_JOIN: validateLookupJoinConfig,
+    STREAM_JOIN: validateStreamJoinConfig,
+    FLATTEN: validateFlattenConfig,
+    EXPLODE: validateExplodeConfig,
+    DATA_QUALITY: validateDataQualityConfig,
+    TIME_DERIVE: validateTimeDeriveConfig,
+    MASK_HASH: validateMaskHashConfig,
+    CASE_WHEN: validateCaseWhenConfig,
+    ROUTE: validateRouteConfig
+});
+
 function validateSaveDefinition(definition) {
     if (!state.pipelineMeta.name) {
         return { ok: false, message: t("studio.validation.nameRequired", "Enter a pipeline name first.") };
@@ -707,7 +578,8 @@ function validateSaveDefinition(definition) {
         return { ok: false, message: t("studio.validation.nodeRequired", "Add at least one node before saving.") };
     }
 
-    for (const { operator, config, name } of definition.nodes) {
+    for (const node of definition.nodes) {
+        const { operator, config, name } = node;
         const entry = catalogEntryForOperator(operator);
         for (const control of entry?.controls ?? entry?.extraControls ?? []) {
             if (control.min == null || (control.visible && !control.visible(config))) continue;
@@ -784,68 +656,12 @@ function validateSaveDefinition(definition) {
                     "Kafka Sink transactionTimeoutMs must be a positive 32-bit integer.") };
             }
         }
-    }
 
-    const hdfsFileSourceValidation = validateHdfsFileSourceConfigs(definition);
-    if (!hdfsFileSourceValidation.ok) {
-        return hdfsFileSourceValidation;
+        if (Object.hasOwn(NODE_VALIDATORS, operator)) {
+            const validation = NODE_VALIDATORS[operator](node, definition);
+            if (!validation.ok) return validation;
+        }
     }
-
-    const hdfsFileSinkValidation = validateHdfsFileSinkConfigs(definition);
-    if (!hdfsFileSinkValidation.ok) {
-        return hdfsFileSinkValidation;
-    }
-
-    const aggregateValidation = validateAggregateConfigs(definition);
-    if (!aggregateValidation.ok) {
-        return aggregateValidation;
-    }
-
-    const deduplicateValidation = validateDeduplicateConfigs(definition);
-    if (!deduplicateValidation.ok) {
-        return deduplicateValidation;
-    }
-
-    const renameValidation = validateRenameConfigs(definition);
-    if (!renameValidation.ok) {
-        return renameValidation;
-    }
-
-    const lookupEnrichValidation = validateLookupEnrichConfigs(definition);
-    if (!lookupEnrichValidation.ok) {
-        return lookupEnrichValidation;
-    }
-
-    const lookupJoinValidation = validateLookupJoinConfigs(definition);
-    if (!lookupJoinValidation.ok) {
-        return lookupJoinValidation;
-    }
-
-    const streamJoinValidation = validateStreamJoinConfigs(definition);
-    if (!streamJoinValidation.ok) {
-        return streamJoinValidation;
-    }
-
-    const flattenValidation = validateFlattenConfigs(definition);
-    if (!flattenValidation.ok) {
-        return flattenValidation;
-    }
-
-    const explodeValidation = validateExplodeConfigs(definition);
-    if (!explodeValidation.ok) {
-        return explodeValidation;
-    }
-
-    const dataQualityValidation = validateDataQualityConfigs(definition);
-    if (!dataQualityValidation.ok) {
-        return dataQualityValidation;
-    }
-
-    const secondBatchValidation = validateSecondBatchTransformConfigs(definition);
-    if (!secondBatchValidation.ok) {
-        return secondBatchValidation;
-    }
-
     return { ok: true };
 }
 
@@ -970,12 +786,6 @@ function canPreviewDefinition(definition) {
     const graphValidation = validateRunnableGraph(definition);
     if (!graphValidation.ok) {
         return { ok: false, reason: graphValidation.message };
-    }
-
-    const unsupportedSource = definition.nodes.find(node =>
-        node.type === "SOURCE" && false);
-    if (unsupportedSource) {
-        return { ok: false, reason: t("studio.validation.previewSampleRequired", "Preview requires the input operator to enable sample data: {0}", [nodeDisplayTitle(unsupportedSource)]) };
     }
 
     return { ok: true };

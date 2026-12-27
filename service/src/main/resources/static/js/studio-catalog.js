@@ -1056,15 +1056,18 @@ const OPERATOR_CATALOG = {
     }
 };
 
+const CATALOG_BY_OPERATOR = new Map();
+
 // Apply optional inspector defaults to both new nodes and definitions saved before the controls existed.
 for (const entry of Object.values(OPERATOR_CATALOG)) {
+    CATALOG_BY_OPERATOR.set(entry.operator, entry);
     for (const control of entry.extraControls ?? []) {
         if (control.initial !== undefined) entry.defaultConfig[control.key] = control.initial;
     }
 }
 
 function catalogEntryForOperator(operator) {
-    return Object.values(OPERATOR_CATALOG).find(item => item.operator === operator) || null;
+    return CATALOG_BY_OPERATOR.get(operator) ?? null;
 }
 
 function toStudioNodeType(type) {
