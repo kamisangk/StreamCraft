@@ -19,7 +19,12 @@ public record RuntimeTargetResponse(
         FlinkAuthType authType,
         String username,
         List<String> headerNames,
-        boolean credentialsConfigured) {
+        boolean credentialsConfigured,
+        String tokenUrl,
+        String clientId,
+        String scope,
+        boolean customCa,
+        boolean mtls) {
 
     public static RuntimeTargetResponse unconfigured() {
         return new RuntimeTargetResponse(
@@ -36,7 +41,8 @@ public record RuntimeTargetResponse(
                 FlinkAuthType.NONE,
                 null,
                 List.of(),
-                false);
+                false,
+                null, null, null, false, false);
     }
 
     public static RuntimeTargetResponse from(FlinkRuntimeTarget entity) {
@@ -54,6 +60,11 @@ public record RuntimeTargetResponse(
                 entity.getAuthType(),
                 entity.getAuthUsername(),
                 entity.getHeaderNames() == null ? List.of() : List.of(entity.getHeaderNames().split(",")),
-                entity.getEncryptedHeaders() != null);
+                entity.getEncryptedHeaders() != null,
+                entity.getTokenUrl(),
+                entity.getClientId(),
+                entity.getOauthScope(),
+                entity.isCustomCa(),
+                entity.isMtls());
     }
 }

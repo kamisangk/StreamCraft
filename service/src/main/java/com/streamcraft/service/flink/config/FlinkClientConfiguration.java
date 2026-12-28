@@ -5,7 +5,7 @@ import com.streamcraft.service.flink.client.CorePreviewClient;
 import com.streamcraft.service.flink.client.CoreSubmissionClient;
 import com.streamcraft.service.flink.client.FlinkJobControlClient;
 import com.streamcraft.service.flink.client.FlinkOverviewClient;
-import com.streamcraft.service.flink.client.FlinkTargetHeaders;
+import com.streamcraft.service.flink.client.FlinkTargetConnections;
 import com.streamcraft.service.flink.client.LocalCorePreviewClient;
 import com.streamcraft.service.flink.client.LocalCoreProcessClient;
 import com.streamcraft.service.flink.service.CompositeFlinkJobGateway;
@@ -13,12 +13,13 @@ import com.streamcraft.service.flink.service.MergedRuntimeTargetValidationGatewa
 import com.streamcraft.service.pipeline.client.FlinkJobGateway;
 import com.streamcraft.service.pipeline.client.FlinkMetricsClient;
 import com.streamcraft.service.runtime.client.RuntimeTargetValidationGateway;
-import com.streamcraft.service.runtime.service.FlinkCredentialStore;
+import com.streamcraft.service.runtime.service.FlinkConnections;
 import com.streamcraft.service.runtime.service.FlinkRuntimeTargetService;
 import com.streamcraft.service.security.InternalAccessProperties;
 import com.streamcraft.shared.flink.FlinkEndpoint;
 import java.io.IOException;
 import java.net.http.HttpClient;
+import javax.net.ssl.SSLContext;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.web.client.RestTemplateBuilder;
 import org.springframework.context.annotation.Bean;
@@ -37,10 +38,13 @@ public class FlinkClientConfiguration {
 
     @Bean
     RestTemplate flinkRestTemplate(RestTemplateBuilder builder, FlinkGatewayProperties properties) {
-        HttpClient httpClient = HttpClient.newBuilder()
-                .connectTimeout(properties.getConnectTimeout())
-                .build();
-        JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
+        return createClient(builder, properties, null);
+    }
+
+    public static RestTemplate createClient(RestTemplateBuilder builder, FlinkGatewayProperties properties, SSLContext ssl) {
+        HttpClient.Builder client = HttpClient.newBuilder().connectTimeout(properties.getConnectTimeout());
+        if (ssl != null) client.sslContext(ssl);
+        JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(client.build());
         requestFactory.setReadTimeout(properties.getReadTimeout());
         // Never propagate error pages or reason phrases that could echo request headers.
         return builder.requestFactory(() -> requestFactory).errorHandler(new DefaultResponseErrorHandler() {
@@ -54,13 +58,13 @@ public class FlinkClientConfiguration {
     }
 
     @Bean
-    FlinkTargetHeaders flinkTargetHeaders(@Lazy FlinkRuntimeTargetService targets, @Lazy FlinkCredentialStore store) {
+    FlinkTargetConnections flinkTargetConnections(@Lazy FlinkRuntimeTargetService targets, @Lazy FlinkConnections connections) {
         return url -> {
             var target = targets.requireTarget();
             if (!FlinkEndpoint.parse(url).equals(FlinkEndpoint.parse(target.getJobManagerUrl()))) {
                 throw new IllegalStateException("Flink target changed. Reload the current target.");
             }
-            return store.decrypt(target);
+            return connections.resolve(target);
         };
     }
 
@@ -70,18 +74,18 @@ public class FlinkClientConfiguration {
     }
 
     @Bean
-    FlinkJobControlClient flinkJobControlClient(RestTemplate flinkRestTemplate, FlinkTargetHeaders headers) {
-        return new FlinkJobControlClient(flinkRestTemplate, headers);
+    FlinkJobControlClient flinkJobControlClient(RestTemplate flinkRestTemplate, FlinkTargetConnections connections) {
+        return new FlinkJobControlClient(flinkRestTemplate, connections);
     }
 
     @Bean
-    FlinkMetricsClient flinkMetricsClient(RestTemplate flinkRestTemplate, @Lazy FlinkCredentialStore store) {
-        return new FlinkMetricsClient(flinkRestTemplate, store);
+    FlinkMetricsClient flinkMetricsClient(RestTemplate flinkRestTemplate, @Lazy FlinkConnections connections) {
+        return new FlinkMetricsClient(flinkRestTemplate, connections);
     }
 
     @Bean
-    CoreSubmissionClient coreSubmissionClient(FlinkTargetHeaders headers) {
-        return new LocalCoreProcessClient(headers);
+    CoreSubmissionClient coreSubmissionClient(FlinkTargetConnections connections) {
+        return new LocalCoreProcessClient(connections);
     }
 
     @Bean

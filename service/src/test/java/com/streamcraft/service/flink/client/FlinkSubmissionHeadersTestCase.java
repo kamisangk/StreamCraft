@@ -52,7 +52,7 @@ class FlinkSubmissionHeadersTestCase {
                 return new LocalCoreProcessClient.ProcessExecutionResult(1, "test-token");
             }
         };
-        var client = new LocalCoreProcessClient("java", runner, url -> Map.of("X-Key", "test-token"));
+        var client = new LocalCoreProcessClient("java", runner, url -> FlinkConnection.plain(Map.of("X-Key", "test-token")));
         var request = new CoreSubmitRequest("http://flink", "core.jar", "http://service/definition", false, 1, null);
         assertThatThrownBy(() -> client.submit(request)).hasMessageContaining("code 1").hasMessageNotContaining("test-token");
     }

@@ -1,7 +1,7 @@
 package com.streamcraft.service.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
@@ -12,6 +12,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.streamcraft.service.flink.client.FlinkConnection;
 import com.streamcraft.service.flink.client.FlinkOverviewClient;
 import com.streamcraft.service.flink.client.FlinkOverviewResponse;
 import com.streamcraft.service.runtime.persistence.FlinkRuntimeTargetRepository;
@@ -49,9 +50,9 @@ class FlinkTargetApiTestCase {
                 {"jobManagerUrl":"https://flink.example/proxy/","authType":"API_KEY",
                  "headers":[{"name":"X-API-Key","value":"test-credential"}]}
                 """;
-        when(overview.fetchOverview(anyString(), anyMap())).thenAnswer(invocation -> {
+        when(overview.fetchOverview(anyString(), any(FlinkConnection.class))).thenAnswer(invocation -> {
             assertThat((String) invocation.getArgument(0)).isEqualTo("https://flink.example/proxy");
-            Map<String, String> headers = invocation.getArgument(1);
+            Map<String, String> headers = invocation.getArgument(1, FlinkConnection.class).headers();
             assertThat(headers.get("X-API-Key")).isIn("test-credential", "rotated-value");
             return new FlinkOverviewResponse(1, 4, 3, "2.2.0");
         });

@@ -36,6 +36,19 @@ public class FlinkRuntimeTarget {
     @JsonIgnore
     @Column(columnDefinition = "text")
     private String encryptedHeaders;
+    @Column(length = 1024)
+    private String tokenUrl;
+    private String clientId;
+    @Column(length = 1024)
+    private String oauthScope;
+    private boolean customCa;
+    private boolean mtls;
+    @JsonIgnore
+    @Column(columnDefinition = "longtext")
+    private String encryptedTls;
+    @JsonIgnore
+    @Column(length = 36)
+    private String connectionRevision;
     private String statusMessage;
     private String flinkVersion;
     private Integer taskManagerCount;
@@ -110,6 +123,50 @@ public class FlinkRuntimeTarget {
         this.authUsername = username;
         this.headerNames = names;
         this.encryptedHeaders = encryptedHeaders;
+    }
+
+    public String getTokenUrl() {
+        return tokenUrl;
+    }
+
+    public String getClientId() {
+        return clientId;
+    }
+
+    public String getOauthScope() {
+        return oauthScope;
+    }
+
+    public void setOAuth(String tokenUrl, String clientId, String scope) {
+        this.tokenUrl = tokenUrl;
+        this.clientId = clientId;
+        this.oauthScope = scope;
+    }
+
+    public boolean isCustomCa() {
+        return customCa;
+    }
+
+    public boolean isMtls() {
+        return mtls;
+    }
+
+    public String getEncryptedTls() {
+        return encryptedTls;
+    }
+
+    public void setTls(boolean customCa, boolean mtls, String encryptedTls) {
+        this.customCa = customCa;
+        this.mtls = mtls;
+        this.encryptedTls = encryptedTls;
+    }
+
+    public String getConnectionRevision() {
+        return connectionRevision;
+    }
+
+    public void setConnectionRevision(String connectionRevision) {
+        this.connectionRevision = connectionRevision;
     }
 
     public String getStatusMessage() {

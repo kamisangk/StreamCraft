@@ -4,15 +4,19 @@ import com.streamcraft.service.config.UiMessageService;
 import com.streamcraft.service.runtime.model.FlinkAuthType;
 import com.streamcraft.service.runtime.model.FlinkRuntimeTarget;
 import com.streamcraft.service.runtime.web.SaveStandaloneRuntimeTargetRequest;
+import com.streamcraft.shared.flink.FlinkTls;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 final class FlinkAuthentication {
+    private static final int MAX_FILE_BYTES = 1024 * 1024;
+    private static final int MAX_BASE64_LENGTH = 4 * ((MAX_FILE_BYTES + 2) / 3);
     private static final Set<String> RESERVED = Set.of("host", "content-length", "transfer-encoding", "connection",
             "upgrade", "expect", "content-type", "content-encoding", "accept-encoding", "te", "trailer",
             "proxy-authorization", "proxy-connection", "keep-alive", "http2-settings");
@@ -24,7 +28,82 @@ final class FlinkAuthentication {
         this.messages = messages;
     }
 
-    Map<String, String> prepare(FlinkRuntimeTarget target, FlinkRuntimeTarget previous,
+    record Credentials(Map<String, String> headers, String clientSecret, FlinkTls tls) {
+        @Override
+        public String toString() {
+            return "Credentials[redacted]";
+        }
+    }
+
+    Credentials prepare(FlinkRuntimeTarget target, FlinkRuntimeTarget previous, SaveStandaloneRuntimeTargetRequest request) {
+        boolean sameUrl = previous != null && target.getJobManagerUrl().equals(previous.getJobManagerUrl());
+        FlinkTls tls = prepareTls(target, previous, request, sameUrl);
+        if (request.authType() != FlinkAuthType.OAUTH2) {
+            return new Credentials(prepareHeaders(target, previous, request), null, tls);
+        }
+        String tokenUrl = Objects.toString(request.tokenUrl(), "").strip();
+        String clientId = Objects.toString(request.clientId(), "").strip();
+        String scope = Objects.toString(request.scope(), "").strip();
+        if (tokenUrl.length() > 1024 || !FlinkOAuthTokens.validEndpoint(tokenUrl)
+                || !FlinkOAuthTokens.validEndpoint(target.getJobManagerUrl())) throw invalid("oauthUrl");
+        if (clientId.isEmpty() || clientId.length() > 255 || clientId.chars().anyMatch(Character::isISOControl)
+                || scope.length() > 1024 || scope.chars().anyMatch(Character::isISOControl)) throw invalid("oauthClient");
+        String secret = request.clientSecret();
+        if (empty(secret)) {
+            if (!sameUrl || previous.getAuthType() != FlinkAuthType.OAUTH2 || !tokenUrl.equals(previous.getTokenUrl())
+                    || !clientId.equals(previous.getClientId()) || !scope.equals(previous.getOauthScope())) {
+                throw invalid("missingCredentials");
+            }
+            secret = store.decryptSecret(previous);
+        }
+        if (secret.isBlank() || secret.length() > 4096) throw invalid("oauthClient");
+        target.setAuthentication(FlinkAuthType.OAUTH2, null, null, null);
+        target.setOAuth(tokenUrl, clientId, scope);
+        return new Credentials(Map.of(), secret, tls);
+    }
+
+    private FlinkTls prepareTls(FlinkRuntimeTarget target, FlinkRuntimeTarget previous,
+            SaveStandaloneRuntimeTargetRequest request, boolean sameUrl) {
+        boolean customCa = request.customCa() != null ? request.customCa() : previous != null && previous.isCustomCa();
+        boolean mtls = request.mtls() != null ? request.mtls() : previous != null && previous.isMtls();
+        if (!customCa && !mtls) return FlinkTls.none();
+        if (!target.getJobManagerUrl().startsWith("https://")) throw invalid("tlsConfig");
+        boolean reuseCa = customCa && empty(request.trustStore());
+        boolean reuseKey = mtls && empty(request.keyStore());
+        if (reuseCa && (!sameUrl || !previous.isCustomCa()) || reuseKey && (!sameUrl || !previous.isMtls())) {
+            throw invalid("missingCredentials");
+        }
+        FlinkTls old = reuseCa || reuseKey ? store.decryptTls(previous) : FlinkTls.none();
+        target.setTls(customCa, mtls, null);
+        return new FlinkTls(
+                customCa ? file(reuseCa ? old.trustStore() : request.trustStore()) : null,
+                customCa ? password(request.trustStorePassword(), reuseCa ? old.trustStorePassword() : null) : null,
+                mtls ? file(reuseKey ? old.keyStore() : request.keyStore()) : null,
+                mtls ? password(request.keyStorePassword(), reuseKey ? old.keyStorePassword() : null) : null);
+    }
+
+    private String file(String encoded) {
+        if (empty(encoded) || encoded.length() > MAX_BASE64_LENGTH) throw invalid("tlsConfig");
+        try {
+            int length = Base64.getDecoder().decode(encoded).length;
+            if (length > 0 && length <= MAX_FILE_BYTES) return encoded;
+        } catch (IllegalArgumentException ignored) {
+            // Return the same localized error for malformed and oversized files.
+        }
+        throw invalid("tlsConfig");
+    }
+
+    private String password(String value, String fallback) {
+        if (empty(value)) return fallback;
+        if (value.length() > 4096) throw invalid("tlsConfig");
+        return value;
+    }
+
+    private static boolean empty(String value) {
+        return value == null || value.isEmpty();
+    }
+
+    private Map<String, String> prepareHeaders(FlinkRuntimeTarget target, FlinkRuntimeTarget previous,
             SaveStandaloneRuntimeTargetRequest request) {
         FlinkAuthType type = request.authType();
         if (type == null && previous != null && previous.getAuthType() != FlinkAuthType.NONE) {

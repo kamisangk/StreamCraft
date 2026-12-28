@@ -13,7 +13,23 @@ public record SaveStandaloneRuntimeTargetRequest(
         String username,
         @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) String password,
         @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) String token,
-        @Size(max = 16) List<@Valid @NotNull Header> headers) {
+        @Size(max = 16) List<@Valid @NotNull Header> headers,
+        String tokenUrl,
+        String clientId,
+        @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) String clientSecret,
+        String scope,
+        Boolean customCa,
+        @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) String trustStore,
+        @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) String trustStorePassword,
+        Boolean mtls,
+        @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) String keyStore,
+        @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) String keyStorePassword) {
+
+    public SaveStandaloneRuntimeTargetRequest(String jobManagerUrl, FlinkAuthType authType, String username,
+            String password, String token, List<Header> headers) {
+        this(jobManagerUrl, authType, username, password, token, headers,
+                null, null, null, null, null, null, null, null, null, null);
+    }
 
     public SaveStandaloneRuntimeTargetRequest(String jobManagerUrl) {
         this(jobManagerUrl, FlinkAuthType.NONE, null, null, null, List.of());

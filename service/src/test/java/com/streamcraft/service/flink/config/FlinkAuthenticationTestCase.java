@@ -12,6 +12,7 @@ import com.streamcraft.service.runtime.model.FlinkAuthType;
 import com.streamcraft.service.runtime.model.FlinkRuntimeTarget;
 import com.streamcraft.service.runtime.persistence.FlinkRuntimeTargetRepository;
 import com.streamcraft.service.runtime.service.FlinkCredentialStore;
+import com.streamcraft.service.runtime.service.FlinkConnections;
 import com.streamcraft.service.runtime.service.FlinkRuntimeTargetService;
 import com.streamcraft.service.runtime.web.RuntimeTargetResponse;
 import com.streamcraft.service.runtime.web.SaveStandaloneRuntimeTargetRequest;
@@ -24,6 +25,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -38,6 +40,7 @@ class FlinkAuthenticationTestCase {
     private final List<String> calls = new ArrayList<>();
     private final FlinkRuntimeTargetRepository repository = mock(FlinkRuntimeTargetRepository.class);
     private FlinkCredentialStore store;
+    private FlinkConnections connections;
     private FlinkRuntimeTargetService targets;
     private RestTemplate rest;
     private HttpServer server;
@@ -72,7 +75,8 @@ class FlinkAuthenticationTestCase {
         store = new FlinkCredentialStore("", temp.resolve("key"), messages);
         rest = config.flinkRestTemplate(new RestTemplateBuilder(), new FlinkGatewayProperties());
         var gateway = new MergedRuntimeTargetValidationGateway(config.flinkOverviewClient(rest));
-        targets = new FlinkRuntimeTargetService(repository, gateway, messages, store);
+        connections = new FlinkConnections(store, messages, rest, new RestTemplateBuilder(), new FlinkGatewayProperties());
+        targets = new FlinkRuntimeTargetService(repository, gateway, messages, store, connections);
         when(repository.findById(1L)).thenAnswer(call -> Optional.ofNullable(saved));
         when(repository.save(org.mockito.ArgumentMatchers.any())).thenAnswer(call -> saved = call.getArgument(0));
     }
@@ -99,7 +103,7 @@ class FlinkAuthenticationTestCase {
                 url, FlinkAuthType.BASIC, "other", "", null, null))).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> targets.testStandalone(new SaveStandaloneRuntimeTargetRequest(
                 url + "/new", FlinkAuthType.BASIC, "user", "", null, null))).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> config.flinkTargetHeaders(targets, store).forCluster(url + "/new"))
+        assertThatThrownBy(() -> config.flinkTargetConnections(targets, connections).connection(url + "/new"))
                 .isInstanceOf(IllegalStateException.class);
         saved.setJobManagerUrl(url + "/new");
         assertThatThrownBy(() -> store.decrypt(saved)).isInstanceOf(IllegalArgumentException.class);
@@ -134,8 +138,8 @@ class FlinkAuthenticationTestCase {
         expected = Map.of("X-Tenant", "b", "X-Token", "test:key");
         targets.saveStandalone(custom(new Header("X-Tenant", "b"), new Header("X-Token", "")));
         targets.revalidate();
-        var headers = config.flinkTargetHeaders(targets, store);
-        var client = config.flinkMetricsClient(rest, store);
+        var headers = config.flinkTargetConnections(targets, connections);
+        var client = config.flinkMetricsClient(rest, connections);
         var metrics = client.getJobMetrics(client.getJobDetails(saved, "abc"), List.of("n"), Map.of());
         assertThat(metrics.getNodeMetrics().get(0).getInputRecords()).isEqualTo(42L);
         config.flinkJobControlClient(rest, headers).stopJob(url, "abc");
@@ -146,6 +150,48 @@ class FlinkAuthenticationTestCase {
         expected = Map.of("X-Token", "wrong");
         assertThatThrownBy(() -> config.flinkJobControlClient(rest, headers).stopJob(url, "abc"))
                 .hasMessageContaining("401").hasMessageNotContaining("secret-echo");
+    }
+
+    @Test
+    void revokedOAuthTokenIsRenewedOnceForMonitoringAndCancellation() throws Exception {
+        AtomicInteger issued = new AtomicInteger();
+        server.createContext("/token", exchange -> {
+            try (exchange) {
+                String json = "{\"access_token\":\"access-" + issued.incrementAndGet() + "\",\"expires_in\":120}";
+                byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200, bytes.length);
+                exchange.getResponseBody().write(bytes);
+            }
+        });
+        String endpoint = "http://127.0.0.1:" + server.getAddress().getPort() + "/token";
+        var request = new SaveStandaloneRuntimeTargetRequest(url, FlinkAuthType.OAUTH2, null, null, null, null,
+                endpoint, "client", "test-secret", "read", false, null, null, false, null, null);
+        expected = Map.of("Authorization", "Bearer access-1");
+        targets.saveStandalone(request);
+        var client = config.flinkMetricsClient(rest, connections);
+        var control = config.flinkJobControlClient(rest, config.flinkTargetConnections(targets, connections));
+        expected = Map.of("Authorization", "Bearer access-2");
+        client.getJobDetails(saved, "abc");
+        assertThat(issued).hasValue(2);
+        expected = Map.of("Authorization", "Bearer access-3");
+        client.getJobDetails(saved, "abc");
+        assertThat(issued).hasValue(3);
+        expected = Map.of("Authorization", "Bearer access-4");
+        control.stopJob(url, "abc");
+        assertThat(issued).hasValue(4);
+        expected = Map.of("Authorization", "Bearer rejected");
+        assertThatThrownBy(() -> control.stopJob(url, "abc")).hasMessageContaining("401")
+                .hasMessageNotContaining("secret-echo");
+        assertThat(issued).hasValue(5);
+        assertThat(calls).hasSize(8);
+
+        for (String other : List.of(endpoint + "/other", "http://issuer.example/token")) {
+            var changed = new SaveStandaloneRuntimeTargetRequest(url, FlinkAuthType.OAUTH2, null, null, null, null,
+                    other, "client", "", "read", false, null, null, false, null, null);
+            assertThatThrownBy(() -> targets.saveStandalone(changed)).isInstanceOf(IllegalArgumentException.class);
+        }
+        assertThat(issued).hasValue(5);
+        assertThat(saved.getTokenUrl()).isEqualTo(endpoint);
     }
 
     @Test

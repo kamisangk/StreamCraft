@@ -1,13 +1,23 @@
 package com.streamcraft.service.flink.client;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.streamcraft.service.flink.FlinkParallelismResolver;
 import com.streamcraft.service.pipeline.client.SubmitFlinkJobResponse;
 import com.streamcraft.service.runtime.service.FlinkCredentialStore;
+import com.streamcraft.shared.flink.FlinkTls;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.AclEntry;
+import java.nio.file.attribute.AclEntryFlag;
+import java.nio.file.attribute.AclEntryPermission;
+import java.nio.file.attribute.AclEntryType;
+import java.nio.file.attribute.AclFileAttributeView;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
@@ -21,22 +31,22 @@ public class LocalCoreProcessClient implements CoreSubmissionClient {
 
     private final String javaCommand;
     private final ProcessRunner processRunner;
-    private final FlinkTargetHeaders headers;
+    private final FlinkTargetConnections connections;
 
     public LocalCoreProcessClient() {
-        this(url -> Map.of());
+        this(url -> FlinkConnection.plain(Map.of()));
     }
 
-    public LocalCoreProcessClient(FlinkTargetHeaders headers) {
-        this(resolveJavaCommand(), new DefaultProcessRunner(), headers);
+    public LocalCoreProcessClient(FlinkTargetConnections connections) {
+        this(resolveJavaCommand(), new DefaultProcessRunner(), connections);
     }
 
     LocalCoreProcessClient(String javaCommand, ProcessRunner processRunner) {
-        this(javaCommand, processRunner, url -> Map.of());
+        this(javaCommand, processRunner, url -> FlinkConnection.plain(Map.of()));
     }
 
-    LocalCoreProcessClient(String javaCommand, ProcessRunner processRunner, FlinkTargetHeaders headers) {
-        this.headers = headers;
+    LocalCoreProcessClient(String javaCommand, ProcessRunner processRunner, FlinkTargetConnections connections) {
+        this.connections = connections;
         this.javaCommand = javaCommand;
         this.processRunner = processRunner;
     }
@@ -91,11 +101,14 @@ public class LocalCoreProcessClient implements CoreSubmissionClient {
         addCheckpointOption(command, "--restart-delay-ms", request.restartDelayMs());
 
         try {
-            Map<String, String> credentials = headers.forCluster(request.clusterBaseUrl());
-            ProcessExecutionResult result = processRunner.execute(command, credentials);
+            FlinkConnection connection = connections.connection(request.clusterBaseUrl());
+            Map<String, String> credentials = connection.headers();
+            FlinkTls tls = connection.tls();
+            ProcessExecutionResult result = processRunner.execute(command, credentials, tls);
             if (result.exitCode() != 0) {
+                boolean sensitive = !credentials.isEmpty() || tls.enabled();
                 throw new IllegalStateException("Core submission process exited with code "
-                        + result.exitCode() + (credentials.isEmpty() ? ". Output: " + result.output() : "."));
+                        + result.exitCode() + (sensitive ? "." : ". Output: " + result.output()));
             }
 
             String jobId = extractJobId(result.output());
@@ -145,6 +158,12 @@ public class LocalCoreProcessClient implements CoreSubmissionClient {
             return execute(command);
         }
 
+        default ProcessExecutionResult execute(List<String> command, Map<String, String> headers, FlinkTls tls)
+                throws IOException, InterruptedException {
+            if (tls.enabled()) throw new IllegalStateException("Process runner cannot pass Flink TLS settings.");
+            return execute(command, headers);
+        }
+
         default ProcessExecutionResult execute(List<String> command, long timeoutSeconds)
                 throws IOException, InterruptedException {
             return execute(command);
@@ -155,6 +174,7 @@ public class LocalCoreProcessClient implements CoreSubmissionClient {
     }
 
     static final class DefaultProcessRunner implements ProcessRunner {
+        private static final ObjectMapper TLS_MAPPER = new ObjectMapper();
 
         @Override
         public ProcessExecutionResult execute(List<String> command) throws IOException, InterruptedException {
@@ -163,22 +183,63 @@ public class LocalCoreProcessClient implements CoreSubmissionClient {
 
         @Override
         public ProcessExecutionResult execute(List<String> command, long timeoutSeconds) throws IOException, InterruptedException {
-            return execute(command, timeoutSeconds, Map.of());
+            return execute(command, timeoutSeconds, Map.of(), FlinkTls.none());
         }
 
         @Override
         public ProcessExecutionResult execute(List<String> command, Map<String, String> headers)
                 throws IOException, InterruptedException {
-            return execute(command, PROCESS_TIMEOUT_SECONDS, headers);
+            return execute(command, headers, FlinkTls.none());
         }
 
-        private ProcessExecutionResult execute(List<String> command, long timeoutSeconds, Map<String, String> headers)
+        @Override
+        public ProcessExecutionResult execute(List<String> command, Map<String, String> headers, FlinkTls tls)
+                throws IOException, InterruptedException {
+            return execute(command, PROCESS_TIMEOUT_SECONDS, headers, tls);
+        }
+
+        ProcessExecutionResult execute(List<String> command, long timeoutSeconds, Map<String, String> headers, FlinkTls tls)
                 throws IOException, InterruptedException {
             ProcessBuilder builder = new ProcessBuilder(command).redirectErrorStream(true);
             Map<String, String> environment = builder.environment();
             environment.remove("STREAMCRAFT_FLINK_CREDENTIAL_KEY");
             environment.remove("FLINK_REST_CLIENT_HEADERS");
+            environment.remove("STREAMCRAFT_FLINK_TLS_FILE");
             if (!headers.isEmpty()) environment.put("FLINK_REST_CLIENT_HEADERS", FlinkCredentialStore.encode(headers));
+            if (!tls.enabled()) return run(builder, timeoutSeconds);
+
+            Path directory = Files.createTempDirectory("streamcraft-flink-tls-");
+            try {
+                restrictDirectory(directory);
+                Path file = Files.createTempFile(directory, "connection-", ".json");
+                try {
+                    Files.write(file, TLS_MAPPER.writeValueAsBytes(tls));
+                    environment.put("STREAMCRAFT_FLINK_TLS_FILE", file.toAbsolutePath().toString());
+                    return run(builder, timeoutSeconds);
+                } finally {
+                    Files.deleteIfExists(file);
+                }
+            } finally {
+                Files.deleteIfExists(directory);
+            }
+        }
+
+        private static void restrictDirectory(Path directory) throws IOException {
+            if (directory.getFileSystem().supportedFileAttributeViews().contains("posix")) {
+                Files.setPosixFilePermissions(directory, PosixFilePermissions.fromString("rwx------"));
+                return;
+            }
+            AclFileAttributeView acl = Files.getFileAttributeView(directory, AclFileAttributeView.class);
+            if (acl == null) throw new IOException("Cannot restrict access to the Flink TLS directory.");
+            AclEntry owner = AclEntry.newBuilder().setType(AclEntryType.ALLOW)
+                    .setPrincipal(acl.getOwner())
+                    .setFlags(AclEntryFlag.DIRECTORY_INHERIT, AclEntryFlag.FILE_INHERIT)
+                    .setPermissions(EnumSet.allOf(AclEntryPermission.class))
+                    .build();
+            acl.setAcl(List.of(owner));
+        }
+
+        private ProcessExecutionResult run(ProcessBuilder builder, long timeoutSeconds) throws IOException, InterruptedException {
             Process process = builder.start();
             FutureTask<String> output = new FutureTask<>(() -> drainProcessOutput(process.getInputStream()));
             Thread reader = new Thread(output, "streamcraft-core-output-reader");

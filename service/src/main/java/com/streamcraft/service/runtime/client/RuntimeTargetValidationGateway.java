@@ -1,12 +1,12 @@
 package com.streamcraft.service.runtime.client;
 
-import java.util.Map;
+import com.streamcraft.service.flink.client.FlinkConnection;
 
 public interface RuntimeTargetValidationGateway {
 
     StandaloneValidationResponse validateStandalone(String jobManagerUrl);
-    default StandaloneValidationResponse validateStandalone(String jobManagerUrl, Map<String, String> headers) {
-        if (!headers.isEmpty()) throw new UnsupportedOperationException("Gateway does not support authentication");
-        return validateStandalone(jobManagerUrl);
+
+    default StandaloneValidationResponse validateStandalone(String jobManagerUrl, FlinkConnection connection) {
+        throw new UnsupportedOperationException("Gateway does not support authentication");
     }
 }

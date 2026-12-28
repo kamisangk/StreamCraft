@@ -1,6 +1,7 @@
 package com.streamcraft.service.flink.service;
 
 import com.streamcraft.service.config.UiMessageService;
+import com.streamcraft.service.flink.client.FlinkConnection;
 import com.streamcraft.service.flink.client.FlinkOverviewClient;
 import com.streamcraft.service.flink.client.FlinkOverviewResponse;
 import com.streamcraft.service.runtime.client.RuntimeTargetValidationGateway;
@@ -27,14 +28,14 @@ public class MergedRuntimeTargetValidationGateway implements RuntimeTargetValida
 
     @Override
     public StandaloneValidationResponse validateStandalone(String jobManagerUrl) {
-        return validateStandalone(jobManagerUrl, Map.of());
+        return validateStandalone(jobManagerUrl, FlinkConnection.plain(Map.of()));
     }
 
     @Override
-    public StandaloneValidationResponse validateStandalone(String jobManagerUrl, Map<String, String> headers) {
+    public StandaloneValidationResponse validateStandalone(String jobManagerUrl, FlinkConnection connection) {
         try {
             String url = FlinkEndpoint.parse(jobManagerUrl).toString();
-            FlinkOverviewResponse overview = flinkOverviewClient.fetchOverview(url, headers);
+            FlinkOverviewResponse overview = flinkOverviewClient.fetchOverview(url, connection);
             if (overview == null || overview.flinkVersion() == null || overview.flinkVersion().isBlank()) {
                 return failure(messages.get("runtimeTarget.connection.invalidCluster"));
             }
@@ -60,6 +61,8 @@ public class MergedRuntimeTargetValidationGateway implements RuntimeTargetValida
                 }
             }
             return failure(messages.get("runtimeTarget.connection.unreachable"));
+        } catch (IllegalArgumentException e) {
+            throw e;
         } catch (RuntimeException e) {
             return failure(messages.get("runtimeTarget.connection.unreachable"));
         }

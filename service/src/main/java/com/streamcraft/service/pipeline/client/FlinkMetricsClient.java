@@ -3,13 +3,14 @@ package com.streamcraft.service.pipeline.client;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.streamcraft.service.flink.client.FlinkConnection;
 import com.streamcraft.service.pipeline.model.NodeMetrics;
 import com.streamcraft.service.pipeline.model.PipelineMetrics;
 import com.streamcraft.service.pipeline.model.PipelineRunStatus;
 import com.streamcraft.service.pipeline.model.RuntimeDataAvailability;
 import com.streamcraft.service.runtime.model.FlinkAuthType;
 import com.streamcraft.service.runtime.model.FlinkRuntimeTarget;
-import com.streamcraft.service.runtime.service.FlinkCredentialStore;
+import com.streamcraft.service.runtime.service.FlinkConnections;
 import java.net.URI;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -22,7 +23,6 @@ import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.springframework.http.HttpEntity;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestTemplate;
@@ -34,15 +34,15 @@ public class FlinkMetricsClient {
     private static final Pattern COUNTER = Pattern.compile("(?:^|\\.)streamcraft\\.node\\.(.+)\\.(input|output)_records$");
 
     private final RestTemplate restTemplate;
-    private final FlinkCredentialStore credentials;
+    private final FlinkConnections connections;
     private final ObjectMapper objectMapper;
 
     public FlinkMetricsClient(RestTemplate restTemplate) {
         this(restTemplate, null);
     }
 
-    public FlinkMetricsClient(RestTemplate restTemplate, FlinkCredentialStore credentials) {
-        this.credentials = credentials;
+    public FlinkMetricsClient(RestTemplate restTemplate, FlinkConnections connections) {
+        this.connections = connections;
         this.restTemplate = restTemplate;
         this.objectMapper = new ObjectMapper();
     }
@@ -60,12 +60,11 @@ public class FlinkMetricsClient {
         }
     }
 
-    private HttpEntity<Void> request(FlinkRuntimeTarget target) {
-        HttpHeaders headers = new HttpHeaders();
-        if (target != null && target.getAuthType() != FlinkAuthType.NONE) {
-            headers.setAll(credentials.decrypt(target));
+    private FlinkConnection request(FlinkRuntimeTarget target) {
+        if (target == null || target.getAuthType() == FlinkAuthType.NONE && !target.isCustomCa() && !target.isMtls()) {
+            return FlinkConnection.plain(Map.of());
         }
-        return new HttpEntity<>(headers);
+        return connections.resolve(target);
     }
 
     public JobDetails getJobDetails(String flinkRestUrl, String jobId) {
@@ -117,7 +116,7 @@ public class FlinkMetricsClient {
             for (String nodeId : nodeIds) {
                 counters.put(nodeId, new NodeCounters());
             }
-            HttpEntity<Void> request = request(job.target());
+            FlinkConnection request = request(job.target());
             String verticesUrl = job.jobUrl() + "/vertices/";
             for (JsonNode vertex : job.vertices()) {
                 readVertex(verticesUrl + vertex.path("id").asText() + "/metrics", vertex.path("name").asText(), counters, request);
@@ -164,11 +163,13 @@ public class FlinkMetricsClient {
         return metrics;
     }
 
-    private JsonNode get(URI uri, HttpEntity<Void> request) throws java.io.IOException {
-        return objectMapper.readTree(restTemplate.exchange(uri, HttpMethod.GET, request, String.class).getBody());
+    private JsonNode get(URI uri, FlinkConnection request) throws java.io.IOException {
+        String body = request.execute(headers -> request.client(restTemplate).exchange(uri, HttpMethod.GET,
+                new HttpEntity<>(FlinkConnection.httpHeaders(headers)), String.class).getBody());
+        return objectMapper.readTree(body);
     }
 
-    private void readVertex(String url, String name, Map<String, NodeCounters> counters, HttpEntity<Void> request) {
+    private void readVertex(String url, String name, Map<String, NodeCounters> counters, FlinkConnection request) {
         // Collector names carry port suffixes. Only the metric ID gives the exact node ID.
         Set<NodeCounters> owners = new HashSet<>();
         Matcher collector = COLLECTOR.matcher(name);
