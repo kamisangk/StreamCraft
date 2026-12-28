@@ -18,7 +18,7 @@ public record DataEntity(
 
     public DataEntity withField(String key, Object value) {
         DataEntity result = new DataEntity(id, timestamp, fields, headers);
-        putNestedValue(result.fields, key, value);
+        FieldPathSupport.putCopyOnWrite(result.fields, key, value);
         return result;
     }
 
@@ -55,7 +55,7 @@ public record DataEntity(
         }
 
         public void put(String key, Object value) {
-            putNestedValue(writableFields(), key, value);
+            FieldPathSupport.putCopyOnWrite(writableFields(), key, value);
         }
 
         public void remove(String key) {
@@ -74,26 +74,6 @@ public record DataEntity(
             }
             return current.fields;
         }
-    }
-
-    @SuppressWarnings("unchecked")
-    private static void putNestedValue(Map<String, Object> fields, String key, Object value) {
-        if (fields.containsKey(key) || !FieldPathSupport.isNestedPath(key)) {
-            fields.put(key, value);
-            return;
-        }
-
-        String[] path = key.split("\\.");
-        Map<String, Object> current = fields;
-        for (int index = 0; index < path.length - 1; index++) {
-            String segment = path[index];
-            Object existing = current.get(segment);
-            Map<String, Object> child = existing instanceof Map<?, ?> existingMap
-                    ? new LinkedHashMap<>((Map<String, Object>) existingMap) : new LinkedHashMap<>();
-            current.put(segment, child);
-            current = child;
-        }
-        current.put(path[path.length - 1], value);
     }
 
     private static void removeNestedValue(Map<String, Object> fields, String key) {

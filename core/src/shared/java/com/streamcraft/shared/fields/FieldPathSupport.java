@@ -54,6 +54,37 @@ public final class FieldPathSupport {
         public Lookup lookup(Map<String, Object> fields) {
             return FieldPathSupport.lookup(fields, path, segments);
         }
+
+        public boolean wouldOverwrite(Map<String, Object> fields) {
+            return FieldPathSupport.wouldOverwrite(fields, path, segments);
+        }
+
+        public void putCopyOnWrite(Map<String, Object> fields, Object value) {
+            FieldPathSupport.putCopyOnWrite(fields, path, segments, value);
+        }
+    }
+
+    /** The caller owns the root map. Copy only the nested maps on the modified path. */
+    public static void putCopyOnWrite(Map<String, Object> fields, String path, Object value) {
+        putCopyOnWrite(fields, path, null, value);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void putCopyOnWrite(Map<String, Object> fields, String path, String[] segments, Object value) {
+        if (fields.containsKey(path) || (segments == null ? !isNestedPath(path) : segments.length == 0)) {
+            fields.put(path, value);
+            return;
+        }
+        if (segments == null) segments = path.split("\\.", -1);
+        Map<String, Object> current = fields;
+        for (int i = 0; i < segments.length - 1; i++) {
+            Object existing = current.get(segments[i]);
+            Map<String, Object> child = existing instanceof Map<?, ?> map
+                    ? new LinkedHashMap<>((Map<String, Object>) map) : new LinkedHashMap<>();
+            current.put(segments[i], child);
+            current = child;
+        }
+        current.put(segments[segments.length - 1], value);
     }
 
     private static Lookup lookup(Map<String, Object> fields, String path, String[] segments) {
@@ -85,10 +116,15 @@ public final class FieldPathSupport {
 
     /** A nested write also replaces any non-object parent along its path. */
     public static boolean wouldOverwrite(Map<String, Object> fields, String path) {
+        return wouldOverwrite(fields, path, null);
+    }
+
+    private static boolean wouldOverwrite(Map<String, Object> fields, String path, String[] segments) {
         if (fields.containsKey(path)) return true;
-        if (!isNestedPath(path)) return false;
+        if (segments == null && isNestedPath(path)) segments = path.split("\\.", -1);
+        if (segments == null || segments.length == 0) return false;
         Object current = fields;
-        for (String key : path.split("\\.", -1)) {
+        for (String key : segments) {
             if (!(current instanceof Map<?, ?> parent)) return true;
             if (!parent.containsKey(key)) return false;
             current = parent.get(key);
