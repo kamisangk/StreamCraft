@@ -30,11 +30,6 @@
                     <span class="rt-caret" aria-hidden="true"></span>
                 </h2>
                 <p class="rt-lead rt-rise" style="--d:120ms" th:text="#{runtimeTarget.hero.description}">配置该 StreamCraft service 连接的 Flink REST 端点。</p>
-                <div id="message-box" class="rt-message hidden" role="status" aria-live="polite">
-                    <i id="message-box-success-icon" data-lucide="check-circle-2" class="hidden sc-icon sc-icon-sm rt-message-icon" data-tone="success" aria-hidden="true"></i>
-                    <i id="message-box-error-icon" data-lucide="triangle-alert" class="hidden sc-icon sc-icon-sm rt-message-icon" data-tone="error" aria-hidden="true"></i>
-                    <span id="message-box-text"></span>
-                </div>
             </div>
         </section>
 
@@ -84,7 +79,7 @@
                         <span th:text="#{runtimeTarget.add.title}">运行目标</span>
                     </p>
                     <h3 class="rt-panel-title" th:text="#{runtimeTarget.target.title}">配置运行目标</h3>
-                    <p class="rt-panel-desc" th:text="#{runtimeTarget.target.description}">切换模式会替换现有目标配置。</p>
+                    <p class="rt-panel-desc" th:text="#{runtimeTarget.form.description}">可以先测试连接，保存后运行目标才会更新。</p>
                 </div>
                 <div id="runtime-target-form-status" class="rt-status" data-status="UNKNOWN" role="status" aria-live="polite">
                     <span class="rt-status-dot" aria-hidden="true"></span>
@@ -97,15 +92,80 @@
                     <label for="target-job-manager-url" class="rt-label" th:text="#{runtimeTarget.form.jobManagerUrl}">JobManager 地址</label>
                     <div class="rt-input-wrap">
                         <i data-lucide="link-2" class="sc-icon sc-icon-sm rt-input-icon" aria-hidden="true"></i>
-                        <input id="target-job-manager-url" type="text" class="rt-input" placeholder="http://127.0.0.1:8081" aria-describedby="runtime-target-url-note" spellcheck="false">
+                        <input id="target-job-manager-url" type="url" required class="rt-input" placeholder="https://example.com/flink" aria-describedby="runtime-target-url-note" spellcheck="false">
                     </div>
-                    <p id="runtime-target-url-note" class="rt-note" th:text="#{runtimeTarget.type.standalone.description}">通过 JobManager 地址接入集群</p>
+                    <p id="runtime-target-url-note" class="rt-note" th:text="#{runtimeTarget.form.urlHint}">支持 HTTP 和 HTTPS。通过反向代理连接时，请包含路径前缀，例如 https://example.com/flink。</p>
                 </div>
 
+                <label class="rt-field">
+                    <span class="rt-label" th:text="#{runtimeTarget.form.authType}">认证方式</span>
+                    <span class="rt-input-wrap">
+                        <select id="target-auth-type" class="rt-input">
+                            <option value="NONE" th:text="#{runtimeTarget.form.none}">无认证</option>
+                            <option value="BASIC" th:text="#{runtimeTarget.form.basic}">Basic 认证</option>
+                            <option value="BEARER" th:text="#{runtimeTarget.form.bearer}">Bearer 令牌</option>
+                            <option value="API_KEY">API Key</option>
+                            <option value="CUSTOM_HEADERS" th:text="#{runtimeTarget.form.customHeaders}">自定义请求头</option>
+                        </select>
+                    </span>
+                </label>
+                <fieldset id="target-basic" class="rt-pair" hidden disabled>
+                    <label class="rt-field">
+                        <span class="rt-label" th:text="#{runtimeTarget.form.username}">用户名</span>
+                        <span class="rt-input-wrap">
+                            <input id="target-username" class="rt-input" autocomplete="off" spellcheck="false" required>
+                        </span>
+                    </label>
+                    <label class="rt-field">
+                        <span class="rt-label" th:text="#{runtimeTarget.form.password}">密码</span>
+                        <span class="rt-input-wrap">
+                            <input id="target-password" type="password" class="rt-input" autocomplete="new-password">
+                        </span>
+                    </label>
+                </fieldset>
+                <fieldset id="target-bearer" hidden disabled>
+                    <label class="rt-field">
+                        <span class="rt-label" th:text="#{runtimeTarget.form.bearer}">Bearer 令牌</span>
+                        <span class="rt-input-wrap">
+                            <input id="target-token" type="password" class="rt-input" autocomplete="new-password">
+                        </span>
+                    </label>
+                </fieldset>
+                <div id="target-headers" class="rt-field" hidden>
+                    <div id="header-rows" class="rt-field"></div>
+                    <button id="add-header" type="button" class="rt-btn rt-btn-secondary" th:text="#{runtimeTarget.form.addHeader}">添加请求头</button>
+                </div>
+                <template id="header-template">
+                    <div class="rt-pair">
+                        <label class="rt-field">
+                            <span class="rt-label" th:text="#{runtimeTarget.form.headerName}">请求头名称</span>
+                            <span class="rt-input-wrap">
+                                <input class="rt-input header-name" autocomplete="off" spellcheck="false" required>
+                            </span>
+                        </label>
+                        <label class="rt-field">
+                            <span class="rt-label" th:text="#{runtimeTarget.form.headerValue}">请求头值</span>
+                            <span class="rt-input-wrap">
+                                <input type="password" class="rt-input header-value" autocomplete="new-password">
+                            </span>
+                        </label>
+                        <button type="button" class="rt-btn rt-btn-secondary remove-header" th:text="#{runtimeTarget.form.removeHeader}">移除</button>
+                    </div>
+                </template>
+
+                <div id="message-box" class="rt-message hidden" role="status" aria-live="polite">
+                    <i id="message-box-success-icon" data-lucide="check-circle-2" class="hidden sc-icon sc-icon-sm rt-message-icon" data-tone="success" aria-hidden="true"></i>
+                    <i id="message-box-error-icon" data-lucide="triangle-alert" class="hidden sc-icon sc-icon-sm rt-message-icon" data-tone="error" aria-hidden="true"></i>
+                    <span id="message-box-text"></span>
+                </div>
                 <div class="rt-actions">
                     <button id="reload-runtime-target" type="button" class="rt-btn rt-btn-secondary" aria-busy="false">
                         <i data-lucide="refresh-cw" class="sc-icon sc-icon-sm" aria-hidden="true"></i>
                         <span th:text="#{runtimeTarget.target.reload}">重新加载</span>
+                    </button>
+                    <button id="test-runtime-target" type="button" class="rt-btn rt-btn-secondary" aria-busy="false">
+                        <i data-lucide="plug-zap" class="sc-icon sc-icon-sm" aria-hidden="true"></i>
+                        <span th:text="#{runtimeTarget.test.button}">测试连接</span>
                     </button>
                     <button id="save-runtime-target" type="submit" class="rt-btn rt-btn-primary" aria-busy="false">
                         <i data-lucide="save" class="sc-icon sc-icon-sm" aria-hidden="true"></i>
@@ -501,6 +561,29 @@
         padding: 22px;
     }
 
+    .rt-form [hidden],
+    #header-rows > :only-child .remove-header {
+        display: none;
+    }
+
+    .rt-form fieldset {
+        border: 0;
+        margin: 0;
+        padding: 0;
+        min-width: 0;
+    }
+
+    .rt-pair {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
+        align-items: end;
+        gap: 12px;
+    }
+
+    #add-header {
+        align-self: flex-start;
+    }
+
     .rt-field {
         display: flex;
         flex-direction: column;
@@ -627,7 +710,7 @@
         display: flex;
         align-items: center;
         gap: 9px;
-        margin-top: 14px;
+        overflow-wrap: anywhere;
         padding: 10px 16px;
         border: 1px solid var(--sc-border);
         border-left: 3px solid var(--sc-accent);
@@ -712,6 +795,10 @@
             flex-direction: column;
         }
 
+        .rt-pair {
+            grid-template-columns: minmax(0, 1fr);
+        }
+
         .rt-actions {
             justify-content: stretch;
         }
@@ -747,9 +834,7 @@
     const csrfToken = /*[[${_csrf.token}]]*/ "";
     const runtimeTargetState = {
         mode: 'FLINK_STANDALONE',
-        configured: false,
-        isSaving: false,
-        isLoading: false
+        saved: {}
     };
     const modeLabels = {
         FLINK_STANDALONE: 'Flink Standalone'
@@ -780,13 +865,6 @@
 
     function fieldValue(id) {
         return byId(id)?.value?.trim?.() || '';
-    }
-
-    function setFieldValue(id, value) {
-        const input = byId(id);
-        if (input) {
-            input.value = value || '';
-        }
     }
 
     function slotCountText(value) {
@@ -826,85 +904,174 @@
         window.StreamCraftIcons?.refresh();
     }
 
-    function renderRuntimeTargetForm() {
-        const saveButton = byId('save-runtime-target');
-        const reloadButton = byId('reload-runtime-target');
-        const form = byId('runtime-target-form');
-        const isBusy = runtimeTargetState.isSaving || runtimeTargetState.isLoading;
+    const form = byId('runtime-target-form');
+    const authType = byId('target-auth-type');
+    const username = byId('target-username');
+    const password = byId('target-password');
+    const token = byId('target-token');
+    const headerRows = byId('header-rows');
 
-        saveButton.disabled = runtimeTargetState.isSaving;
-        saveButton.setAttribute('aria-busy', String(runtimeTargetState.isSaving));
-        reloadButton.disabled = runtimeTargetState.isLoading;
-        reloadButton.setAttribute('aria-busy', String(runtimeTargetState.isLoading));
-        form.setAttribute('aria-busy', String(isBusy));
+    function setBusy(buttonId) {
+        form.inert = Boolean(buttonId);
+        form.setAttribute('aria-busy', String(form.inert));
+        form.querySelectorAll('.rt-actions button').forEach(button => {
+            button.disabled = form.inert;
+            button.setAttribute('aria-busy', String(button.id === buttonId));
+        });
+        if (buttonId) {
+            byId('message-box').classList.add('hidden');
+        }
+    }
+
+    function updateSecretFields() {
+        const saved = runtimeTargetState.saved;
+        const sameTarget = saved.credentialsConfigured && authType.value === saved.authType
+            && fieldValue('target-job-manager-url') === saved.jobManagerUrl;
+        const hint = t('runtimeTarget.form.savedSecret', 'Leave blank to keep the saved value');
+        function update(input, matches = true) {
+            input.required = !(sameTarget && matches);
+            input.placeholder = input.required ? '' : hint;
+        }
+        update(password, username.value.trim() === saved.username);
+        update(token);
+        for (const row of headerRows.children) {
+            const name = row.querySelector('.header-name').value.trim();
+            update(row.querySelector('.header-value'), saved.headerNames?.includes(name) === true);
+        }
+    }
+
+    function addHeader(name = '') {
+        const row = byId('header-template').content.firstElementChild.cloneNode(true);
+        const input = row.querySelector('.header-name');
+        input.value = name;
+        input.addEventListener('input', () => {
+            row.querySelector('.header-value').value = '';
+            updateSecretFields();
+        });
+        row.querySelector('.remove-header').addEventListener('click', () => {
+            row.remove();
+            byId('message-box').classList.add('hidden');
+        });
+        headerRows.append(row);
+        return input;
+    }
+
+    function renderAuthFields() {
+        const type = authType.value;
+        const saved = runtimeTargetState.saved;
+        const savedNames = type === saved.authType ? saved.headerNames : [];
+        const basic = byId('target-basic');
+        const bearer = byId('target-bearer');
+        basic.hidden = basic.disabled = type !== 'BASIC';
+        bearer.hidden = bearer.disabled = type !== 'BEARER';
+        username.value = type === saved.authType ? saved.username || '' : '';
+        password.value = '';
+        token.value = '';
+        headerRows.replaceChildren();
+        byId('target-headers').hidden = type !== 'API_KEY' && type !== 'CUSTOM_HEADERS';
+        byId('add-header').hidden = type !== 'CUSTOM_HEADERS';
+        if (type === 'API_KEY') {
+            addHeader(savedNames?.[0] || 'X-API-Key');
+        } else if (type === 'CUSTOM_HEADERS') {
+            const names = savedNames?.length ? savedNames : [''];
+            names.forEach(name => addHeader(name));
+        }
+        updateSecretFields();
     }
 
     function fillRuntimeTargetForm(target) {
-        runtimeTargetState.configured = Boolean(target?.configured);
-        runtimeTargetState.mode = 'FLINK_STANDALONE';
-
-        setFieldValue('target-job-manager-url', target?.jobManagerUrl);
-
-        renderRuntimeTargetSummary(target || {});
-        renderRuntimeTargetForm();
+        runtimeTargetState.saved = target;
+        byId('target-job-manager-url').value = target.jobManagerUrl || '';
+        authType.value = target.authType || 'NONE';
+        renderAuthFields();
+        renderRuntimeTargetSummary(target);
     }
 
     async function loadRuntimeTarget() {
-        runtimeTargetState.isLoading = true;
-        renderRuntimeTargetForm();
+        setBusy('reload-runtime-target');
         try {
             const response = await fetch('/api/runtime-target');
             if (!response.ok) {
-                showMessage('error', t('runtimeTarget.load.error', 'Loading the runtime target failed. Please refresh later.'));
-                return;
+                throw new Error();
             }
-            fillRuntimeTargetForm(await response.json());
-        } catch (error) {
-            showMessage('error', error?.message || t('runtimeTarget.load.error', 'Loading the runtime target failed. Please refresh later.'));
+            const target = await response.json();
+            fillRuntimeTargetForm(target);
+            if (target.status === 'UNREACHABLE' && target.statusMessage) {
+                showMessage('error', target.statusMessage);
+            }
+        } catch {
+            showMessage('error', t('runtimeTarget.load.error', 'Loading the runtime target failed. Please refresh later.'));
         } finally {
-            runtimeTargetState.isLoading = false;
-            renderRuntimeTargetForm();
+            setBusy();
         }
     }
 
     function standalonePayload() {
         return {
-            jobManagerUrl: fieldValue('target-job-manager-url')
+            jobManagerUrl: fieldValue('target-job-manager-url'),
+            authType: authType.value,
+            username: authType.value === 'BASIC' ? username.value.trim() : '',
+            password: authType.value === 'BASIC' ? password.value : '',
+            token: authType.value === 'BEARER' ? token.value : '',
+            headers: Array.from(headerRows.children, row => ({
+                name: row.querySelector('.header-name').value.trim(),
+                value: row.querySelector('.header-value').value
+            }))
         };
     }
 
-    async function saveRuntimeTarget() {
-        runtimeTargetState.isSaving = true;
-        renderRuntimeTargetForm();
+    async function submitRuntimeTarget(testOnly) {
+        if (form.inert || !form.reportValidity()) {
+            return;
+        }
+        setBusy(testOnly ? 'test-runtime-target' : 'save-runtime-target');
+        const failure = testOnly
+            ? t('runtimeTarget.test.error', 'Connection test failed.')
+            : t('runtimeTarget.validation.error', 'Validation failed; the runtime target cannot be saved.');
         try {
-            const response = await fetch('/api/runtime-target/standalone', {
-                method: 'PUT',
-                headers: {
-                    'Content-Type': 'application/json',
-                    [csrfHeader]: csrfToken
-                },
+            const url = testOnly ? '/api/runtime-target/standalone/test' : '/api/runtime-target/standalone';
+            const response = await fetch(url, {
+                method: testOnly ? 'POST' : 'PUT',
+                headers: { 'Content-Type': 'application/json', [csrfHeader]: csrfToken },
                 body: JSON.stringify(standalonePayload())
             });
-            const payload = await response.json().catch(() => ({}));
-            if (!response.ok) {
-                showMessage('error', payload.message || t('runtimeTarget.validation.error', 'Validation failed; the runtime target cannot be saved.'));
-                return;
+            const payload = await response.json();
+            if (!response.ok || payload.status !== 'CONNECTED') {
+                showMessage('error', payload.message || payload.statusMessage || failure);
+            } else if (testOnly) {
+                showMessage('success', t('runtimeTarget.test.success', 'Connection successful.'));
+            } else {
+                fillRuntimeTargetForm(payload);
+                showMessage('success', t('runtimeTarget.save.success', 'Runtime target saved.'));
             }
-            fillRuntimeTargetForm(payload);
-            showMessage('success', t('runtimeTarget.save.success', 'Runtime target saved.'));
-        } catch (error) {
-            showMessage('error', error?.message || t('common.requestFailed', 'Request failed. Please try again later.'));
+        } catch {
+            showMessage('error', failure);
         } finally {
-            runtimeTargetState.isSaving = false;
-            renderRuntimeTargetForm();
+            setBusy();
         }
     }
 
-    byId('runtime-target-form')?.addEventListener('submit', event => {
-        event.preventDefault();
-        saveRuntimeTarget();
+    form.addEventListener('input', () => byId('message-box').classList.add('hidden'));
+    byId('target-job-manager-url').addEventListener('input', () => {
+        form.querySelectorAll('input[type="password"]').forEach(input => input.value = '');
+        updateSecretFields();
     });
-    byId('reload-runtime-target')?.addEventListener('click', loadRuntimeTarget);
+    username.addEventListener('input', () => {
+        password.value = '';
+        updateSecretFields();
+    });
+    authType.addEventListener('change', renderAuthFields);
+    byId('add-header').addEventListener('click', () => {
+        byId('message-box').classList.add('hidden');
+        addHeader().focus();
+        updateSecretFields();
+    });
+    form.addEventListener('submit', event => {
+        event.preventDefault();
+        submitRuntimeTarget(false);
+    });
+    byId('test-runtime-target').addEventListener('click', () => submitRuntimeTarget(true));
+    byId('reload-runtime-target').addEventListener('click', loadRuntimeTarget);
 
     const rtClock = byId('rt-clock');
     function tickRtClock() {
@@ -914,7 +1081,6 @@
     setInterval(tickRtClock, 1000);
 
     renderRuntimeTargetSummary();
-    renderRuntimeTargetForm();
     loadRuntimeTarget();
 </script>
 </body>

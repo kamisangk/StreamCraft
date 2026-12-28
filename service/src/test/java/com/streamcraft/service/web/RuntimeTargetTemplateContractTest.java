@@ -94,11 +94,11 @@ class RuntimeTargetTemplateContractTest {
 
         assertThat(template)
                 .contains("async function loadRuntimeTarget()")
-                .contains("async function saveRuntimeTarget()")
                 .contains("fetch('/api/runtime-target')")
-                .contains("fetch('/api/runtime-target/standalone'")
-                .contains("method: 'PUT'")
-                .doesNotContain("method: 'POST'")
+                .contains("'/api/runtime-target/standalone/test'", "'/api/runtime-target/standalone'")
+                .contains("method: testOnly ? 'POST' : 'PUT'")
+                .contains("[csrfHeader]: csrfToken")
+                .contains("body: JSON.stringify(standalonePayload())")
                 .doesNotContain("method: 'DELETE'")
                 .doesNotContain("setInterval(loadRuntimeTargets")
                 .doesNotContain("/api/runtime-target/yarn-application")
@@ -116,6 +116,9 @@ class RuntimeTargetTemplateContractTest {
                 .contains("data-page-hero=\"runtime-target\"")
                 .contains("<label for=\"target-job-manager-url\"")
                 .contains("aria-describedby=\"runtime-target-url-note\"")
+                .contains("id=\"target-auth-type\"")
+                .contains("value=\"NONE\"", "value=\"BASIC\"", "value=\"BEARER\"", "value=\"API_KEY\"", "value=\"CUSTOM_HEADERS\"")
+                .contains("id=\"test-runtime-target\" type=\"button\"")
                 .contains("id=\"save-runtime-target\" type=\"submit\"")
                 .doesNotContain("data-collection-panel=\"runtime-target-list\"");
     }
