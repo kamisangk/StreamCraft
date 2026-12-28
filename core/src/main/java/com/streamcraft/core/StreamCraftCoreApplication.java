@@ -29,6 +29,7 @@ import com.streamcraft.core.runtime.PipelineRuntime;
 import com.streamcraft.core.runtime.PipelineRuntimeDependencies;
 import com.streamcraft.core.runtime.PreviewCollectingSinkFactory;
 import com.streamcraft.core.runtime.transform.TransformOperatorFactory;
+import com.streamcraft.core.submission.FlinkSubmissionClient;
 import com.streamcraft.core.submission.PackagedProgramJobGraphFactory;
 import com.streamcraft.core.submission.RemoteSubmissionArgumentsBuilder;
 import com.streamcraft.core.validation.PipelineRuntimeValidator;
@@ -37,10 +38,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import org.apache.flink.client.deployment.StandaloneClusterId;
-import org.apache.flink.client.program.rest.RestClusterClient;
+import org.apache.flink.api.common.JobID;
 import org.apache.flink.configuration.Configuration;
-import org.apache.flink.configuration.RestOptions;
 import org.apache.flink.runtime.jobgraph.JobGraph;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
 import org.apache.flink.streaming.api.graph.StreamGraph;
@@ -148,33 +147,22 @@ public class StreamCraftCoreApplication {
     }
 
     private static void submitToCluster(CoreCommandLineOptions options) throws Exception {
-        URI clusterUri = URI.create(options.clusterBaseUrl());
-        if (!hasText(clusterUri.getHost())) {
-            throw new IllegalArgumentException("Invalid --cluster-base-url host.");
-        }
-
+        FlinkSubmissionClient client = new FlinkSubmissionClient(options.clusterBaseUrl());
         CheckpointRuntimeOptions checkpointOptions = options.checkpointOptions();
         checkpointOptions.validateForRemoteSubmission();
-        Configuration configuration = new Configuration();
-        configuration.addAll(checkpointOptions.toFlinkConfiguration());
-        configuration.set(RestOptions.ADDRESS, clusterUri.getHost());
-        configuration.set(RestOptions.PORT, clusterUri.getPort() > 0 ? clusterUri.getPort() : 8081);
         int parallelism = options.parallelism() == null || options.parallelism() < 1 ? 1 : options.parallelism();
 
         JobGraph jobGraph = JOB_GRAPH_FACTORY.create(
                 resolveProgramJar(options),
                 StreamCraftCoreApplication.class.getName(),
                 REMOTE_SUBMISSION_ARGUMENTS_BUILDER.build(options),
-                configuration,
+                checkpointOptions.toFlinkConfiguration(),
                 parallelism,
                 options.jobId());
 
-        try (RestClusterClient<StandaloneClusterId> clusterClient =
-                     new RestClusterClient<>(configuration, StandaloneClusterId.getInstance())) {
-            org.apache.flink.api.common.JobID jobId = clusterClient.submitJob(jobGraph).get();
-            System.out.println("STREAMCRAFT_JOB_ID=" + jobId);
-            System.out.flush();
-        }
+        JobID jobId = client.submit(jobGraph);
+        System.out.println("STREAMCRAFT_JOB_ID=" + jobId);
+        System.out.flush();
     }
 
     private static List<String> resolveShipJars(CoreCommandLineOptions options) {
