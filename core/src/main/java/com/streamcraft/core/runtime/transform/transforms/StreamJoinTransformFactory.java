@@ -200,20 +200,22 @@ public class StreamJoinTransformFactory implements TransformFactory {
 
             reserveRecord(joinKey);
             BufferedJoinRecord currentRight = BufferedJoinRecord.right(right, referenceTime, expiry);
-            boolean markMatches = false;
+            // ListState replaces the whole list, so keep the prefix even if the first match comes late.
+            List<BufferedJoinRecord> updated = config.joinType() == JoinType.LEFT ? new ArrayList<>() : null;
+            boolean changed = false;
             for (BufferedJoinRecord leftRecord : leftState.get()) {
                 if (matches(leftRecord, currentRight)) {
                     out.collect(join(leftRecord.entity(), right));
-                    markMatches |= config.joinType() == JoinType.LEFT && !leftRecord.matched();
+                    if (updated != null && !leftRecord.matched()) {
+                        leftRecord = leftRecord.withMatched(true);
+                        changed = true;
+                    }
+                }
+                if (updated != null) {
+                    updated.add(leftRecord);
                 }
             }
-            if (markMatches) {
-                // Only LEFT joins need a persisted match flag, and only on the first match.
-                List<BufferedJoinRecord> updated = new ArrayList<>();
-                for (BufferedJoinRecord record : leftState.get()) {
-                    updated.add(!record.matched() && matches(record, currentRight)
-                            ? record.withMatched(true) : record);
-                }
+            if (changed) {
                 leftState.update(updated);
             }
             append(rightState, rightExpiry, currentRight, context.timerService());
