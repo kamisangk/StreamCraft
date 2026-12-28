@@ -98,7 +98,7 @@ class RuntimeTargetTemplateContractTest {
                 .contains("'/api/runtime-target/standalone/test'", "'/api/runtime-target/standalone'")
                 .contains("method: testOnly ? 'POST' : 'PUT'")
                 .contains("[csrfHeader]: csrfToken")
-                .contains("body: JSON.stringify(standalonePayload())")
+                .contains("body: JSON.stringify(await standalonePayload())")
                 .doesNotContain("method: 'DELETE'")
                 .doesNotContain("setInterval(loadRuntimeTargets")
                 .doesNotContain("/api/runtime-target/yarn-application")
@@ -121,6 +121,21 @@ class RuntimeTargetTemplateContractTest {
                 .contains("id=\"test-runtime-target\" type=\"button\"")
                 .contains("id=\"save-runtime-target\" type=\"submit\"")
                 .doesNotContain("data-collection-panel=\"runtime-target-list\"");
+    }
+
+    @Test
+    void runtimeTargetPageConfiguresOAuthAndTlsWithoutDisplayingStoredSecrets() throws Exception {
+        String template = loadTemplate();
+
+        assertThat(template)
+                .contains("value=\"OAUTH2\"", "id=\"target-token-url\"", "id=\"target-client-id\"", "id=\"target-scope\"")
+                .contains("id=\"target-client-secret\" class=\"rt-input\" type=\"password\"")
+                .contains("id=\"target-custom-ca\" type=\"checkbox\"", "id=\"target-mtls\" type=\"checkbox\"")
+                .contains("id=\"target-trust-store\" class=\"rt-input\" type=\"file\"")
+                .contains("id=\"target-key-store\" class=\"rt-input\" type=\"file\"")
+                .contains("id=\"target-trust-store-password\" class=\"rt-input\" type=\"password\"")
+                .contains("id=\"target-key-store-password\" class=\"rt-input\" type=\"password\"")
+                .doesNotContain("saved.clientSecret", "saved.trustStore", "saved.keyStore");
     }
 
     @Test

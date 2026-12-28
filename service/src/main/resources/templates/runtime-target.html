@@ -104,6 +104,7 @@
                             <option value="NONE" th:text="#{runtimeTarget.form.none}">无认证</option>
                             <option value="BASIC" th:text="#{runtimeTarget.form.basic}">Basic 认证</option>
                             <option value="BEARER" th:text="#{runtimeTarget.form.bearer}">Bearer 令牌</option>
+                            <option value="OAUTH2" th:text="#{runtimeTarget.form.oauth2}">OAuth 2.0 客户端凭据</option>
                             <option value="API_KEY">API Key</option>
                             <option value="CUSTOM_HEADERS" th:text="#{runtimeTarget.form.customHeaders}">自定义请求头</option>
                         </select>
@@ -131,6 +132,37 @@
                         </span>
                     </label>
                 </fieldset>
+                <fieldset id="target-oauth2" class="rt-field" hidden disabled>
+                    <p class="rt-note" th:text="#{runtimeTarget.form.oauthHint}">StreamCraft 使用客户端凭据自动获取和刷新令牌。JobManager 和令牌地址均需使用 HTTPS，回环地址可使用 HTTP。</p>
+                    <div class="rt-pair">
+                        <label class="rt-field">
+                            <span class="rt-label" th:text="#{runtimeTarget.form.tokenUrl}">令牌地址</span>
+                            <span class="rt-input-wrap">
+                                <input id="target-token-url" class="rt-input" type="url" placeholder="https://example.com/oauth/token" autocomplete="off" spellcheck="false" required>
+                            </span>
+                        </label>
+                        <label class="rt-field">
+                            <span class="rt-label" th:text="#{runtimeTarget.form.scope}">授权范围（可选）</span>
+                            <span class="rt-input-wrap">
+                                <input id="target-scope" class="rt-input" autocomplete="off" spellcheck="false">
+                            </span>
+                        </label>
+                    </div>
+                    <div class="rt-pair">
+                        <label class="rt-field">
+                            <span class="rt-label" th:text="#{runtimeTarget.form.clientId}">客户端 ID</span>
+                            <span class="rt-input-wrap">
+                                <input id="target-client-id" class="rt-input" autocomplete="off" spellcheck="false" required>
+                            </span>
+                        </label>
+                        <label class="rt-field">
+                            <span class="rt-label" th:text="#{runtimeTarget.form.clientSecret}">客户端密钥</span>
+                            <span class="rt-input-wrap">
+                                <input id="target-client-secret" class="rt-input" type="password" autocomplete="new-password">
+                            </span>
+                        </label>
+                    </div>
+                </fieldset>
                 <div id="target-headers" class="rt-field" hidden>
                     <div id="header-rows" class="rt-field"></div>
                     <button id="add-header" type="button" class="rt-btn rt-btn-secondary" th:text="#{runtimeTarget.form.addHeader}">添加请求头</button>
@@ -152,6 +184,54 @@
                         <button type="button" class="rt-btn rt-btn-secondary remove-header" th:text="#{runtimeTarget.form.removeHeader}">移除</button>
                     </div>
                 </template>
+
+                <p class="rt-note" id="target-tls-hint" th:text="#{runtimeTarget.form.tlsHint}">使用 HTTPS 地址可配置自定义 CA 和双向 TLS。</p>
+                <fieldset id="target-tls" class="rt-field" hidden disabled>
+                    <legend class="rt-label">TLS</legend>
+                    <p class="rt-note" th:text="#{runtimeTarget.form.storeHint}">每个文件最大 1 MiB。更换文件后请重新输入密码，PEM 和 DER 证书无需密码。取消勾选并保存即可移除对应配置。</p>
+                    <label class="rt-toggle rt-label">
+                        <input id="target-custom-ca" type="checkbox" aria-controls="target-trust-store-fields">
+                        <span th:text="#{runtimeTarget.form.customCa}">信任自定义 CA</span>
+                    </label>
+                    <fieldset id="target-trust-store-fields" class="rt-field" hidden disabled>
+                        <div class="rt-pair">
+                            <label class="rt-field">
+                                <span class="rt-label" th:text="#{runtimeTarget.form.trustStore}">CA 证书或信任库（PEM、DER、JKS、PKCS12）</span>
+                                <span class="rt-input-wrap">
+                                    <input id="target-trust-store" class="rt-input" type="file" accept=".pem,.cer,.crt,.der,.jks,.p12,.pfx,.pkcs12" aria-describedby="target-trust-store-note">
+                                </span>
+                            </label>
+                            <label class="rt-field">
+                                <span class="rt-label" th:text="#{runtimeTarget.form.trustStorePassword}">信任库密码</span>
+                                <span class="rt-input-wrap">
+                                    <input id="target-trust-store-password" class="rt-input" type="password" autocomplete="new-password">
+                                </span>
+                            </label>
+                        </div>
+                        <p id="target-trust-store-note" class="rt-note" th:text="#{runtimeTarget.form.savedStore}" hidden>已保存文件。文件和密码均留空即可沿用。</p>
+                    </fieldset>
+                    <label class="rt-toggle rt-label">
+                        <input id="target-mtls" type="checkbox" aria-controls="target-key-store-fields">
+                        <span th:text="#{runtimeTarget.form.mtls}">使用双向 TLS（mTLS）</span>
+                    </label>
+                    <fieldset id="target-key-store-fields" class="rt-field" hidden disabled>
+                        <div class="rt-pair">
+                            <label class="rt-field">
+                                <span class="rt-label" th:text="#{runtimeTarget.form.keyStore}">客户端密钥库（PKCS12、JKS）</span>
+                                <span class="rt-input-wrap">
+                                    <input id="target-key-store" class="rt-input" type="file" accept=".p12,.pfx,.pkcs12,.jks" aria-describedby="target-key-store-note">
+                                </span>
+                            </label>
+                            <label class="rt-field">
+                                <span class="rt-label" th:text="#{runtimeTarget.form.keyStorePassword}">密钥库密码</span>
+                                <span class="rt-input-wrap">
+                                    <input id="target-key-store-password" class="rt-input" type="password" autocomplete="new-password">
+                                </span>
+                            </label>
+                        </div>
+                        <p id="target-key-store-note" class="rt-note" th:text="#{runtimeTarget.form.savedStore}" hidden>已保存文件。文件和密码均留空即可沿用。</p>
+                    </fieldset>
+                </fieldset>
 
                 <div id="message-box" class="rt-message hidden" role="status" aria-live="polite">
                     <i id="message-box-success-icon" data-lucide="check-circle-2" class="hidden sc-icon sc-icon-sm rt-message-icon" data-tone="success" aria-hidden="true"></i>
@@ -575,9 +655,15 @@
 
     .rt-pair {
         display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
         align-items: end;
         gap: 12px;
+    }
+
+    @media (min-width: 768px) {
+        #header-rows > :not(:only-child) {
+            grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
+        }
     }
 
     #add-header {
@@ -588,6 +674,23 @@
         display: flex;
         flex-direction: column;
         gap: 8px;
+    }
+
+    #target-tls {
+        gap: 14px;
+    }
+
+    .rt-toggle {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        cursor: pointer;
+        accent-color: var(--sc-accent);
+    }
+
+    .rt-input[type="file"] {
+        min-width: 0;
+        padding: 9px 12px;
     }
 
     .rt-label {
@@ -910,6 +1013,25 @@
     const password = byId('target-password');
     const token = byId('target-token');
     const headerRows = byId('header-rows');
+    const jobManagerUrl = byId('target-job-manager-url');
+    const tokenUrl = byId('target-token-url');
+    const clientId = byId('target-client-id');
+    const clientSecret = byId('target-client-secret');
+    const scope = byId('target-scope');
+    const tls = byId('target-tls');
+    const trustStore = storeControls('custom-ca', 'trust-store', 'customCa');
+    const keyStore = storeControls('mtls', 'key-store', 'mtls');
+
+    function storeControls(toggleId, storeId, savedKey) {
+        return {
+            savedKey,
+            toggle: byId('target-' + toggleId),
+            fields: byId('target-' + storeId + '-fields'),
+            file: byId('target-' + storeId),
+            password: byId('target-' + storeId + '-password'),
+            note: byId('target-' + storeId + '-note')
+        };
+    }
 
     function setBusy(buttonId) {
         form.inert = Boolean(buttonId);
@@ -923,10 +1045,21 @@
         }
     }
 
+    function validateOAuthUrl(input) {
+        const value = input.value.trim();
+        const secure = value.toLowerCase().startsWith('https://');
+        const local = /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(value);
+        const invalid = authType.value === 'OAUTH2' && value && !secure && !local;
+        input.setCustomValidity(invalid ? t('runtimeTarget.form.oauthUrl',
+            'Use HTTPS or an HTTP URL on localhost, 127.0.0.1 or [::1].') : '');
+    }
+
     function updateSecretFields() {
         const saved = runtimeTargetState.saved;
         const sameTarget = saved.credentialsConfigured && authType.value === saved.authType
             && fieldValue('target-job-manager-url') === saved.jobManagerUrl;
+        validateOAuthUrl(jobManagerUrl);
+        validateOAuthUrl(tokenUrl);
         const hint = t('runtimeTarget.form.savedSecret', 'Leave blank to keep the saved value');
         function update(input, matches = true) {
             input.required = !(sameTarget && matches);
@@ -934,9 +1067,41 @@
         }
         update(password, username.value.trim() === saved.username);
         update(token);
+        update(clientSecret, tokenUrl.value.trim() === saved.tokenUrl && clientId.value.trim() === saved.clientId
+            && scope.value.trim() === (saved.scope || ''));
         for (const row of headerRows.children) {
             const name = row.querySelector('.header-name').value.trim();
             update(row.querySelector('.header-value'), saved.headerNames?.includes(name) === true);
+        }
+    }
+
+    function updateStore(store) {
+        const saved = runtimeTargetState.saved;
+        const canReuse = saved[store.savedKey] && jobManagerUrl.value.trim() === saved.jobManagerUrl;
+        const file = store.file.files[0];
+        store.fields.hidden = store.fields.disabled = !store.toggle.checked;
+        store.file.required = !canReuse;
+        store.note.hidden = !canReuse || Boolean(file);
+        store.password.placeholder = store.note.hidden ? '' : t('runtimeTarget.form.savedSecret', 'Leave blank to keep the saved value');
+        store.password.required = Boolean(file) && (store === keyStore || /\.(jks|p12|pfx|pkcs12)$/i.test(file.name));
+        const invalidSize = file && (file.size === 0 || file.size > 1024 * 1024);
+        store.file.setCustomValidity(invalidSize ? t('runtimeTarget.form.storeSize',
+            'Select a non-empty file no larger than 1 MiB.') : '');
+    }
+
+    function resetTlsFields() {
+        const saved = runtimeTargetState.saved;
+        const address = jobManagerUrl.value.trim();
+        const https = address.toLowerCase().startsWith('https://');
+        tls.hidden = tls.disabled = !https;
+        byId('target-tls-hint').hidden = https;
+        for (const store of [trustStore, keyStore]) {
+            if (!https || address === saved.jobManagerUrl) {
+                store.toggle.checked = https && Boolean(saved[store.savedKey]);
+            }
+            store.file.value = '';
+            store.password.value = '';
+            updateStore(store);
         }
     }
 
@@ -962,8 +1127,14 @@
         const savedNames = type === saved.authType ? saved.headerNames : [];
         const basic = byId('target-basic');
         const bearer = byId('target-bearer');
+        const oauth = byId('target-oauth2');
         basic.hidden = basic.disabled = type !== 'BASIC';
         bearer.hidden = bearer.disabled = type !== 'BEARER';
+        oauth.hidden = oauth.disabled = type !== 'OAUTH2';
+        tokenUrl.value = oauth.disabled ? '' : saved.tokenUrl || '';
+        clientId.value = oauth.disabled ? '' : saved.clientId || '';
+        scope.value = oauth.disabled ? '' : saved.scope || '';
+        clientSecret.value = '';
         username.value = type === saved.authType ? saved.username || '' : '';
         password.value = '';
         token.value = '';
@@ -981,7 +1152,8 @@
 
     function fillRuntimeTargetForm(target) {
         runtimeTargetState.saved = target;
-        byId('target-job-manager-url').value = target.jobManagerUrl || '';
+        jobManagerUrl.value = target.jobManagerUrl || '';
+        resetTlsFields();
         authType.value = target.authType || 'NONE';
         renderAuthFields();
         renderRuntimeTargetSummary(target);
@@ -1006,13 +1178,37 @@
         }
     }
 
-    function standalonePayload() {
+    function readStore(store) {
+        const file = store.file.files[0];
+        if (!store.toggle.checked || !file) {
+            return '';
+        }
+        return new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result.split(',')[1]);
+            reader.onerror = reader.onabort = reject;
+            reader.readAsDataURL(file);
+        });
+    }
+
+    async function standalonePayload() {
+        const oauth = authType.value === 'OAUTH2';
         return {
             jobManagerUrl: fieldValue('target-job-manager-url'),
             authType: authType.value,
             username: authType.value === 'BASIC' ? username.value.trim() : '',
             password: authType.value === 'BASIC' ? password.value : '',
             token: authType.value === 'BEARER' ? token.value : '',
+            tokenUrl: oauth ? tokenUrl.value.trim() : '',
+            clientId: oauth ? clientId.value.trim() : '',
+            clientSecret: oauth ? clientSecret.value : '',
+            scope: oauth ? scope.value.trim() : '',
+            customCa: trustStore.toggle.checked,
+            trustStore: await readStore(trustStore),
+            trustStorePassword: trustStore.toggle.checked ? trustStore.password.value : '',
+            mtls: keyStore.toggle.checked,
+            keyStore: await readStore(keyStore),
+            keyStorePassword: keyStore.toggle.checked ? keyStore.password.value : '',
             headers: Array.from(headerRows.children, row => ({
                 name: row.querySelector('.header-name').value.trim(),
                 value: row.querySelector('.header-value').value
@@ -1033,7 +1229,7 @@
             const response = await fetch(url, {
                 method: testOnly ? 'POST' : 'PUT',
                 headers: { 'Content-Type': 'application/json', [csrfHeader]: csrfToken },
-                body: JSON.stringify(standalonePayload())
+                body: JSON.stringify(await standalonePayload())
             });
             const payload = await response.json();
             if (!response.ok || payload.status !== 'CONNECTED') {
@@ -1052,10 +1248,28 @@
     }
 
     form.addEventListener('input', () => byId('message-box').classList.add('hidden'));
-    byId('target-job-manager-url').addEventListener('input', () => {
+    jobManagerUrl.addEventListener('input', () => {
         form.querySelectorAll('input[type="password"]').forEach(input => input.value = '');
+        resetTlsFields();
         updateSecretFields();
     });
+    for (const input of [tokenUrl, clientId, scope]) {
+        input.addEventListener('input', () => {
+            clientSecret.value = '';
+            updateSecretFields();
+        });
+    }
+    for (const store of [trustStore, keyStore]) {
+        store.toggle.addEventListener('change', () => {
+            store.file.value = '';
+            store.password.value = '';
+            updateStore(store);
+        });
+        store.file.addEventListener('change', () => {
+            store.password.value = '';
+            updateStore(store);
+        });
+    }
     username.addEventListener('input', () => {
         password.value = '';
         updateSecretFields();

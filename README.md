@@ -83,9 +83,13 @@ Then open <http://localhost:8080>.
 
 ### Connect a Flink cluster
 
-Open **Runtime target** and enter the JobManager REST address, such as `http://localhost:8081` or `https://gateway.example.org/flink`. Include the reverse proxy prefix. HTTP and HTTPS default to ports 80 and 443. HTTPS uses the JVM trust store and verifies the hostname in both Service and Core.
+Open **Runtime target** and enter the JobManager REST address, such as `http://localhost:8081` or `https://gateway.example.org/flink`. Include the reverse proxy prefix. HTTP and HTTPS default to ports 80 and 443. **Test connection** checks `/overview`. Once saved, the connection settings apply to health checks, submission, monitoring, and cancellation.
 
-Select no authentication, Basic, Bearer, API key (one named header), or up to 16 custom headers. **Test connection** checks `/overview` without saving. **Save** validates the connection and applies the headers to health checks, submission, monitoring, and cancellation. Leave a secret blank to reuse it for the same endpoint, authentication type, and matching username or header name. To remove credentials, select no authentication and save.
+- **Authentication** supports no authentication, Basic, Bearer, API key (one named header), up to 16 custom headers, or OAuth 2.0 client credentials. Leave a secret blank to reuse it for the same endpoint, authentication type, and matching username or header name.
+- **OAuth 2.0** requires a token URL, client ID, and secret. Scope is optional. Service uses `client_secret_basic` to obtain tokens, caches them in memory, and refreshes them before expiry. Both endpoints require HTTPS, with HTTP allowed on `localhost`, `127.0.0.1`, and `[::1]`. Re-enter the secret after changing the cluster URL, token URL, client ID, or scope.
+- **HTTPS** uses the JVM trust store by default. For a custom CA, upload PEM or DER certificates or a JKS or PKCS12 trust store. For mutual TLS (mTLS), upload a JKS or PKCS12 key store containing the client certificate and private key. Use the same password for the store and key. Each file can be up to 1 MiB. Service and Core verify the hostname. Same-origin token endpoints share the cluster TLS settings. Cross-origin token endpoints use only the JVM trust store.
+
+Leave the file and password blank to reuse them for the same cluster URL. Re-enter the password when replacing a file. To clear request credentials, select no authentication and save. Clear the custom CA and mTLS settings individually by unchecking their options and saving.
 
 Service encrypts credentials with AES-256-GCM. Set `STREAMCRAFT_FLINK_CREDENTIAL_KEY` to a Base64-encoded 32-byte key, or persist the automatically generated `~/.streamcraft/flink-credentials.key` under the Service account. Keep the same key across restarts and instances sharing a database. If the key is lost, re-enter the credentials.
 

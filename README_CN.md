@@ -83,9 +83,13 @@ bin/start-service.sh
 
 ### 接入 Flink 集群
 
-在「运行目标」中填写 JobManager REST 地址，例如 `http://localhost:8081` 或 `https://gateway.example.org/flink`。使用反向代理时请带上路径前缀。HTTP 和 HTTPS 的默认端口分别为 80 和 443。Service 和 Core 都使用 JVM 信任库并校验 HTTPS 主机名。
+在「运行目标」中填写 JobManager REST 地址，例如 `http://localhost:8081` 或 `https://gateway.example.org/flink`。使用反向代理时请带上路径前缀。HTTP 和 HTTPS 的默认端口分别为 80 和 443。「测试连接」会验证 `/overview`，成功保存后，健康检查、作业提交、监控和取消都会使用该连接配置。
 
-可选择无认证、Basic、Bearer、API Key（单个指定名称的请求头）或自定义请求头（最多 16 个）。「测试连接」仅检查 `/overview`。「保存」会重新校验，成功后在健康检查、作业提交、监控和取消时使用这些请求头。地址和认证方式相同，且用户名或请求头名称匹配时，凭据留空即可沿用已保存的值。选择无认证并保存可清除凭据。
+- **请求认证**可选无认证、Basic、Bearer、API Key（单个指定名称的请求头）、自定义请求头（最多 16 个）或 OAuth 2.0 客户端凭据。同一地址和认证方式下，用户名或请求头名称匹配时，凭据留空即可沿用已保存的值。
+- **OAuth 2.0** 需要令牌地址、客户端 ID 和密钥，可选填 scope。Service 使用 `client_secret_basic` 获取令牌，在内存中缓存并提前刷新。集群和令牌地址均需使用 HTTPS，回环地址 `localhost`、`127.0.0.1`、`[::1]` 可使用 HTTP。更改集群地址、令牌地址、客户端 ID 或 scope 后需重新填写密钥。
+- **HTTPS** 默认使用 JVM 信任库。自定义 CA 可上传 PEM、DER 证书或 JKS、PKCS12 信任库。启用双向 TLS（mTLS）时，上传含客户端证书和私钥的 JKS 或 PKCS12 密钥库，私钥和库使用相同密码。每个文件最大 1 MiB。Service 和 Core 均校验主机名。与集群同源的令牌地址共用集群 TLS 配置，跨源令牌地址只使用 JVM 信任库。
+
+同一集群地址下，证书文件和密码留空可沿用已保存的值。替换文件时请重新输入对应密码。选择无认证可清除请求凭据，自定义 CA 和 mTLS 可分别取消勾选并保存。
 
 Service 使用 AES-256-GCM 加密保存凭据。可将 `STREAMCRAFT_FLINK_CREDENTIAL_KEY` 设为经 Base64 编码的 32 字节密钥，或持久化 Service 运行账号首次保存凭据时自动生成的 `~/.streamcraft/flink-credentials.key`。重启或多个实例共用数据库时需使用同一密钥。密钥丢失后需重新填写凭据。
 
