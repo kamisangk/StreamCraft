@@ -53,7 +53,7 @@ Source → Transform → Sink 数据处理在 Flink 集群中执行，直接读�
 ### 环境要求
 
 - Java 17
-- Maven 3.6+
+- Maven 3.8+
 - （可选）Apache Flink Standalone 集群，用于提交运行作业
 
 ### 构建
@@ -67,9 +67,11 @@ mvn clean package -DskipTests
 预期产物：
 
 ```text
-streamcraft-dist/target/streamcraft-0.2.0-bin.tar.gz
-streamcraft-dist/target/streamcraft-0.2.0-bin.zip
+streamcraft-dist/target/streamcraft-<version>-bin.tar.gz
+streamcraft-dist/target/streamcraft-<version>-bin.zip
 ```
+
+本地构建和 GitHub Actions 都由 Maven 根据 Git 生成 `<version>`。例如，标签 `v0.3.2` 对应 `0.3.2`，后续提交追加沿第一父提交路径计算的提交数和短哈希，如 `0.3.2-42-g81e50b5`。请拉取完整的提交历史和标签，确保本地与 CI 版本一致。
 
 ### 启动
 

@@ -1,4 +1,5 @@
 # Build outputs
+.git-versioned-pom.xml
 cluster/target/
 controller/target/
 core/target/

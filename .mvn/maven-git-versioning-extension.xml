@@ -1,0 +1,12 @@
+<configuration>
+    <describeTagPattern>v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?</describeTagPattern>
+    <refs considerTagsOnBranches="true">
+        <ref type="tag">
+            <pattern>v([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?)</pattern>
+            <version>${ref.1}</version>
+        </ref>
+    </refs>
+    <rev>
+        <version>${describe.tag.version}-${describe.distance}-g${commit.short}</version>
+    </rev>
+</configuration>

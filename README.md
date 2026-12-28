@@ -53,7 +53,7 @@ Source → Transform → Sink processing runs in the Flink cluster and connects 
 ### Requirements
 
 - Java 17
-- Maven 3.6+
+- Maven 3.8+
 - (Optional) An Apache Flink standalone cluster for running jobs
 
 ### Build
@@ -67,9 +67,11 @@ mvn clean package -DskipTests
 Expected artifacts:
 
 ```text
-streamcraft-dist/target/streamcraft-0.2.0-bin.tar.gz
-streamcraft-dist/target/streamcraft-0.2.0-bin.zip
+streamcraft-dist/target/streamcraft-<version>-bin.tar.gz
+streamcraft-dist/target/streamcraft-<version>-bin.zip
 ```
+
+Maven derives `<version>` from Git for local builds and GitHub Actions. A commit tagged `v0.3.2` builds as `0.3.2`. Later commits include the first-parent distance and short commit hash, for example `0.3.2-42-g81e50b5`. Fetch the full history and tags for consistent versions.
 
 ### Start
 
