@@ -271,7 +271,7 @@ class PipelineExecutionServiceExactlyOnceTest {
         FlinkMetricsClient metrics = mock(FlinkMetricsClient.class);
         var cancelled = new FlinkMetricsClient.JobDetails("http://flink/jobs/job-old", "job-old",
                 PipelineRunStatus.STOPPED, 0, mapper.createArrayNode());
-        when(metrics.getJobDetails(runtimeTarget.getJobManagerUrl(), "job-old")).thenReturn(cancelled);
+        when(metrics.getJobDetails(runtimeTarget, "job-old")).thenReturn(cancelled);
         PipelineRuntimeStateSupport support = new PipelineRuntimeStateSupport(null, null, metrics);
         assertEquals(PipelineRunStatus.STOPPED, support.resolveRuntimeStatus(pipeline, runtimeTarget));
     }

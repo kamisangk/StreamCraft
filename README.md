@@ -81,6 +81,14 @@ bin/start-service.sh
 
 Then open <http://localhost:8080>.
 
+### Connect a Flink cluster
+
+Open **Runtime target** and enter the JobManager REST address, such as `http://localhost:8081` or `https://gateway.example.org/flink`. Include the reverse proxy prefix. HTTP and HTTPS default to ports 80 and 443. HTTPS uses the JVM trust store and verifies the hostname in both Service and Core.
+
+Select no authentication, Basic, Bearer, API key (one named header), or up to 16 custom headers. **Test connection** checks `/overview` without saving. **Save** validates the connection and applies the headers to health checks, submission, monitoring, and cancellation. Leave a secret blank to reuse it for the same endpoint, authentication type, and matching username or header name. To remove credentials, select no authentication and save.
+
+Service encrypts credentials with AES-256-GCM. Set `STREAMCRAFT_FLINK_CREDENTIAL_KEY` to a Base64-encoded 32-byte key, or persist the automatically generated `~/.streamcraft/flink-credentials.key` under the Service account. Keep the same key across restarts and instances sharing a database. If the key is lost, re-enter the credentials.
+
 ### Run Tests
 
 ```bash
@@ -276,6 +284,7 @@ streamcraft-<version>-bin/
 | `GET` | `/api/pipelines/monitor` | Read global task monitor data |
 | `GET` | `/api/overview` | Read overview statistics |
 | `GET` | `/api/runtime-target` | Read the Flink target |
+| `POST` | `/api/runtime-target/standalone/test` | Test the Flink connection without saving |
 | `PUT` | `/api/runtime-target/standalone` | Save the Flink target |
 | `POST` | `/api/settings/password` | Change the admin password |
 

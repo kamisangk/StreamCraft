@@ -2,12 +2,14 @@ package com.streamcraft.service.flink.client;
 
 import com.streamcraft.service.flink.FlinkParallelismResolver;
 import com.streamcraft.service.pipeline.client.SubmitFlinkJobResponse;
+import com.streamcraft.service.runtime.service.FlinkCredentialStore;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
@@ -19,12 +21,22 @@ public class LocalCoreProcessClient implements CoreSubmissionClient {
 
     private final String javaCommand;
     private final ProcessRunner processRunner;
+    private final FlinkTargetHeaders headers;
 
     public LocalCoreProcessClient() {
-        this(resolveJavaCommand(), new DefaultProcessRunner());
+        this(url -> Map.of());
+    }
+
+    public LocalCoreProcessClient(FlinkTargetHeaders headers) {
+        this(resolveJavaCommand(), new DefaultProcessRunner(), headers);
     }
 
     LocalCoreProcessClient(String javaCommand, ProcessRunner processRunner) {
+        this(javaCommand, processRunner, url -> Map.of());
+    }
+
+    LocalCoreProcessClient(String javaCommand, ProcessRunner processRunner, FlinkTargetHeaders headers) {
+        this.headers = headers;
         this.javaCommand = javaCommand;
         this.processRunner = processRunner;
     }
@@ -79,10 +91,11 @@ public class LocalCoreProcessClient implements CoreSubmissionClient {
         addCheckpointOption(command, "--restart-delay-ms", request.restartDelayMs());
 
         try {
-            ProcessExecutionResult result = processRunner.execute(command);
+            Map<String, String> credentials = headers.forCluster(request.clusterBaseUrl());
+            ProcessExecutionResult result = processRunner.execute(command, credentials);
             if (result.exitCode() != 0) {
                 throw new IllegalStateException("Core submission process exited with code "
-                        + result.exitCode() + ". Output: " + result.output());
+                        + result.exitCode() + (credentials.isEmpty() ? ". Output: " + result.output() : "."));
             }
 
             String jobId = extractJobId(result.output());
@@ -126,6 +139,12 @@ public class LocalCoreProcessClient implements CoreSubmissionClient {
     interface ProcessRunner {
         ProcessExecutionResult execute(List<String> command) throws IOException, InterruptedException;
 
+        default ProcessExecutionResult execute(List<String> command, Map<String, String> headers)
+                throws IOException, InterruptedException {
+            if (!headers.isEmpty()) throw new IllegalStateException("Process runner cannot pass Flink headers.");
+            return execute(command);
+        }
+
         default ProcessExecutionResult execute(List<String> command, long timeoutSeconds)
                 throws IOException, InterruptedException {
             return execute(command);
@@ -144,9 +163,23 @@ public class LocalCoreProcessClient implements CoreSubmissionClient {
 
         @Override
         public ProcessExecutionResult execute(List<String> command, long timeoutSeconds) throws IOException, InterruptedException {
-            Process process = new ProcessBuilder(command)
-                    .redirectErrorStream(true)
-                    .start();
+            return execute(command, timeoutSeconds, Map.of());
+        }
+
+        @Override
+        public ProcessExecutionResult execute(List<String> command, Map<String, String> headers)
+                throws IOException, InterruptedException {
+            return execute(command, PROCESS_TIMEOUT_SECONDS, headers);
+        }
+
+        private ProcessExecutionResult execute(List<String> command, long timeoutSeconds, Map<String, String> headers)
+                throws IOException, InterruptedException {
+            ProcessBuilder builder = new ProcessBuilder(command).redirectErrorStream(true);
+            Map<String, String> environment = builder.environment();
+            environment.remove("STREAMCRAFT_FLINK_CREDENTIAL_KEY");
+            environment.remove("FLINK_REST_CLIENT_HEADERS");
+            if (!headers.isEmpty()) environment.put("FLINK_REST_CLIENT_HEADERS", FlinkCredentialStore.encode(headers));
+            Process process = builder.start();
             FutureTask<String> output = new FutureTask<>(() -> drainProcessOutput(process.getInputStream()));
             Thread reader = new Thread(output, "streamcraft-core-output-reader");
             reader.setDaemon(true);

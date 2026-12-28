@@ -11,8 +11,14 @@ import org.springframework.web.util.UriComponentsBuilder;
 public class FlinkJobControlClient {
 
     private final RestTemplate restTemplate;
+    private final FlinkTargetHeaders headers;
 
     public FlinkJobControlClient(RestTemplate restTemplate) {
+        this(restTemplate, url -> Map.of());
+    }
+
+    public FlinkJobControlClient(RestTemplate restTemplate, FlinkTargetHeaders headers) {
+        this.headers = headers;
         this.restTemplate = restTemplate;
     }
 
@@ -26,7 +32,7 @@ public class FlinkJobControlClient {
         restTemplate.exchange(
                 cancelUri,
                 HttpMethod.PATCH,
-                new HttpEntity<>(Map.of()),
+                new HttpEntity<>(Map.of(), headers.httpHeaders(clusterBaseUrl)),
                 Void.class);
 
         return new StopFlinkJobResponse(jobId, null, "Flink cancel request accepted.");

@@ -81,6 +81,14 @@ bin/start-service.sh
 
 启动后访问 <http://localhost:8080>。
 
+### 接入 Flink 集群
+
+在「运行目标」中填写 JobManager REST 地址，例如 `http://localhost:8081` 或 `https://gateway.example.org/flink`。使用反向代理时请带上路径前缀。HTTP 和 HTTPS 的默认端口分别为 80 和 443。Service 和 Core 都使用 JVM 信任库并校验 HTTPS 主机名。
+
+可选择无认证、Basic、Bearer、API Key（单个指定名称的请求头）或自定义请求头（最多 16 个）。「测试连接」仅检查 `/overview`。「保存」会重新校验，成功后在健康检查、作业提交、监控和取消时使用这些请求头。地址和认证方式相同，且用户名或请求头名称匹配时，凭据留空即可沿用已保存的值。选择无认证并保存可清除凭据。
+
+Service 使用 AES-256-GCM 加密保存凭据。可将 `STREAMCRAFT_FLINK_CREDENTIAL_KEY` 设为经 Base64 编码的 32 字节密钥，或持久化 Service 运行账号首次保存凭据时自动生成的 `~/.streamcraft/flink-credentials.key`。重启或多个实例共用数据库时需使用同一密钥。密钥丢失后需重新填写凭据。
+
 ### 运行测试
 
 ```bash
@@ -269,6 +277,7 @@ streamcraft-<version>-bin/
 | `GET` | `/api/pipelines/monitor` | 全局任务监控数据 |
 | `GET` | `/api/overview` | 概览统计 |
 | `GET` | `/api/runtime-target` | 查询 Flink 目标 |
+| `POST` | `/api/runtime-target/standalone/test` | 测试 Flink 连接，仅校验当前输入 |
 | `PUT` | `/api/runtime-target/standalone` | 保存 Flink 目标 |
 | `POST` | `/api/settings/password` | 修改管理员密码 |
 

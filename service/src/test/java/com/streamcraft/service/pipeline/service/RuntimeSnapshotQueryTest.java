@@ -16,15 +16,20 @@ import com.streamcraft.service.pipeline.monitor.service.GlobalTaskMonitorService
 import com.streamcraft.service.pipeline.persistence.PipelineRepository;
 import com.streamcraft.service.runtime.model.FlinkRuntimeTarget;
 import com.streamcraft.service.runtime.service.FlinkRuntimeTargetService;
+import java.net.URI;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestTemplate;
 
 class RuntimeSnapshotQueryTest {
+    private static final URI JOB = URI.create("http://flink/jobs/job");
     private final FlinkRuntimeTargetService targets = mock(FlinkRuntimeTargetService.class);
     private final PipelineRepository repository = mock(PipelineRepository.class);
     private final ObjectMapper mapper = new ObjectMapper();
@@ -49,15 +54,15 @@ class RuntimeSnapshotQueryTest {
     @Test
     void statusAndMetricsUseOneJobResponsePerRefresh() {
         RestTemplate rest = mock(RestTemplate.class);
-        when(rest.getForObject("http://flink/jobs/job", String.class))
-                .thenReturn("{\"state\":\"RUNNING\",\"start-time\":1234,\"vertices\":[]}",
-                        "{\"state\":\"FINISHED\"}");
+        when(rest.exchange(JOB, HttpMethod.GET, HttpEntity.EMPTY, String.class))
+                .thenReturn(ResponseEntity.ok("{\"state\":\"RUNNING\",\"start-time\":1234,\"vertices\":[]}"))
+                .thenReturn(ResponseEntity.ok("{\"state\":\"FINISHED\"}"));
         var support = support(rest);
         var stored = runningPipeline();
         var target = target();
 
         var running = support.buildRuntimeSnapshot(stored, target);
-        verify(rest).getForObject("http://flink/jobs/job", String.class);
+        verify(rest).exchange(JOB, HttpMethod.GET, HttpEntity.EMPTY, String.class);
         assertThat(running.metrics().getStatus()).isEqualTo(PipelineRunStatus.RUNNING);
         assertThat(running.metrics().getStartTime().toEpochMilli()).isEqualTo(1234);
 
@@ -65,13 +70,13 @@ class RuntimeSnapshotQueryTest {
         assertThat(finished.pipeline().getLastRunStatus()).isEqualTo(PipelineRunStatus.STOPPED);
         assertThat(finished.metrics()).isNull();
         assertThat(stored.getLastRunStatus()).isEqualTo(PipelineRunStatus.RUNNING);
-        verify(rest, times(2)).getForObject("http://flink/jobs/job", String.class);
+        verify(rest, times(2)).exchange(JOB, HttpMethod.GET, HttpEntity.EMPTY, String.class);
     }
 
     @Test
     void failedLookupPreservesStoredStateAndDoesNotRetryForMetrics() {
         RestTemplate rest = mock(RestTemplate.class);
-        when(rest.getForObject("http://flink/jobs/job", String.class))
+        when(rest.exchange(JOB, HttpMethod.GET, HttpEntity.EMPTY, String.class))
                 .thenThrow(new ResourceAccessException("offline"))
                 .thenThrow(new HttpClientErrorException(HttpStatus.NOT_FOUND));
         var support = support(rest);
@@ -79,12 +84,12 @@ class RuntimeSnapshotQueryTest {
         assertThat(offline.pipeline().getLastRunStatus()).isEqualTo(PipelineRunStatus.RUNNING);
         assertThat(offline.runtimeStatusAvailability()).isEqualTo(RuntimeDataAvailability.UNAVAILABLE);
         assertThat(offline.metricsCollectionStatus()).isEqualTo(RuntimeDataAvailability.UNAVAILABLE);
-        verify(rest).getForObject("http://flink/jobs/job", String.class);
+        verify(rest).exchange(JOB, HttpMethod.GET, HttpEntity.EMPTY, String.class);
 
         var missing = support.buildRuntimeSnapshot(runningPipeline(), target());
         assertThat(missing.runtimeStatusUnavailableReason()).isEqualTo("JOB_NOT_FOUND");
         assertThat(missing.metrics()).isNull();
-        verify(rest, times(2)).getForObject("http://flink/jobs/job", String.class);
+        verify(rest, times(2)).exchange(JOB, HttpMethod.GET, HttpEntity.EMPTY, String.class);
     }
 
     private PipelineRuntimeStateSupport support(RestTemplate rest) {

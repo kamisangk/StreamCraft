@@ -1,11 +1,16 @@
 package com.streamcraft.service.pipeline.client;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.streamcraft.service.pipeline.model.NodeMetrics;
 import com.streamcraft.service.pipeline.model.PipelineMetrics;
 import com.streamcraft.service.pipeline.model.PipelineRunStatus;
 import com.streamcraft.service.pipeline.model.RuntimeDataAvailability;
+import com.streamcraft.service.runtime.model.FlinkAuthType;
+import com.streamcraft.service.runtime.model.FlinkRuntimeTarget;
+import com.streamcraft.service.runtime.service.FlinkCredentialStore;
+import java.net.URI;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -16,8 +21,11 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import org.springframework.web.client.RestTemplate;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.client.RestTemplate;
 import org.springframework.web.util.UriComponentsBuilder;
 
 public class FlinkMetricsClient {
@@ -26,26 +34,63 @@ public class FlinkMetricsClient {
     private static final Pattern COUNTER = Pattern.compile("(?:^|\\.)streamcraft\\.node\\.(.+)\\.(input|output)_records$");
 
     private final RestTemplate restTemplate;
+    private final FlinkCredentialStore credentials;
     private final ObjectMapper objectMapper;
 
     public FlinkMetricsClient(RestTemplate restTemplate) {
+        this(restTemplate, null);
+    }
+
+    public FlinkMetricsClient(RestTemplate restTemplate, FlinkCredentialStore credentials) {
+        this.credentials = credentials;
         this.restTemplate = restTemplate;
         this.objectMapper = new ObjectMapper();
     }
 
-    public record JobDetails(String jobUrl, String jobId, PipelineRunStatus status, long startTime, JsonNode vertices) {
+    public record JobDetails(String jobUrl, String jobId, PipelineRunStatus status, long startTime, JsonNode vertices,
+            @JsonIgnore FlinkRuntimeTarget target) {
+        public JobDetails {
+            if (target != null && !jobUrl.equals(FlinkMetricsClient.jobUrl(target.getJobManagerUrl(), jobId))) {
+                throw new IllegalArgumentException("Job URL does not match the Flink target.");
+            }
+        }
+
+        public JobDetails(String jobUrl, String jobId, PipelineRunStatus status, long startTime, JsonNode vertices) {
+            this(jobUrl, jobId, status, startTime, vertices, null);
+        }
+    }
+
+    private HttpEntity<Void> request(FlinkRuntimeTarget target) {
+        HttpHeaders headers = new HttpHeaders();
+        if (target != null && target.getAuthType() != FlinkAuthType.NONE) {
+            headers.setAll(credentials.decrypt(target));
+        }
+        return new HttpEntity<>(headers);
     }
 
     public JobDetails getJobDetails(String flinkRestUrl, String jobId) {
-        String jobUrl = flinkRestUrl + "/jobs/" + jobId;
+        return getJobDetails(flinkRestUrl, jobId, null);
+    }
+
+    public JobDetails getJobDetails(FlinkRuntimeTarget target, String jobId) {
+        return getJobDetails(target.getJobManagerUrl(), jobId, target);
+    }
+
+    private static String jobUrl(String flinkRestUrl, String jobId) {
+        String baseUrl = flinkRestUrl.endsWith("/") ? flinkRestUrl.substring(0, flinkRestUrl.length() - 1) : flinkRestUrl;
+        return baseUrl + "/jobs/" + jobId;
+    }
+
+    private JobDetails getJobDetails(String flinkRestUrl, String jobId, FlinkRuntimeTarget target) {
+        String jobUrl = jobUrl(flinkRestUrl, jobId);
         try {
-            JsonNode job = objectMapper.readTree(restTemplate.getForObject(jobUrl, String.class));
+            JsonNode job = get(URI.create(jobUrl), request(target));
             return new JobDetails(jobUrl, jobId, mapFlinkStateToRunStatus(job.path("state").asText()),
-                    job.path("start-time").asLong(), job.path("vertices"));
+                    job.path("start-time").asLong(), job.path("vertices"), target);
         } catch (HttpClientErrorException exception) {
             throw exception;
         } catch (Exception exception) {
-            throw new RuntimeException("Failed to fetch Flink job status: " + exception.getMessage(), exception);
+            throw new RuntimeException("Failed to fetch Flink job status.");
         }
     }
 
@@ -72,9 +117,10 @@ public class FlinkMetricsClient {
             for (String nodeId : nodeIds) {
                 counters.put(nodeId, new NodeCounters());
             }
+            HttpEntity<Void> request = request(job.target());
             String verticesUrl = job.jobUrl() + "/vertices/";
             for (JsonNode vertex : job.vertices()) {
-                readVertex(verticesUrl + vertex.path("id").asText() + "/metrics", vertex.path("name").asText(), counters);
+                readVertex(verticesUrl + vertex.path("id").asText() + "/metrics", vertex.path("name").asText(), counters, request);
             }
             List<NodeMetrics> nodeMetricsList = new ArrayList<>();
             for (String nodeId : nodeIds) {
@@ -118,7 +164,11 @@ public class FlinkMetricsClient {
         return metrics;
     }
 
-    private void readVertex(String url, String name, Map<String, NodeCounters> counters) {
+    private JsonNode get(URI uri, HttpEntity<Void> request) throws java.io.IOException {
+        return objectMapper.readTree(restTemplate.exchange(uri, HttpMethod.GET, request, String.class).getBody());
+    }
+
+    private void readVertex(String url, String name, Map<String, NodeCounters> counters, HttpEntity<Void> request) {
         // Collector names carry port suffixes. Only the metric ID gives the exact node ID.
         Set<NodeCounters> owners = new HashSet<>();
         Matcher collector = COLLECTOR.matcher(name);
@@ -141,7 +191,7 @@ public class FlinkMetricsClient {
         Set<String> requested = new LinkedHashSet<>();
         Map<String, JsonNode> values = new HashMap<>();
         try {
-            for (JsonNode metric : objectMapper.readTree(restTemplate.getForObject(url, String.class))) {
+            for (JsonNode metric : get(URI.create(url), request)) {
                 String id = metric.path("id").asText();
                 Matcher counter = COUNTER.matcher(id);
                 if (!counter.find()) {
@@ -159,7 +209,7 @@ public class FlinkMetricsClient {
             }
             var uri = UriComponentsBuilder.fromHttpUrl(url)
                     .queryParam("get", String.join(",", requested)).build().encode().toUri();
-            for (JsonNode metric : objectMapper.readTree(restTemplate.getForObject(uri, String.class))) {
+            for (JsonNode metric : get(uri, request)) {
                 values.put(metric.path("id").asText(), metric.path("value"));
             }
         } catch (Exception exception) {

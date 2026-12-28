@@ -115,7 +115,7 @@ public class PipelineRuntimeStateSupport {
             return new JobLookup(PipelineRuntimeStatusResolution.notRequested(stored), null);
         }
         try {
-            JobDetails job = flinkMetricsClient.getJobDetails(runtimeTarget.getJobManagerUrl(), pipeline.getLastJobId());
+            JobDetails job = flinkMetricsClient.getJobDetails(runtimeTarget, pipeline.getLastJobId());
             if (job == null || job.status() == null) {
                 return new JobLookup(PipelineRuntimeStatusResolution.storedFallback(
                         stored, RuntimeDataAvailability.NO_DATA, "JOB_STATUS_EMPTY"), null);
@@ -141,8 +141,7 @@ public class PipelineRuntimeStateSupport {
     }
 
     PipelineMetrics resolveMetrics(Pipeline pipeline, FlinkRuntimeTarget runtimeTarget) {
-        return resolveMetrics(pipeline, flinkMetricsClient.getJobDetails(
-                runtimeTarget.getJobManagerUrl(), pipeline.getLastJobId()));
+        return resolveMetrics(pipeline, flinkMetricsClient.getJobDetails(runtimeTarget, pipeline.getLastJobId()));
     }
 
     private PipelineMetrics resolveMetrics(Pipeline pipeline, JobDetails job) {
