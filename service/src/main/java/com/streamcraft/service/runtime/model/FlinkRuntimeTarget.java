@@ -1,5 +1,6 @@
 package com.streamcraft.service.runtime.model;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -26,6 +27,15 @@ public class FlinkRuntimeTarget {
     private RuntimeTargetStatus status;
 
     private String jobManagerUrl;
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 32)
+    private FlinkAuthType authType = FlinkAuthType.NONE;
+    private String authUsername;
+    @Column(length = 2048)
+    private String headerNames;
+    @JsonIgnore
+    @Column(columnDefinition = "text")
+    private String encryptedHeaders;
     private String statusMessage;
     private String flinkVersion;
     private Integer taskManagerCount;
@@ -77,6 +87,29 @@ public class FlinkRuntimeTarget {
 
     public void setJobManagerUrl(String jobManagerUrl) {
         this.jobManagerUrl = jobManagerUrl;
+    }
+
+    public FlinkAuthType getAuthType() {
+        return authType;
+    }
+
+    public String getAuthUsername() {
+        return authUsername;
+    }
+
+    public String getHeaderNames() {
+        return headerNames;
+    }
+
+    public String getEncryptedHeaders() {
+        return encryptedHeaders;
+    }
+
+    public void setAuthentication(FlinkAuthType type, String username, String names, String encryptedHeaders) {
+        this.authType = type;
+        this.authUsername = username;
+        this.headerNames = names;
+        this.encryptedHeaders = encryptedHeaders;
     }
 
     public String getStatusMessage() {

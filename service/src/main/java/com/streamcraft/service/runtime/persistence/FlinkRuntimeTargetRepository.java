@@ -18,6 +18,7 @@ public interface FlinkRuntimeTargetRepository extends JpaRepository<FlinkRuntime
                 t.availableSlots = :#{#snapshot.availableSlots}, t.lastValidatedAt = :#{#snapshot.lastValidatedAt},
                 t.updatedAt = :#{#snapshot.lastValidatedAt}
             where t.id = :#{#snapshot.id} and t.jobManagerUrl = :#{#snapshot.jobManagerUrl}
+              and coalesce(t.encryptedHeaders, '') = coalesce(:#{#snapshot.encryptedHeaders}, '')
             """)
     int updateValidation(@Param("snapshot") FlinkRuntimeTarget snapshot);
 }

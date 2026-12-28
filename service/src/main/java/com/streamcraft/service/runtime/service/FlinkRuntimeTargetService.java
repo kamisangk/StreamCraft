@@ -1,16 +1,17 @@
 package com.streamcraft.service.runtime.service;
 
+import com.streamcraft.service.config.UiMessageService;
 import com.streamcraft.service.runtime.client.RuntimeTargetValidationGateway;
 import com.streamcraft.service.runtime.client.StandaloneValidationResponse;
+import com.streamcraft.service.runtime.model.FlinkAuthType;
+import com.streamcraft.service.runtime.model.FlinkRuntimeTarget;
 import com.streamcraft.service.runtime.model.RuntimeTargetStatus;
 import com.streamcraft.service.runtime.model.RuntimeTargetType;
-import com.streamcraft.service.runtime.model.FlinkRuntimeTarget;
 import com.streamcraft.service.runtime.persistence.FlinkRuntimeTargetRepository;
 import com.streamcraft.service.runtime.web.SaveStandaloneRuntimeTargetRequest;
-import com.streamcraft.service.config.UiMessageService;
-import java.net.URI;
-import java.net.URISyntaxException;
+import com.streamcraft.shared.flink.FlinkEndpoint;
 import java.time.Instant;
+import java.util.Map;
 import java.util.Optional;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -23,21 +24,25 @@ public class FlinkRuntimeTargetService {
     private final FlinkRuntimeTargetRepository repository;
     private final RuntimeTargetValidationGateway validationGateway;
     private final UiMessageService messages;
+    private final FlinkCredentialStore store;
+    private final FlinkAuthentication authentication;
 
     @Autowired
     public FlinkRuntimeTargetService(
             FlinkRuntimeTargetRepository repository,
             RuntimeTargetValidationGateway validationGateway,
-            UiMessageService messages) {
+            UiMessageService messages, FlinkCredentialStore store) {
         this.repository = repository;
         this.validationGateway = validationGateway;
         this.messages = messages == null ? UiMessageService.englishFallback() : messages;
+        this.store = store == null ? new FlinkCredentialStore("", this.messages) : store;
+        this.authentication = new FlinkAuthentication(this.store, this.messages);
     }
 
     public FlinkRuntimeTargetService(
             FlinkRuntimeTargetRepository repository,
             RuntimeTargetValidationGateway validationGateway) {
-        this(repository, validationGateway, UiMessageService.englishFallback());
+        this(repository, validationGateway, UiMessageService.englishFallback(), null);
     }
 
     public Optional<FlinkRuntimeTarget> findTarget() {
@@ -50,23 +55,45 @@ public class FlinkRuntimeTargetService {
     }
 
     public FlinkRuntimeTarget saveStandalone(SaveStandaloneRuntimeTargetRequest request) {
-        if (!isHttpUrl(request.jobManagerUrl())) {
+        return validate(request, true);
+    }
+
+    public FlinkRuntimeTarget testStandalone(SaveStandaloneRuntimeTargetRequest request) {
+        return validate(request, false);
+    }
+
+    private FlinkRuntimeTarget validate(SaveStandaloneRuntimeTargetRequest request, boolean save) {
+        String url;
+        try {
+            url = FlinkEndpoint.parse(request.jobManagerUrl()).toString();
+        } catch (IllegalArgumentException e) {
             throw new IllegalArgumentException(messages.get("runtimeTarget.error.jobManagerUrl"));
         }
-
-        String url = request.jobManagerUrl().trim();
-        StandaloneValidationResponse validation = validationGateway.validateStandalone(url);
+        if (url.length() > 255) throw new IllegalArgumentException(messages.get("runtimeTarget.error.jobManagerUrl"));
+        FlinkRuntimeTarget previous = findTarget().orElse(null);
+        FlinkRuntimeTarget target = new FlinkRuntimeTarget();
+        target.setId(SINGLETON_ID);
+        target.setType(RuntimeTargetType.FLINK_STANDALONE);
+        target.setJobManagerUrl(url);
+        if (previous != null) target.setCreatedAt(previous.getCreatedAt());
+        Map<String, String> headers = authentication.prepare(target, previous, request);
+        StandaloneValidationResponse validation = check(url, headers);
         if (validation == null || !validation.reachable()) {
             throw new IllegalArgumentException(validation == null
                     ? messages.get("runtimeTarget.error.validationNoResponse")
                     : validation.statusMessage());
         }
-        FlinkRuntimeTarget target = findTarget().orElseGet(FlinkRuntimeTarget::new);
-        target.setId(SINGLETON_ID);
-        target.setType(RuntimeTargetType.FLINK_STANDALONE);
-        target.setJobManagerUrl(url);
         applyValidationSnapshot(target, validation, validation.statusMessage());
+        if (!save) return target;
+        if (!headers.isEmpty()) {
+            target.setAuthentication(target.getAuthType(), target.getAuthUsername(), target.getHeaderNames(),
+                    store.encrypt(target, headers));
+        }
         return repository.save(target);
+    }
+
+    private StandaloneValidationResponse check(String url, Map<String, String> headers) {
+        return headers.isEmpty() ? validationGateway.validateStandalone(url) : validationGateway.validateStandalone(url, headers);
     }
 
     public FlinkRuntimeTarget revalidate() {
@@ -78,17 +105,17 @@ public class FlinkRuntimeTargetService {
         snapshot.setId(target.getId());
         snapshot.setType(target.getType());
         snapshot.setJobManagerUrl(target.getJobManagerUrl());
+        snapshot.setAuthentication(target.getAuthType(), target.getAuthUsername(), target.getHeaderNames(), target.getEncryptedHeaders());
         StandaloneValidationResponse validation = null;
         String statusMessage;
         try {
-            validation = validationGateway.validateStandalone(snapshot.getJobManagerUrl());
+            validation = check(FlinkEndpoint.parse(snapshot.getJobManagerUrl()).toString(),
+                    snapshot.getAuthType() == FlinkAuthType.NONE ? Map.of() : store.decrypt(snapshot));
             statusMessage = validation == null
                     ? messages.get("runtimeTarget.error.validationNoResponse")
                     : validation.statusMessage();
         } catch (RuntimeException ex) {
-            statusMessage = ex.getMessage() == null || ex.getMessage().isBlank()
-                    ? messages.get("runtimeTarget.error.validationFailed")
-                    : ex.getMessage();
+            statusMessage = messages.get("runtimeTarget.error.validationFailed");
         }
         applyValidationSnapshot(snapshot, validation, statusMessage);
         return repository.updateValidation(snapshot) == 1 ? snapshot : requireTarget();
@@ -106,14 +133,4 @@ public class FlinkRuntimeTargetService {
         target.setAvailableSlots(validation == null ? null : validation.availableSlots());
         target.setLastValidatedAt(Instant.now());
     }
-
-    private boolean isHttpUrl(String value) {
-        try {
-            URI uri = new URI(value);
-            return "http".equalsIgnoreCase(uri.getScheme()) || "https".equalsIgnoreCase(uri.getScheme());
-        } catch (URISyntaxException | NullPointerException ex) {
-            return false;
-        }
-    }
-
 }

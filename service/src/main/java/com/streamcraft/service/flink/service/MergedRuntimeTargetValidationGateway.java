@@ -1,72 +1,71 @@
 package com.streamcraft.service.flink.service;
 
-import com.streamcraft.service.runtime.client.RuntimeTargetValidationGateway;
-import com.streamcraft.service.runtime.client.StandaloneValidationResponse;
+import com.streamcraft.service.config.UiMessageService;
 import com.streamcraft.service.flink.client.FlinkOverviewClient;
 import com.streamcraft.service.flink.client.FlinkOverviewResponse;
-import java.net.URI;
-import java.net.URISyntaxException;
+import com.streamcraft.service.runtime.client.RuntimeTargetValidationGateway;
+import com.streamcraft.service.runtime.client.StandaloneValidationResponse;
+import com.streamcraft.shared.flink.FlinkEndpoint;
+import java.util.Map;
+import javax.net.ssl.SSLException;
+import org.springframework.web.client.HttpStatusCodeException;
+import org.springframework.web.client.ResourceAccessException;
 
 public class MergedRuntimeTargetValidationGateway implements RuntimeTargetValidationGateway {
 
     private final FlinkOverviewClient flinkOverviewClient;
+    private final UiMessageService messages;
 
     public MergedRuntimeTargetValidationGateway(FlinkOverviewClient flinkOverviewClient) {
+        this(flinkOverviewClient, UiMessageService.englishFallback());
+    }
+
+    public MergedRuntimeTargetValidationGateway(FlinkOverviewClient flinkOverviewClient, UiMessageService messages) {
         this.flinkOverviewClient = flinkOverviewClient;
+        this.messages = messages;
     }
 
     @Override
     public StandaloneValidationResponse validateStandalone(String jobManagerUrl) {
-        if (!isHttpUrl(jobManagerUrl)) {
-            return new StandaloneValidationResponse(
-                    false,
-                    "UNREACHABLE",
-                    "JobManager URL must start with http:// or https://.",
-                    null,
-                    null,
-                    null,
-                    null);
-        }
+        return validateStandalone(jobManagerUrl, Map.of());
+    }
 
+    @Override
+    public StandaloneValidationResponse validateStandalone(String jobManagerUrl, Map<String, String> headers) {
         try {
-            FlinkOverviewResponse overview = flinkOverviewClient.fetchOverview(jobManagerUrl);
-            if (overview == null || overview.flinkVersion() == null) {
-                return new StandaloneValidationResponse(
-                        false,
-                        "UNREACHABLE",
-                        "The target endpoint is reachable but does not look like a Flink cluster.",
-                        null,
-                        null,
-                        null,
-                        null);
+            String url = FlinkEndpoint.parse(jobManagerUrl).toString();
+            FlinkOverviewResponse overview = flinkOverviewClient.fetchOverview(url, headers);
+            if (overview == null || overview.flinkVersion() == null || overview.flinkVersion().isBlank()) {
+                return failure(messages.get("runtimeTarget.connection.invalidCluster"));
             }
-
             return new StandaloneValidationResponse(
                     true,
                     "CONNECTED",
-                    "Flink Standalone cluster is reachable.",
+                    messages.get("runtimeTarget.connection.connected"),
                     overview.flinkVersion(),
                     overview.taskmanagers(),
                     overview.slotsTotal(),
                     overview.slotsAvailable());
-        } catch (Exception exception) {
-            return new StandaloneValidationResponse(
-                    false,
-                    "UNREACHABLE",
-                    "Failed to connect to Flink JobManager endpoint.",
-                    null,
-                    null,
-                    null,
-                    null);
+        } catch (HttpStatusCodeException e) {
+            return failure(switch (e.getStatusCode().value()) {
+                case 401 -> messages.get("runtimeTarget.connection.unauthorized");
+                case 403 -> messages.get("runtimeTarget.connection.forbidden");
+                default -> messages.get("runtimeTarget.connection.http", e.getStatusCode().value());
+            });
+        } catch (ResourceAccessException e) {
+            for (Throwable cause = e; cause != null; cause = cause.getCause()) {
+                if (cause instanceof SSLException) return failure(messages.get("runtimeTarget.connection.tls"));
+                if (cause instanceof java.net.http.HttpTimeoutException || cause instanceof java.net.SocketTimeoutException) {
+                    return failure(messages.get("runtimeTarget.connection.timeout"));
+                }
+            }
+            return failure(messages.get("runtimeTarget.connection.unreachable"));
+        } catch (RuntimeException e) {
+            return failure(messages.get("runtimeTarget.connection.unreachable"));
         }
     }
 
-    private boolean isHttpUrl(String value) {
-        try {
-            URI uri = new URI(value);
-            return "http".equalsIgnoreCase(uri.getScheme()) || "https".equalsIgnoreCase(uri.getScheme());
-        } catch (URISyntaxException exception) {
-            return false;
-        }
+    private StandaloneValidationResponse failure(String message) {
+        return new StandaloneValidationResponse(false, "UNREACHABLE", message, null, null, null, null);
     }
 }

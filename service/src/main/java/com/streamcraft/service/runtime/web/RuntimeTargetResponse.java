@@ -1,7 +1,9 @@
 package com.streamcraft.service.runtime.web;
 
+import com.streamcraft.service.runtime.model.FlinkAuthType;
 import com.streamcraft.service.runtime.model.FlinkRuntimeTarget;
 import java.time.Instant;
+import java.util.List;
 
 public record RuntimeTargetResponse(
         boolean configured,
@@ -13,7 +15,11 @@ public record RuntimeTargetResponse(
         Integer taskManagerCount,
         Integer totalSlots,
         Integer availableSlots,
-        Instant lastValidatedAt) {
+        Instant lastValidatedAt,
+        FlinkAuthType authType,
+        String username,
+        List<String> headerNames,
+        boolean credentialsConfigured) {
 
     public static RuntimeTargetResponse unconfigured() {
         return new RuntimeTargetResponse(
@@ -26,7 +32,11 @@ public record RuntimeTargetResponse(
                 null,
                 null,
                 null,
-                null);
+                null,
+                FlinkAuthType.NONE,
+                null,
+                List.of(),
+                false);
     }
 
     public static RuntimeTargetResponse from(FlinkRuntimeTarget entity) {
@@ -40,6 +50,10 @@ public record RuntimeTargetResponse(
                 entity.getTaskManagerCount(),
                 entity.getTotalSlots(),
                 entity.getAvailableSlots(),
-                entity.getLastValidatedAt());
+                entity.getLastValidatedAt(),
+                entity.getAuthType(),
+                entity.getAuthUsername(),
+                entity.getHeaderNames() == null ? List.of() : List.of(entity.getHeaderNames().split(",")),
+                entity.getEncryptedHeaders() != null);
     }
 }
