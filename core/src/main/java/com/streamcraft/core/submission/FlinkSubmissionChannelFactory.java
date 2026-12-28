@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
 import java.util.Optional;
+import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLEngine;
 import javax.net.ssl.SSLException;
 import javax.net.ssl.SSLParameters;
@@ -38,15 +39,20 @@ public final class FlinkSubmissionChannelFactory implements OutboundChannelHandl
         if (!configuration.get(SUBMISSION)) {
             return Optional.empty();
         }
-        return Optional.of(new SubmissionHandler(SecurityOptions.isRestSSLEnabled(configuration)));
+        if (!(configuration instanceof FlinkSubmissionClient.SubmissionConfiguration submission)) {
+            throw new IllegalStateException("Missing Flink submission transport configuration.");
+        }
+        return Optional.of(new SubmissionHandler(SecurityOptions.isRestSSLEnabled(configuration), submission.tls));
     }
 
     private static final class SubmissionHandler extends ChannelInboundHandlerAdapter {
         private static final ObjectMapper MAPPER = new ObjectMapper();
         private final boolean https;
+        private final SSLContext tls;
 
-        private SubmissionHandler(boolean https) {
+        private SubmissionHandler(boolean https, SSLContext tls) {
             this.https = https;
+            this.tls = tls;
         }
 
         @Override
@@ -56,10 +62,20 @@ public final class FlinkSubmissionChannelFactory implements OutboundChannelHandl
             }
             try {
                 // SSL_VERIFY_HOSTNAME is ignored by Flink 2.2's REST transport.
-                SSLEngine engine = context.pipeline().get(SslHandler.class).engine();
+                SslHandler original = context.pipeline().get(SslHandler.class);
+                SSLEngine engine = original.engine();
+                if (tls != null) {
+                    engine = tls.createSSLEngine(engine.getPeerHost(), engine.getPeerPort());
+                    engine.setUseClientMode(true);
+                    engine.setEnabledProtocols(original.engine().getEnabledProtocols());
+                    engine.setEnabledCipherSuites(original.engine().getEnabledCipherSuites());
+                }
                 SSLParameters parameters = engine.getSSLParameters();
                 parameters.setEndpointIdentificationAlgorithm("HTTPS");
                 engine.setSSLParameters(parameters);
+                if (tls != null) {
+                    context.pipeline().replace(original, null, new SslHandler(engine));
+                }
             } catch (RuntimeException failure) {
                 // Netty can remove a failed handler and continue with the connection.
                 context.close();

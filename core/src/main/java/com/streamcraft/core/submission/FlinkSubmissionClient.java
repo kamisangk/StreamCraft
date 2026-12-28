@@ -1,9 +1,16 @@
 package com.streamcraft.core.submission;
 
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.streamcraft.shared.flink.FlinkEndpoint;
+import com.streamcraft.shared.flink.FlinkTls;
+import java.io.IOException;
 import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ServiceLoader;
 import java.util.regex.Pattern;
+import javax.net.ssl.SSLContext;
 import org.apache.flink.api.common.JobID;
 import org.apache.flink.client.deployment.StandaloneClusterId;
 import org.apache.flink.client.program.rest.RestClusterClient;
@@ -19,7 +26,8 @@ public final class FlinkSubmissionClient {
     private final Configuration configuration;
 
     public FlinkSubmissionClient(String baseUrl) {
-        configuration = configurationFor(FlinkEndpoint.parse(baseUrl));
+        FlinkTls tls = readTls(System.getenv("STREAMCRAFT_FLINK_TLS_FILE"));
+        configuration = configurationFor(FlinkEndpoint.parse(baseUrl), tls);
         // Flink reads this variable itself and logs malformed lines verbatim.
         String headers = System.getenv("FLINK_REST_CLIENT_HEADERS");
         if (headers != null && !headers.isEmpty()) {
@@ -35,11 +43,26 @@ public final class FlinkSubmissionClient {
         }
     }
 
-    static Configuration configurationFor(URI endpoint) {
+    private static FlinkTls readTls(String file) {
+        if (file == null || file.isBlank()) return FlinkTls.none();
+        try (var reader = Files.newBufferedReader(Path.of(file))) {
+            FlinkTls tls = new ObjectMapper().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                    .readValue(reader, FlinkTls.class);
+            if (tls != null) return tls;
+        } catch (IOException | IllegalArgumentException ignored) {
+            // Jackson errors can contain parts of the source, including credentials.
+        }
+        throw new IllegalArgumentException("Cannot read Flink TLS configuration.");
+    }
+
+    static Configuration configurationFor(URI endpoint, FlinkTls tls) {
         boolean https = endpoint.getScheme().equals("https");
         int defaultPort = https ? 443 : 80;
         int port = endpoint.getPort() == -1 ? defaultPort : endpoint.getPort();
-        Configuration configuration = new Configuration();
+        if (tls.enabled() && !https) {
+            throw new IllegalArgumentException("Flink TLS requires an HTTPS JobManager URL.");
+        }
+        Configuration configuration = new SubmissionConfiguration(tls.enabled() ? tls.sslContext() : null);
         configuration.set(RestOptions.ADDRESS, endpoint.getHost());
         configuration.set(RestOptions.PORT, port);
         configuration.set(RestOptions.PATH, endpoint.getRawPath());
@@ -49,6 +72,23 @@ public final class FlinkSubmissionClient {
         configuration.set(SecurityOptions.SSL_REST_ENABLED, https);
         configuration.set(FlinkSubmissionChannelFactory.SUBMISSION, true);
         return configuration;
+    }
+
+    // RestClient.forUrl clones the configuration for HTTPS. Keep the per-client
+    // context out of the serializable options passed through Flink.
+    static final class SubmissionConfiguration extends Configuration {
+        final transient SSLContext tls;
+
+        SubmissionConfiguration(SSLContext tls) {
+            this.tls = tls;
+        }
+
+        @Override
+        public Configuration clone() {
+            SubmissionConfiguration copy = new SubmissionConfiguration(tls);
+            copy.addAll(this);
+            return copy;
+        }
     }
 
     public JobID submit(JobGraph jobGraph) throws Exception {
