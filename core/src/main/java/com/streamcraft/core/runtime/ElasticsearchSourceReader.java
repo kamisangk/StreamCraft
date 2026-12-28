@@ -2,12 +2,10 @@ package com.streamcraft.core.runtime;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.streamcraft.core.model.DataEntity;
 import com.streamcraft.shared.elasticsearch.ElasticsearchSourceConfig;
 import com.streamcraft.shared.elasticsearch.ElasticsearchSourceConfig.AuthType;
-import com.streamcraft.shared.elasticsearch.ElasticsearchSourceConfig.CursorType;
 import com.streamcraft.shared.elasticsearch.ElasticsearchSourceConfig.ReadMode;
 import com.streamcraft.shared.fields.FieldPathSupport;
 import com.streamcraft.shared.fields.FieldPathSupport.CompiledPath;
@@ -52,6 +50,7 @@ final class ElasticsearchSourceReader implements SourceReader<DataEntity, Elasti
     private final Map<String, Long> nextSplitPollAtMillis = new HashMap<>();
     private final ElasticsearchHttpClient httpClient;
     private final ObjectMapper objectMapper = new ObjectMapper();
+    private final ElasticsearchSearchRequest searchRequest;
     private ElasticsearchSourceSplit split;
     private boolean started;
     private boolean exhausted;
@@ -66,6 +65,7 @@ final class ElasticsearchSourceReader implements SourceReader<DataEntity, Elasti
     ElasticsearchSourceReader(SourceReaderContext context, ElasticsearchSourceConfig config) {
         this.context = context;
         this.config = config;
+        this.searchRequest = new ElasticsearchSearchRequest(config, objectMapper);
         this.cursorPath = FieldPathSupport.compileWithEmptySegments(config.cursorField());
         this.idPath = FieldPathSupport.compileWithEmptySegments(config.idField());
         this.timestampPath = FieldPathSupport.compileWithEmptySegments(config.timestampField());
@@ -190,9 +190,7 @@ final class ElasticsearchSourceReader implements SourceReader<DataEntity, Elasti
     private void loadBatch() throws Exception {
         ElasticsearchSourceSplit current = split;
         SearchPage page = activeScrollId.isBlank()
-                ? search(config.readMode() == ReadMode.FULL
-                        ? effectiveQuery(config.query())
-                        : incrementalQuery(effectiveQuery(config.query()), current.state()))
+                ? search(current)
                 : scroll(activeScrollId);
         if (!page.scrollId().isBlank()) activeScrollId = page.scrollId();
         appendHits(page.hits());
@@ -240,14 +238,9 @@ final class ElasticsearchSourceReader implements SourceReader<DataEntity, Elasti
                 ? InputStatus.MORE_AVAILABLE : InputStatus.NOTHING_AVAILABLE;
     }
 
-    private SearchPage search(JsonNode query) throws Exception {
-        ObjectNode body = objectMapper.createObjectNode();
-        body.put("size", config.scrollSize());
-        body.set("query", query);
-        appendSlice(body);
-        appendSourceFilter(body);
-        appendSort(body);
-        return executeSearch(firstHost() + "/" + config.index() + "/_search?scroll=" + encoded(config.scrollTime()), body);
+    private SearchPage search(ElasticsearchSourceSplit current) throws Exception {
+        String url = firstHost() + "/" + config.index() + "/_search?scroll=" + encoded(config.scrollTime());
+        return executeSearch(url, searchRequest.body(current));
     }
 
     private SearchPage scroll(String scrollId) throws Exception {
@@ -353,91 +346,6 @@ final class ElasticsearchSourceReader implements SourceReader<DataEntity, Elasti
         }
     }
 
-    private JsonNode incrementalQuery(JsonNode baseQuery, IncrementalSourceState state) {
-        if (state.cursorValue() == null) {
-            return baseQuery;
-        }
-        Object cursor = coerceCursor(state.cursorValue(), config.cursorType());
-        if (state.uniqueIdValue() == null || config.idField().isBlank()) {
-            ObjectNode bool = objectMapper.createObjectNode();
-            ArrayNode must = bool.putObject("bool").putArray("must");
-            must.add(baseQuery);
-            ObjectNode range = objectMapper.createObjectNode();
-            range.putObject("range").putObject(config.cursorField()).set("gt", objectMapper.valueToTree(cursor));
-            must.add(range);
-            return bool;
-        }
-        ObjectNode bool = objectMapper.createObjectNode();
-        ObjectNode outer = bool.putObject("bool");
-        ArrayNode must = outer.putArray("must");
-        must.add(baseQuery);
-        ArrayNode should = outer.putArray("should");
-        ObjectNode greaterCursor = objectMapper.createObjectNode();
-        greaterCursor.putObject("range").putObject(config.cursorField()).set("gt", objectMapper.valueToTree(cursor));
-        should.add(greaterCursor);
-        ObjectNode equalAndGreaterId = objectMapper.createObjectNode();
-        ArrayNode tieMust = equalAndGreaterId.putObject("bool").putArray("must");
-        ObjectNode equalCursor = objectMapper.createObjectNode();
-        equalCursor.putObject("term").set(config.cursorField(), objectMapper.valueToTree(cursor));
-        tieMust.add(equalCursor);
-        ObjectNode greaterId = objectMapper.createObjectNode();
-        greaterId.putObject("range").putObject(config.idField()).put("gt", state.uniqueIdValue());
-        tieMust.add(greaterId);
-        should.add(equalAndGreaterId);
-        outer.put("minimum_should_match", 1);
-        return bool;
-    }
-
-    private JsonNode effectiveQuery(JsonNode query) {
-        if (query == null || query.isMissingNode() || query.isNull() || (query.isObject() && query.isEmpty())) {
-            return objectMapper.createObjectNode().set("match_all", objectMapper.createObjectNode());
-        }
-        return query;
-    }
-
-    private void appendSort(ObjectNode body) {
-        if (config.cursorField().isBlank()) {
-            return;
-        }
-        ArrayNode sort = body.putArray("sort");
-        sort.add(objectMapper.createObjectNode().put(config.cursorField(), "asc"));
-        if (!config.idField().isBlank()) {
-            sort.add(objectMapper.createObjectNode().put(config.idField(), "asc"));
-        }
-    }
-
-    private void appendSourceFilter(ObjectNode body) {
-        List<String> includes = new ArrayList<>();
-        if (!config.sourceFields().isEmpty()) {
-            config.sourceFields().stream().filter(field -> !"_id".equals(field)).forEach(includes::add);
-            addRequiredField(includes, config.cursorField());
-            addRequiredField(includes, config.idField());
-            addRequiredField(includes, config.timestampField());
-        }
-        if (!config.excludeFields().isEmpty()) {
-            ObjectNode source = body.putObject("_source");
-            if (!includes.isEmpty()) {
-                source.set("includes", objectMapper.valueToTree(includes));
-            }
-            source.set("excludes", objectMapper.valueToTree(config.excludeFields()));
-        } else if (!includes.isEmpty()) {
-            body.set("_source", objectMapper.valueToTree(includes));
-        }
-    }
-
-    private void appendSlice(ObjectNode body) {
-        if (split == null || split.sliceMax() <= 1) return;
-        ObjectNode slice = body.putObject("slice");
-        slice.put("id", split.sliceId());
-        slice.put("max", split.sliceMax());
-    }
-
-    private static void addRequiredField(List<String> fields, String field) {
-        if (field != null && !field.isBlank() && !"_id".equals(field) && !fields.contains(field)) {
-            fields.add(field);
-        }
-    }
-
     private void clearScroll(String scrollId) {
         try {
             ObjectNode body = objectMapper.createObjectNode();
@@ -513,21 +421,6 @@ final class ElasticsearchSourceReader implements SourceReader<DataEntity, Elasti
     private String firstHost() {
         String host = config.hosts().get(0);
         return host.endsWith("/") ? host.substring(0, host.length() - 1) : host;
-    }
-
-    private static Object coerceCursor(String value, CursorType type) {
-        return switch (type) {
-            case LONG -> Long.parseLong(value);
-            case DOUBLE -> Double.parseDouble(value);
-            case TIMESTAMP -> {
-                try {
-                    yield Timestamp.from(Instant.parse(value));
-                } catch (Exception exception) {
-                    yield Timestamp.from(Instant.ofEpochMilli(Long.parseLong(value)));
-                }
-            }
-            case STRING -> value;
-        };
     }
 
     private static String encoded(String value) {
