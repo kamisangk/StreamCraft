@@ -40,7 +40,14 @@ public final class RuntimePipelineValidationSupport {
     public static final String ROUTE_OPERATOR = "ROUTE";
     public static final String STREAM_JOIN_OPERATOR = "STREAM_JOIN";
 
-    private static final Set<String> SUPPORTED_RUNTIME_TYPES = Set.of(SOURCE_TYPE, TRANSFORM_TYPE, SINK_TYPE);
+    private static final Set<String> SOURCE_OPERATORS = Set.of(
+            KAFKA_SOURCE_OPERATOR, JDBC_SOURCE_OPERATOR, REDIS_SOURCE_OPERATOR, HTTP_SOURCE_OPERATOR,
+            POSTGRESQL_SOURCE_OPERATOR, MYSQL_CDC_SOURCE_OPERATOR, MYSQL_SOURCE_OPERATOR,
+            ELASTICSEARCH_SOURCE_OPERATOR, INFLUXDB_SOURCE_OPERATOR, HDFS_FILE_SOURCE_OPERATOR);
+    private static final Set<String> SINK_OPERATORS = Set.of(
+            KAFKA_SINK_OPERATOR, JDBC_SINK_OPERATOR, REDIS_SINK_OPERATOR, HTTP_SINK_OPERATOR,
+            POSTGRESQL_SINK_OPERATOR, CLICKHOUSE_SINK_OPERATOR, DORIS_SINK_OPERATOR, MYSQL_SINK_OPERATOR,
+            ELASTICSEARCH_SINK_OPERATOR, INFLUXDB_SINK_OPERATOR, HDFS_FILE_SINK_OPERATOR);
     private static final Set<String> SUPPORTED_TRANSFORM_OPERATORS = Set.of(
             "METADATA",
             "FIELD_MAPPER",
@@ -84,39 +91,23 @@ public final class RuntimePipelineValidationSupport {
     }
 
     public static void validateRuntimeNode(RuntimeNodeDescriptor node, Set<String> supportedTransformOperators) {
-        if (!SUPPORTED_RUNTIME_TYPES.contains(node.type())) {
-            throw new IllegalArgumentException(
+        Set<String> compatibleOperators = switch (node.type()) {
+            case SOURCE_TYPE -> SOURCE_OPERATORS;
+            case SINK_TYPE -> SINK_OPERATORS;
+            case TRANSFORM_TYPE -> supportedTransformOperators;
+            default -> throw new IllegalArgumentException(
                     "Pipeline contains unsupported node types for runtime execution: " + node.type());
+        };
+        if (compatibleOperators.contains(node.operator())) {
+            return;
         }
-
-        Set<String> supportedRuntimeOperators = supportedRuntimeOperators(supportedTransformOperators);
-        if (!supportedRuntimeOperators.contains(node.operator())) {
+        if (!SOURCE_OPERATORS.contains(node.operator()) && !SINK_OPERATORS.contains(node.operator())
+                && !supportedTransformOperators.contains(node.operator())) {
             throw new IllegalArgumentException(
                     "Pipeline contains unsupported operators for runtime execution: " + node.operator());
         }
-
-        switch (node.type()) {
-            case SOURCE_TYPE -> requireCompatibleOperator(
-                    node,
-                    Set.of(KAFKA_SOURCE_OPERATOR, JDBC_SOURCE_OPERATOR, REDIS_SOURCE_OPERATOR,
-                            HTTP_SOURCE_OPERATOR,
-                            POSTGRESQL_SOURCE_OPERATOR,
-                            MYSQL_CDC_SOURCE_OPERATOR,
-                            MYSQL_SOURCE_OPERATOR, ELASTICSEARCH_SOURCE_OPERATOR,
-                            INFLUXDB_SOURCE_OPERATOR, HDFS_FILE_SOURCE_OPERATOR));
-            case SINK_TYPE -> requireCompatibleOperator(
-                    node,
-                    Set.of(KAFKA_SINK_OPERATOR, JDBC_SINK_OPERATOR, REDIS_SINK_OPERATOR,
-                            HTTP_SINK_OPERATOR,
-                            POSTGRESQL_SINK_OPERATOR,
-                            CLICKHOUSE_SINK_OPERATOR,
-                            DORIS_SINK_OPERATOR,
-                            MYSQL_SINK_OPERATOR, ELASTICSEARCH_SINK_OPERATOR,
-                            INFLUXDB_SINK_OPERATOR, HDFS_FILE_SINK_OPERATOR));
-            case TRANSFORM_TYPE -> requireCompatibleOperator(node, supportedTransformOperators);
-            default -> throw new IllegalArgumentException(
-                    "Pipeline contains unsupported node types for runtime execution: " + node.type());
-        }
+        throw new IllegalArgumentException("Node " + node.id() + " has incompatible type/operator combination: "
+                + node.type() + " cannot use " + node.operator() + ". Expected one of " + compatibleOperators + ".");
     }
 
     public static void validateEdgeEndpoints(RuntimeEdgeDescriptor edge, Set<String> knownNodeIds) {
@@ -252,28 +243,8 @@ public final class RuntimePipelineValidationSupport {
     }
 
     public static Set<String> supportedRuntimeOperators(Set<String> supportedTransformOperators) {
-        Set<String> operators = new HashSet<>();
-        operators.add(KAFKA_SOURCE_OPERATOR);
-        operators.add(JDBC_SOURCE_OPERATOR);
-        operators.add(REDIS_SOURCE_OPERATOR);
-        operators.add(HTTP_SOURCE_OPERATOR);
-        operators.add(POSTGRESQL_SOURCE_OPERATOR);
-        operators.add(MYSQL_CDC_SOURCE_OPERATOR);
-        operators.add(MYSQL_SOURCE_OPERATOR);
-        operators.add(ELASTICSEARCH_SOURCE_OPERATOR);
-        operators.add(INFLUXDB_SOURCE_OPERATOR);
-        operators.add(HDFS_FILE_SOURCE_OPERATOR);
-        operators.add(KAFKA_SINK_OPERATOR);
-        operators.add(JDBC_SINK_OPERATOR);
-        operators.add(REDIS_SINK_OPERATOR);
-        operators.add(HTTP_SINK_OPERATOR);
-        operators.add(POSTGRESQL_SINK_OPERATOR);
-        operators.add(CLICKHOUSE_SINK_OPERATOR);
-        operators.add(DORIS_SINK_OPERATOR);
-        operators.add(MYSQL_SINK_OPERATOR);
-        operators.add(ELASTICSEARCH_SINK_OPERATOR);
-        operators.add(INFLUXDB_SINK_OPERATOR);
-        operators.add(HDFS_FILE_SINK_OPERATOR);
+        Set<String> operators = new HashSet<>(SOURCE_OPERATORS);
+        operators.addAll(SINK_OPERATORS);
         operators.addAll(supportedTransformOperators);
         return Set.copyOf(operators);
     }
@@ -304,21 +275,6 @@ public final class RuntimePipelineValidationSupport {
                                 + RuntimePortContract.RIGHT_PORT
                                 + "].");
             }
-        }
-    }
-
-    private static void requireCompatibleOperator(RuntimeNodeDescriptor node, Set<String> compatibleOperators) {
-        if (!compatibleOperators.contains(node.operator())) {
-            throw new IllegalArgumentException(
-                    "Node "
-                            + node.id()
-                            + " has incompatible type/operator combination: "
-                            + node.type()
-                            + " cannot use "
-                            + node.operator()
-                            + ". Expected one of "
-                            + compatibleOperators
-                            + ".");
         }
     }
 

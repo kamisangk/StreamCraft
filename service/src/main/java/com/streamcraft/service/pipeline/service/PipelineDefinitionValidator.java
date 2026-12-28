@@ -6,10 +6,12 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.streamcraft.service.config.UiMessageService;
 import com.streamcraft.shared.validation.PipelineNodeConfigValidationSupport;
 import com.streamcraft.shared.validation.RuntimePipelineValidationSupport;
+import com.streamcraft.shared.validation.RuntimePipelineValidationSupport.RuntimeEdgeDescriptor;
+import com.streamcraft.shared.validation.RuntimePipelineValidationSupport.RuntimeNodeDescriptor;
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -19,9 +21,7 @@ import org.springframework.stereotype.Component;
 @Component
 public class PipelineDefinitionValidator {
 
-    private static final String SOURCE_TYPE = RuntimePipelineValidationSupport.SOURCE_TYPE;
-    private static final String TRANSFORM_TYPE = RuntimePipelineValidationSupport.TRANSFORM_TYPE;
-    private static final String SINK_TYPE = RuntimePipelineValidationSupport.SINK_TYPE;
+    private enum Stage { SAVE, PREVIEW, RUN }
 
     private final ObjectMapper objectMapper;
     private final UiMessageService messages;
@@ -37,60 +37,75 @@ public class PipelineDefinitionValidator {
     }
 
     public void validateForSave(String definitionJson) {
-        JsonNode root = parse(definitionJson);
-        ArrayNode nodes = requiredArray(root, "nodes");
-        ArrayNode edges = requiredArray(root, "edges");
-        Map<String, JsonNode> nodeById = indexNodes(nodes);
-        validateSaveTransformConfigs(nodeById);
-        List<RuntimePipelineValidationSupport.RuntimeEdgeDescriptor> runtimeEdges = toRuntimeEdges(edges);
-        Map<String, RuntimePipelineValidationSupport.RuntimeNodeDescriptor> runtimeNodeById = toRuntimeNodes(nodeById);
-        validateEdges(runtimeEdges, nodeById.keySet(), runtimeNodeById);
-        RuntimePipelineValidationSupport.ensureRequiredInputPorts(runtimeNodeById, runtimeEdges);
+        validate(parse(definitionJson), Stage.SAVE);
     }
 
     /** Returns whether this run requires an exclusive Kafka submission claim. */
     public boolean validateForRun(String definitionJson) {
-        return validateExecution(parse(definitionJson), false);
+        return validate(parse(definitionJson), Stage.RUN);
     }
 
     public void validateForPreview(String definitionJson) {
-        validateExecution(parse(definitionJson), true);
+        validate(parse(definitionJson), Stage.PREVIEW);
     }
 
-    private boolean validateExecution(JsonNode root, boolean preview) {
+    private boolean validate(JsonNode root, Stage stage) {
         ArrayNode nodes = requiredArray(root, "nodes");
         ArrayNode edges = requiredArray(root, "edges");
-        String missingEndpoints = preview
-                ? "pipeline.validation.sourceSink.preview" : "pipeline.validation.sourceSink.execution";
-        if (nodes.isEmpty()) {
-            throw fail(missingEndpoints);
+        if (nodes.isEmpty() && stage != Stage.SAVE) {
+            throw missingEndpoints(stage);
         }
+        Map<String, RuntimeNodeDescriptor> nodeById = indexNodes(nodes);
+        if (stage != Stage.SAVE) {
+            return validateExecution(root, stage, nodeById, toRuntimeEdges(edges));
+        }
+        for (var node : nodeById.values()) {
+            if (RuntimePipelineValidationSupport.TRANSFORM_TYPE.equals(node.type()) && shouldValidateOnSave(node)) {
+                validateTransform(node);
+            }
+        }
+        validateEdges(toRuntimeEdges(edges), nodeById);
+        return false;
+    }
 
-        Map<String, JsonNode> nodeById = indexNodes(nodes);
-        var runtimeEdges = toRuntimeEdges(edges);
-        var runtimeNodeById = toRuntimeNodes(nodeById);
+    private boolean validateExecution(JsonNode root, Stage stage, Map<String, RuntimeNodeDescriptor> nodeById,
+            List<RuntimeEdgeDescriptor> runtimeEdges) {
         Set<String> sourceNodeIds = new HashSet<>();
         Set<String> sinkNodeIds = new HashSet<>();
         boolean requiresClaim = false;
-        for (var node : runtimeNodeById.values()) {
-            validateRuntimeNode(node, node.config());
-            if (SOURCE_TYPE.equals(node.type())) {
-                sourceNodeIds.add(node.id());
-                validateSource(node, preview);
-            } else if (SINK_TYPE.equals(node.type())) {
-                sinkNodeIds.add(node.id());
-                validateSink(node, preview);
-                if (!preview && "KAFKA_SINK".equals(node.operator())
-                        && "EXACTLY_ONCE".equalsIgnoreCase(node.config().path("deliveryGuarantee").asText())) {
-                    requiresClaim = true;
+        for (var node : nodeById.values()) {
+            RuntimePipelineValidationSupport.validateRuntimeNode(
+                    node, RuntimePipelineValidationSupport.supportedTransformOperators());
+            switch (node.type()) {
+                case RuntimePipelineValidationSupport.SOURCE_TYPE -> {
+                    sourceNodeIds.add(node.id());
+                    if (stage == Stage.PREVIEW) {
+                        PipelineNodeConfigValidationSupport.validatePreviewSource(
+                                node.config(), objectMapper, this::toValidationException);
+                    } else {
+                        PipelineNodeConfigValidationSupport.validateSourceConfig(
+                                node.operator(), node.config(), this::toValidationException);
+                    }
                 }
+                case RuntimePipelineValidationSupport.SINK_TYPE -> {
+                    sinkNodeIds.add(node.id());
+                    if (stage == Stage.PREVIEW) {
+                        PipelineNodeConfigValidationSupport.validatePreviewSink(
+                                node.operator(), node.config(), this::toValidationException);
+                    } else {
+                        PipelineNodeConfigValidationSupport.validateSinkConfig(
+                                node.operator(), node.config(), this::toValidationException);
+                        requiresClaim |= RuntimePipelineValidationSupport.KAFKA_SINK_OPERATOR.equals(node.operator())
+                                && "EXACTLY_ONCE".equalsIgnoreCase(node.config().path("deliveryGuarantee").asText());
+                    }
+                }
+                case RuntimePipelineValidationSupport.TRANSFORM_TYPE -> validateTransform(node);
             }
         }
         if (sourceNodeIds.isEmpty() || sinkNodeIds.isEmpty()) {
-            throw fail(missingEndpoints);
+            throw missingEndpoints(stage);
         }
-        validateEdges(runtimeEdges, nodeById.keySet(), runtimeNodeById);
-        RuntimePipelineValidationSupport.ensureRequiredInputPorts(runtimeNodeById, runtimeEdges);
+        validateEdges(runtimeEdges, nodeById);
         RuntimePipelineValidationSupport.ensureAcyclic(nodeById.keySet(), runtimeEdges);
         RuntimePipelineValidationSupport.ensureExecutablePaths(
                 sourceNodeIds, sinkNodeIds, nodeById.keySet(), runtimeEdges);
@@ -99,6 +114,11 @@ public class PipelineDefinitionValidator {
             throw fail("pipeline.validation.pipelineId.required");
         }
         return requiresClaim;
+    }
+
+    private IllegalArgumentException missingEndpoints(Stage stage) {
+        return fail(stage == Stage.PREVIEW
+                ? "pipeline.validation.sourceSink.preview" : "pipeline.validation.sourceSink.execution");
     }
 
     private JsonNode parse(String definitionJson) {
@@ -125,110 +145,35 @@ public class PipelineDefinitionValidator {
         return value;
     }
 
-    private void validateRuntimeNode(RuntimePipelineValidationSupport.RuntimeNodeDescriptor node, JsonNode config) {
-        RuntimePipelineValidationSupport.validateRuntimeNode(
-                node, RuntimePipelineValidationSupport.supportedTransformOperators());
-        validateRuntimeTransformConfig(node.operator(), config);
-    }
-
-    private Map<String, JsonNode> indexNodes(ArrayNode nodes) {
-        Map<String, JsonNode> nodeById = new HashMap<>();
+    private Map<String, RuntimeNodeDescriptor> indexNodes(ArrayNode nodes) {
+        Map<String, RuntimeNodeDescriptor> nodeById = new LinkedHashMap<>();
         for (JsonNode node : nodes) {
-            String nodeId = requiredText(node, "id");
-            if (nodeById.putIfAbsent(nodeId, node) != null) {
-                throw fail("pipeline.validation.definition.duplicateNode", nodeId);
+            String id = requiredText(node, "id");
+            if (nodeById.containsKey(id)) {
+                throw fail("pipeline.validation.definition.duplicateNode", id);
             }
+            nodeById.put(id, new RuntimeNodeDescriptor(
+                    id, requiredText(node, "type"), requiredText(node, "operator"), node.path("config")));
         }
         return nodeById;
     }
 
-    private Map<String, RuntimePipelineValidationSupport.RuntimeNodeDescriptor> toRuntimeNodes(
-            Map<String, JsonNode> nodeById) {
-        Map<String, RuntimePipelineValidationSupport.RuntimeNodeDescriptor> runtimeNodeById = new HashMap<>();
-        for (Map.Entry<String, JsonNode> entry : nodeById.entrySet()) {
-            String nodeId = entry.getKey();
-            JsonNode node = entry.getValue();
-            runtimeNodeById.put(
-                    nodeId,
-                    new RuntimePipelineValidationSupport.RuntimeNodeDescriptor(
-                            nodeId,
-                            requiredText(node, "type"),
-                            requiredText(node, "operator"),
-                            node.path("config")));
-        }
-        return runtimeNodeById;
+    // Legacy drafts may omit these settings until the operator is configured for execution.
+    private static boolean shouldValidateOnSave(RuntimeNodeDescriptor node) {
+        JsonNode config = node.config();
+        return switch (node.operator()) {
+            case "FILTER", "DESERIALIZE" -> config.has("onError");
+            case "GROK" -> config.has("onMismatch") || config.has("ignoreMissingField");
+            case "CAST" -> config.has("onError") || config.has("dateFormat");
+            case "SERIALIZE" -> config.has("ignoreNullFields") || config.has("dateFormat");
+            case "EVAL", "CUSTOM_CODE", "PRUNE" -> false;
+            default -> RuntimePipelineValidationSupport.supportedTransformOperators().contains(node.operator());
+        };
     }
 
-    private void validateRuntimeTransformConfig(String operator, JsonNode config) {
+    private void validateTransform(RuntimeNodeDescriptor node) {
         PipelineNodeConfigValidationSupport.validateTransformConfig(
-                operator,
-                config,
-                error -> fail(error.messageKey(), error.args()));
-    }
-
-    private void validateSaveTransformConfigs(Map<String, JsonNode> nodeById) {
-        for (JsonNode node : nodeById.values()) {
-            if (TRANSFORM_TYPE.equals(node.path("type").asText(null))) {
-                String operator = node.path("operator").asText(null);
-                JsonNode config = node.path("config");
-                if (("FILTER".equals(operator) && config.has("onError"))
-                        || ("GROK".equals(operator) && (config.has("onMismatch") || config.has("ignoreMissingField")))
-                        || ("CAST".equals(operator) && (config.has("onError") || config.has("dateFormat")))
-                        || ("DESERIALIZE".equals(operator) && config.has("onError"))
-                        || ("SERIALIZE".equals(operator) && (config.has("ignoreNullFields") || config.has("dateFormat")))
-                        || "PUT".equals(operator)
-                        || "RENAME".equals(operator)
-                        || "AGGREGATE".equals(operator)
-                        || "DEDUPLICATE".equals(operator)
-                        || "LOOKUP_ENRICH".equals(operator)
-                        || "LOOKUP_JOIN".equals(operator)
-                        || "STREAM_JOIN".equals(operator)
-                        || "FLATTEN".equals(operator)
-                        || "EXPLODE".equals(operator)
-                        || "DATA_QUALITY".equals(operator)
-                        || "TIME_DERIVE".equals(operator)
-                        || "METADATA".equals(operator)
-                        || "FIELD_MAPPER".equals(operator)
-                        || "JSON_PATH".equals(operator)
-                        || "REGEX_EXTRACT".equals(operator)
-                        || "REGEX_REPLACE".equals(operator)
-                        || "STRING_PROCESS".equals(operator)
-                        || "SPLIT".equals(operator)
-                        || "FILL_NULL".equals(operator)
-                        || "REDIS_LOOKUP".equals(operator)
-                        || "SQL_TRANSFORM".equals(operator)
-                        || "JDBC_LOOKUP".equals(operator)
-                        || "MASK_HASH".equals(operator)
-                        || "CASE_WHEN".equals(operator)
-                        || "ROUTE".equals(operator)) {
-                    validateRuntimeTransformConfig(operator, config);
-                }
-            }
-        }
-    }
-
-    private void validateSource(
-            RuntimePipelineValidationSupport.RuntimeNodeDescriptor runtimeNode,
-            boolean preview) {
-        if (preview) {
-            PipelineNodeConfigValidationSupport.validatePreviewSource(
-                    runtimeNode.config(), objectMapper, this::toValidationException);
-            return;
-        }
-        PipelineNodeConfigValidationSupport.validateSourceConfig(
-                runtimeNode.operator(), runtimeNode.config(), this::toValidationException);
-    }
-
-    private void validateSink(
-            RuntimePipelineValidationSupport.RuntimeNodeDescriptor runtimeNode,
-            boolean preview) {
-        if (preview) {
-            PipelineNodeConfigValidationSupport.validatePreviewSink(
-                    runtimeNode.operator(), runtimeNode.config(), this::toValidationException);
-            return;
-        }
-        PipelineNodeConfigValidationSupport.validateSinkConfig(
-                runtimeNode.operator(), runtimeNode.config(), this::toValidationException);
+                node.operator(), node.config(), this::toValidationException);
     }
 
     private IllegalArgumentException toValidationException(
@@ -247,21 +192,19 @@ public class PipelineDefinitionValidator {
         return new IllegalArgumentException(messages.get(key, args), cause);
     }
 
-    private void validateEdges(
-            List<RuntimePipelineValidationSupport.RuntimeEdgeDescriptor> edges,
-            Set<String> nodeIds,
-            Map<String, RuntimePipelineValidationSupport.RuntimeNodeDescriptor> runtimeNodeById) {
-        for (RuntimePipelineValidationSupport.RuntimeEdgeDescriptor edge : edges) {
-            RuntimePipelineValidationSupport.validateEdgeEndpoints(edge, nodeIds);
+    private void validateEdges(List<RuntimeEdgeDescriptor> edges, Map<String, RuntimeNodeDescriptor> nodeById) {
+        for (var edge : edges) {
+            RuntimePipelineValidationSupport.validateEdgeEndpoints(edge, nodeById.keySet());
             RuntimePipelineValidationSupport.validateRuntimePorts(
-                    edge, runtimeNodeById.get(edge.sourceNodeId()), runtimeNodeById.get(edge.targetNodeId()));
+                    edge, nodeById.get(edge.sourceNodeId()), nodeById.get(edge.targetNodeId()));
         }
+        RuntimePipelineValidationSupport.ensureRequiredInputPorts(nodeById, edges);
     }
 
-    private List<RuntimePipelineValidationSupport.RuntimeEdgeDescriptor> toRuntimeEdges(ArrayNode edges) {
-        List<RuntimePipelineValidationSupport.RuntimeEdgeDescriptor> runtimeEdges = new ArrayList<>();
+    private List<RuntimeEdgeDescriptor> toRuntimeEdges(ArrayNode edges) {
+        List<RuntimeEdgeDescriptor> runtimeEdges = new ArrayList<>();
         for (JsonNode edge : edges) {
-            runtimeEdges.add(new RuntimePipelineValidationSupport.RuntimeEdgeDescriptor(
+            runtimeEdges.add(new RuntimeEdgeDescriptor(
                     edge.path("id").asText(null),
                     requiredText(edge, "sourceNodeId"),
                     requiredText(edge, "sourcePortId"),
