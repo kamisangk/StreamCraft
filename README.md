@@ -268,11 +268,21 @@ The draft API accepts instructions at `POST /api/ai/drafts`. Review with `GET /a
 
 Set `STREAMCRAFT_AI_ENABLED=true` and `STREAMCRAFT_AI_DEPLOYMENTS_ENABLED=true`, keep pipeline snapshots enabled and restart Service. Administrators can deploy the Kafka orders flow above or a non-paginated HTTP source connected directly to an HTTP sink. Draft generation and model access are optional.
 
-1. Open **Deployments** for the saved pipeline in Studio or the AI console. Set parallelism and select **Review plan**. A first launch is eligible. For subsequent launches, Flink must report `FINISHED`, `CANCELED` or `FAILED` for the previous JobID on its original target. A stored status alone is insufficient.
+1. Open **Deployments** for the saved pipeline in Studio or the AI console. Set parallelism and select **Review plan**. A first launch is eligible. For a fresh restart, Flink must report `FINISHED`, `CANCELED` or `FAILED` for the previous JobID on its original target. A stored status alone is insufficient.
 2. Check the saved revision, changes, target, previous job, input position and output policy. **Confirm and deploy** starts a new production job without restoring state. Input may repeat or be skipped, and writes may be duplicated. Stopping cannot undo writes. Review again after changes or expiry (five minutes).
 3. Check **History** in either view. Only Flink reporting `RUNNING` for the expected JobID verifies startup. Verify output separately. After a timeout or lost reply, avoid resubmitting. If **Manual check required** appears, use **Check JobID again** to query the original job without launching another.
 
 To freeze new confirmations, set `STREAMCRAFT_AI_DEPLOYMENTS_ENABLED=false` and restart Service. Keep the console enabled for history and rechecks. Service continues checking uncertain submissions.
+
+#### Replace a running job or restore an earlier configuration
+
+Enable reviewed deployments as above. Run one Service instance with matching Core and Flink 2.2.0. Create a private, durable savepoint directory mounted at the same absolute path for Service, JobManager and TaskManagers. Grant read and write access and check the Flink REST permissions for stop, savepoint status, job details and checkpoints. Keep checkpoint storage configured separately. Set `STREAMCRAFT_REPLACEMENT_ENABLED=true` and `STREAMCRAFT_REPLACEMENT_DIRECTORY=file:///srv/streamcraft/savepoints` (adjust to your mount), then restart Service **before the first reviewed launch**. Existing jobs without verified stable operator IDs cannot be upgraded in place.
+
+1. Deploy the live Kafka JSON orders graph through **Deployments**. The filter routes matches to MySQL and rejects to Kafka JSON with `AT_LEAST_ONCE`. Once startup is verified, change only the number in `amount >= 100` and save. Keep all IDs, connections, target, parallelism and other graph settings unchanged.
+2. As the same administrator, open **Review plan** in Studio or the AI console. Check both thresholds, old JobID, target and delivery policy. **Confirm stop and replace** requests a savepoint with `drain=false`. Processing pauses. Service requires a readable savepoint and the previous job in `FINISHED` before restoring. Check **History** for the trigger ID, savepoint, previous state and new JobID. Startup verification requires both `RUNNING` and the matching restored savepoint. Check Kafka offsets and both outputs separately. Writes may repeat and the sinks do not commit atomically.
+3. For an uncertain result, keep the original target and savepoint available. Check the recorded JobIDs and trigger in Flink and use **Check JobID again**. Avoid manual resubmission. For **Recovery required**, use **Review rollback** to inspect recovery from the recorded savepoint. For a running replacement, rollback takes a new savepoint. Verify the proposed revision and confirm separately. The previous configuration becomes a new saved revision. Reload Studio before editing again. Earlier writes remain in both destinations.
+
+To disable new replacements, set `STREAMCRAFT_REPLACEMENT_ENABLED=false` and restart Service. Keep the database, credentials and savepoints until all attempts are resolved. Disabling replacements also prevents a new rollback.
 
 #### Schedule read-only inspections
 
@@ -298,9 +308,9 @@ bin/start-service.sh
 
 **Back up the database and credential key before upgrading.** Restrict access to the database, backups and editor responses. The current editable definition remains in plaintext and may contain secrets.
 
-Flyway V6 adds `pipelines.edit_revision` and encrypted `pipeline_revisions`. V7 adds `pipeline_executions` to bind each new job to its submitted revision and runtime target. V8 adds `deployments` and `deployment_events` for recovery and history. V9 adds `inspection_schedules` and `inspection_runs` for schedules and reports. Existing Kafka claims remain in effect. Older jobs have an unverified revision. Deleting a pipeline retains revision and execution history.
+Flyway V6 adds `pipelines.edit_revision` and encrypted `pipeline_revisions`. V7 adds `pipeline_executions` to bind each new job to its submitted revision and runtime target. V8 adds `deployments` and `deployment_events` for recovery and history. V9 adds `inspection_schedules` and `inspection_runs` for schedules and reports. V10 records the savepoint trigger, recovery location, prior state and resume phase on the deployment. Existing Kafka claims remain in effect. Older jobs have an unverified revision. Deleting a pipeline retains revision and execution history.
 
-For rollback, pause inspections and new runs as described above. Keep a compatible Service available until outstanding submissions and jobs finish and active bindings are resolved. Preserve the V6–V9 records, claims, original target settings and key. Restoring a pre-upgrade database loses subsequent changes. Resume submissions only with compatible Service and Core versions.
+For rollback, pause inspections and new runs as described above. Keep a compatible Service available until outstanding submissions and jobs finish and active bindings are resolved. Preserve the V6–V10 records, claims, original target settings and key. Restoring a pre-upgrade database loses subsequent changes. Resume submissions only with compatible Service and Core versions.
 
 ## Package Layout
 

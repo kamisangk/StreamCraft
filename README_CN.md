@@ -261,11 +261,21 @@ JDBC URL 中的默认数据库，并填写 `username` 和 `password`。`batchSiz
 
 设置 `STREAMCRAFT_AI_ENABLED=true` 和 `STREAMCRAFT_AI_DEPLOYMENTS_ENABLED=true`，保持流水线快照开启并重启 Service。管理员可部署上面的 Kafka 订单流，或将不分页的 HTTP 来源直连 HTTP 输出。无需启用草稿生成或模型访问。
 
-1. 在 Studio 或 AI 工作台中打开已保存流水线的「部署」，设置并行度并点击「审核计划」。支持首次启动。再次启动前，原目标上的 Flink 必须确认上一个 JobID 已进入 `FINISHED`、`CANCELED` 或 `FAILED` 状态。仅凭存储状态无法判断。
+1. 在 Studio 或 AI 工作台中打开已保存流水线的「部署」，设置并行度并点击「审核计划」。支持首次启动。从头再次启动前，原目标上的 Flink 必须确认上一个 JobID 已进入 `FINISHED`、`CANCELED` 或 `FAILED` 状态。仅凭存储状态无法判断。
 2. 核对保存版本、变更、运行目标、上次作业、输入起点和输出策略。「确认并部署」会启动新的生产作业，不恢复旧状态。输入可能重复或跳过，输出可能重复写入，停止作业无法撤销写入。计划变更或过期（五分钟）后请重新审核。
 3. 两个入口均可查看「部署历史」。只有 Flink 对预期 JobID 返回 `RUNNING` 才能确认启动成功，请另行核实输出。超时或未收到回复时请勿重复提交。若显示「需人工核查」，点击「重新核对 JobID」仅查询原作业，不会启动新作业。
 
 如需暂停新的部署确认，设置 `STREAMCRAFT_AI_DEPLOYMENTS_ENABLED=false` 并重启 Service。保持工作台开启可查看历史并重新核对 JobID。Service 会继续核查结果未明的提交。
+
+#### 替换运行中的作业或恢复先前配置
+
+按上文启用部署，使用单实例 Service、配套 Core 和 Flink 2.2.0。创建专用的持久化保存点目录，在 Service、JobManager 和 TaskManager 上按相同绝对路径挂载并授予读写权限。核对 Flink REST 的停止、查询保存点、作业详情和检查点权限。检查点存储仍需单独配置。在**首次审核部署前**设置 `STREAMCRAFT_REPLACEMENT_ENABLED=true` 和 `STREAMCRAFT_REPLACEMENT_DIRECTORY=file:///srv/streamcraft/savepoints`（按挂载位置调整），重启 Service。未核实稳定算子 ID 的旧作业无法原地升级。
+
+1. 通过「部署」启动使用真实 Kafka JSON 输入的订单流。匹配记录写入 MySQL，拒绝记录以 JSON 写入 Kafka，交付策略为 `AT_LEAST_ONCE`。启动验证通过后，只修改 `amount >= 100` 中的数值并保存。保持所有 ID、连接、运行目标、并行度和其余配置不变。
+2. 用同一管理员账号在 Studio 或 AI 工作台点击「审核计划」，核对新旧阈值、原 JobID、目标和输出策略。「确认停止并替换」将以 `drain=false` 请求创建保存点并停止原作业，处理会中断。只有保存点可读且原作业已进入 `FINISHED`，才会启动恢复。在「部署历史」查看请求 ID、保存点、原作业状态和新 JobID。必须同时确认新作业为 `RUNNING` 且实际恢复位置匹配，才能验证启动。请另行核对 Kafka 偏移量和两个输出端。写入可能重复，两个输出端不保证原子提交。
+3. 结果不明确时，请保留原目标和保存点，在 Flink 核对记录的 JobID 和请求 ID，点击「重新核对 JobID」，避免手动重复提交。显示「需要恢复」时，点击「审核回滚」，核对从已记录保存点恢复的计划。若替代作业正在运行，回滚将创建新保存点。核对拟发布版本并单独确认后，原配置会保存为新版本。请重新加载 Studio 再编辑。回滚无法撤销任一输出端的已有写入。
+
+如需关闭新的替换和回滚，设置 `STREAMCRAFT_REPLACEMENT_ENABLED=false` 并重启 Service。所有部署结果核实前，请保留数据库、凭据和保存点。
 
 #### 定时只读巡检
 
@@ -291,9 +301,9 @@ bin/start-service.sh
 
 **升级前请备份数据库和凭据密钥。** 可编辑的最新定义仍以明文保存，可能包含敏感信息。请限制对数据库、备份和编辑器响应的访问。
 
-Flyway V6 新增 `pipelines.edit_revision` 和加密历史版本表 `pipeline_revisions`。V7 新增 `pipeline_executions`，记录新作业与提交版本、运行目标的绑定关系。V8 新增 `deployments` 和 `deployment_events`，用于恢复提交状态和查看历史。V9 新增 `inspection_schedules` 和 `inspection_runs`，保存巡检计划与报告。已有的 Kafka 运行锁继续生效。升级前已提交的作业标为版本未核实。删除流水线后仍保留版本和执行历史。
+Flyway V6 新增 `pipelines.edit_revision` 和加密历史版本表 `pipeline_revisions`。V7 新增 `pipeline_executions`，记录新作业与提交版本、运行目标的绑定关系。V8 新增 `deployments` 和 `deployment_events`，用于恢复提交状态和查看历史。V9 新增 `inspection_schedules` 和 `inspection_runs`，保存巡检计划与报告。V10 在部署记录中保存保存点请求 ID、恢复位置、原作业状态和继续核查的阶段。已有的 Kafka 运行锁继续生效。升级前已提交的作业标为版本未核实。删除流水线后仍保留版本和执行历史。
 
-回滚前请按上面的配置暂停巡检和新作业提交。保留兼容的 Service，直到提交中的请求和作业全部结束，且活动绑定已解除。请保留 V6 至 V9 的数据、运行锁、原运行目标配置和密钥。恢复升级前的数据库会丢失之后的修改。确认 Service 和 Core 版本兼容后再恢复提交。
+回滚前请按上面的配置暂停巡检和新作业提交。保留兼容的 Service，直到提交中的请求和作业全部结束，且活动绑定已解除。请保留 V6 至 V10 的数据、运行锁、原运行目标配置和密钥。恢复升级前的数据库会丢失之后的修改。确认 Service 和 Core 版本兼容后再恢复提交。
 
 ## 部署包结构
 
