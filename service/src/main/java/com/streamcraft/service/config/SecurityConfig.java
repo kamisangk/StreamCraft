@@ -26,7 +26,7 @@ public class SecurityConfig {
                 .authorizeHttpRequests(authorize -> authorize
                         .requestMatchers("/login", "/error", "/favicon.ico", "/brand-logo.png", "/css/**", "/js/**", "/images/**", "/webjars/**")
                         .permitAll()
-                        .requestMatchers("/ai", "/api/ai/**").hasRole("ADMIN")
+                        .requestMatchers("/ai", "/api/ai/**", "/api/deployment-plans/**", "/api/deployments/**").hasRole("ADMIN")
                         .anyRequest()
                         .authenticated())
                 .formLogin(form -> form

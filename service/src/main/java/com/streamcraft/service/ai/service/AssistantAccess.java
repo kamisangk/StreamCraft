@@ -24,9 +24,13 @@ public class AssistantAccess {
                 || !admin(authentication.getAuthorities())) {
             return false;
         }
+        return currentAdmin(authentication.getName());
+    }
+
+    public boolean currentAdmin(String owner) {
         // Session authorities can outlive a role change or account disablement.
         try {
-            UserDetails current = users.loadUserByUsername(authentication.getName());
+            UserDetails current = users.loadUserByUsername(owner);
             return current.isEnabled() && current.isAccountNonLocked() && current.isAccountNonExpired()
                     && current.isCredentialsNonExpired() && admin(current.getAuthorities());
         } catch (RuntimeException unavailable) {

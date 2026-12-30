@@ -76,6 +76,12 @@ public class PageController {
         return enabled;
     }
 
+    @ModelAttribute("deploymentsEnabled")
+    public boolean deploymentsEnabled(@Value("${streamcraft.ai.deployments.enabled:false}") boolean enabled,
+                                      @Value("${streamcraft.pipeline.snapshots.enabled:true}") boolean snapshots) {
+        return enabled && snapshots;
+    }
+
     @GetMapping("/ai")
     public String assistant(Authentication authentication, Model model, Locale locale) {
         if (!Boolean.TRUE.equals(model.getAttribute("assistantAllowed"))) {
