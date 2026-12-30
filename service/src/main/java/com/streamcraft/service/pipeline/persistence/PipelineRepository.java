@@ -23,6 +23,9 @@ public interface PipelineRepository extends JpaRepository<Pipeline, Long> {
         long getTotal();
     }
 
+    @Query("select p.editRevision from Pipeline p where p.id = :id")
+    Optional<Long> findEditRevision(Long id);
+
     Optional<StoredJob> findStoredJobById(Long id);
 
     List<StoredJob> findTop2ByNameIgnoreCase(String name);
