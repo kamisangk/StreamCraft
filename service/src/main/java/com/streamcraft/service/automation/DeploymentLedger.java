@@ -78,6 +78,13 @@ class DeploymentLedger {
                 plan.transition().fromThreshold(), plan.transition().toThreshold(), row.savepoint(), row.triggerId(), row.oldState());
     }
 
+    // A manual recheck may resolve evidence but must never revive authority to submit.
+    boolean exhausted(String id) {
+        return !jdbc.queryForList("""
+                select version from deployment_events where deployment_id = ? and phase = 'NEEDS_REVIEW' limit 1
+                """, Long.class, id).isEmpty();
+    }
+
     List<Attempt> due() {
         return jdbc.query(SELECT + "where d.next_check_ms <= ? order by d.next_check_ms limit 4", attempt,
                 System.currentTimeMillis());

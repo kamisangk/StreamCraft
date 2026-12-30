@@ -82,9 +82,11 @@ public class DeploymentCoordinator {
         Attempt row = ledger.find(owner, id).orElseThrow(IllegalArgumentException::new);
         if (row.phase() != Phase.NEEDS_REVIEW) throw new IllegalArgumentException();
         transactions.executeWithoutResult(status -> {
-            Phase resume = "VERIFY_OLD_TERMINAL".equals(row.resumePhase()) ? Phase.VERIFY_OLD_TERMINAL
-                    : "STOPPING".equals(row.resumePhase()) || "SAVEPOINT_PENDING".equals(row.resumePhase())
-                    ? Phase.SAVEPOINT_PENDING : Phase.RECONCILING;
+            Phase resume = switch (row.resumePhase() == null ? "" : row.resumePhase()) {
+                case "VERIFY_OLD_TERMINAL" -> Phase.VERIFY_OLD_TERMINAL;
+                case "STOPPING", "SAVEPOINT_PENDING" -> Phase.SAVEPOINT_PENDING;
+                default -> Phase.RECONCILING;
+            };
             if (!ledger.move(row, resume, "PENDING", "UNKNOWN", 0, System.currentTimeMillis())) {
                 throw new IllegalArgumentException();
             }

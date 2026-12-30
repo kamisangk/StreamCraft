@@ -25,7 +25,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 
-/** Single-instance worker. Only a committed PREFLIGHT -> SUBMITTING transition grants one call to Core. */
+/** Single-instance worker. Only committed SUBMITTING and RESTORING transitions grant one call to Core. */
 @Component
 class DeploymentWorker {
     private static final Logger LOG = LoggerFactory.getLogger(DeploymentWorker.class);
@@ -184,7 +184,7 @@ class DeploymentWorker {
             else pending(row, Phase.SAVEPOINT_PENDING, "SAVEPOINT_FAILED", state);
             return;
         }
-        if (!"COMPLETED".equals(result.status())) {
+        if (!"COMPLETED".equals(result.status()) || !replacements.validLocation(plan.transition(), result.location())) {
             pending(row, Phase.SAVEPOINT_PENDING, "SAVEPOINT_PENDING", "UNKNOWN");
             return;
         }
@@ -220,10 +220,17 @@ class DeploymentWorker {
             pending(row, Phase.VERIFY_OLD_TERMINAL, "STORAGE_UNAVAILABLE", state);
             return;
         }
+        if (ledger.exhausted(row.id())) {
+            recovery(row, "VERIFY_OLD_TERMINAL", state);
+            return;
+        }
         try {
             replacements.requireAvailable(plan.transition());
             snapshots.resolve(plan.pipelineId(), row.id());
             coordinator.authorize(plan);
+        } catch (SecurityException revoked) {
+            recovery(row, "ACCESS_REVOKED", state);
+            return;
         } catch (RuntimeException refused) {
             recovery(row, "PREFLIGHT_FAILED", state);
             return;
@@ -267,7 +274,9 @@ class DeploymentWorker {
             return;
         }
         transactions.executeWithoutResult(status -> {
-            if (!ledger.move(row, Phase.FAILED, reason, "UNKNOWN", 0, null)) return;
+            String state = "SAVEPOINT_FAILED".equals(reason) ? "RUNNING" : "UNKNOWN";
+            if (!ledger.move(row, Phase.FAILED, reason, state, 0, null, null,
+                    row.plan().stopsJob() ? state : row.oldState())) return;
             var claim = ownedClaim(row);
             if (claim != null) claims.releaseAfterSubmitFailure(claim, reason);
             if (row.plan().stopsJob()) {

@@ -81,7 +81,8 @@ class ReplacementPolicy {
         }
         if (transition.mode() != Mode.START) {
             Path root = root(transition);
-            if (!Files.isDirectory(root) || !Files.isWritable(root) || !Files.isReadable(root)) throw incompatible();
+            if (!Files.isDirectory(root) || !Files.isWritable(root) || !Files.isReadable(root)
+                    || !Files.isExecutable(root)) throw incompatible();
         }
     }
 
@@ -96,8 +97,19 @@ class ReplacementPolicy {
         }
     }
 
+    boolean validLocation(Transition transition, String location) {
+        if (location == null || !location.startsWith("file:/") || location.length() > 4096) return false;
+        try {
+            Path root = Path.of(URI.create(transition.directory()));
+            Path candidate = Path.of(URI.create(location));
+            return candidate.equals(candidate.normalize()) && !candidate.equals(root) && candidate.startsWith(root);
+        } catch (IllegalArgumentException invalid) {
+            return false;
+        }
+    }
+
     void requireReadable(Transition transition, String location) {
-        if (location == null || !location.startsWith("file:/")) throw incompatible();
+        if (!validLocation(transition, location)) throw incompatible();
         try {
             Path root = root(transition).toRealPath();
             Path path = Path.of(URI.create(location)).toRealPath();

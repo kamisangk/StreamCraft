@@ -475,6 +475,73 @@ class DeploymentCoordinatorTests {
         verify(gateway, times(3)).submit(any());
     }
 
+    @Test
+    void recheckAfterLostStopResponseObservesOnlyAndRecoveryRequiresFreshConfirmation() throws Exception {
+        var first = runningKafka(true);
+        var attempt = coordinator.confirm(plans.prepare(OWNER, id, 3, 1), uuid());
+        when(savepoints.stop(any(), any(), any(), any())).thenThrow(new IllegalStateException("lost response"));
+        worker.process(row(attempt));
+        assertThat(view(attempt).reason()).isEqualTo("UNCONFIRMED");
+        when(savepoints.poll(any(), any(), any())).thenReturn(new Result("PENDING", null));
+        for (int i = 0; i < 12; i++) worker.process(row(attempt));
+        assertThat(view(attempt).phase()).isEqualTo("NEEDS_REVIEW");
+        assertThatThrownBy(() -> plans.prepare(OWNER, id, 3, 1, true)).isInstanceOf(ReleasePlans.Rejected.class);
+        coordinator.recheck(OWNER, attempt.deploymentId());
+        Path path = Files.createTempDirectory(directory, "savepoint");
+        Files.writeString(path.resolve("_metadata"), "saved");
+        String location = path.toUri().toString();
+        when(savepoints.poll(any(), any(), any())).thenReturn(new Result("COMPLETED", location));
+        worker.process(row(attempt));
+        when(metrics.observeJob(any(), eq(first.jobId()))).thenReturn(MISSING, observed("CANCELED"), observed("FINISHED"));
+        worker.process(row(attempt));
+        assertThat(view(attempt).oldState()).isEqualTo("UNKNOWN");
+        worker.process(row(attempt));
+        assertThat(view(attempt).oldState()).isEqualTo("CANCELED");
+        worker.process(row(attempt));
+        assertThat(view(attempt).phase()).isEqualTo("RECOVERY_REQUIRED");
+        verify(gateway).submit(any());
+        verify(savepoints).stop(any(), any(), any(), any());
+        var recoveryPlan = plans.prepare(OWNER, id, 3, 1, true);
+        assertThat(recoveryPlan.priorJobId()).isEqualTo(first.jobId());
+        assertThat(recoveryPlan.transition().position()).isEqualTo(location);
+        var recovery = coordinator.confirm(recoveryPlan, uuid());
+        worker.process(row(recovery));
+        verify(gateway, times(2)).submit(any());
+    }
+
+    @Test
+    void revokedAdminAndStaleTargetNeverStopAndExpiredSnapshotNeedsNewPlan() throws Exception {
+        var first = runningKafka(true);
+        var denied = coordinator.confirm(plans.prepare(OWNER, id, 3, 1), uuid());
+        when(access.allowed(OWNER)).thenReturn(false);
+        worker.process(row(denied));
+        assertThat(view(denied).reason()).isEqualTo("ACCESS_REVOKED");
+        when(access.allowed(OWNER)).thenReturn(true);
+        var stale = coordinator.confirm(plans.prepare(OWNER, id, 3, 1), uuid());
+        String original = target.getConnectionRevision();
+        target.setConnectionRevision(uuid());
+        targets.saveAndFlush(target);
+        worker.process(row(stale));
+        assertThat(view(stale).reason()).isEqualTo("TARGET_CHANGED");
+        target.setConnectionRevision(original);
+        targets.saveAndFlush(target);
+        verify(savepoints, never()).stop(any(), any(), any(), any());
+        var accepted = coordinator.confirm(plans.prepare(OWNER, id, 3, 1), uuid());
+        worker.process(row(accepted));
+        Path path = Files.createTempDirectory(directory, "savepoint");
+        Files.writeString(path.resolve("_metadata"), "saved");
+        when(savepoints.poll(any(), any(), any())).thenReturn(new Result("COMPLETED", path.toUri().toString()));
+        worker.process(row(accepted));
+        jdbc.update("update pipeline_executions set expires_at_ms = 0 where deployment_id = ?", accepted.deploymentId());
+        when(metrics.observeJob(any(), eq(first.jobId()))).thenReturn(observed("FINISHED"));
+        worker().process(row(accepted));
+        assertThat(view(accepted).phase()).isEqualTo("RECOVERY_REQUIRED");
+        verify(gateway).submit(any());
+        var recovery = plans.prepare(OWNER, id, 3, 1, true);
+        assertThat(recovery.transition().mode()).isEqualTo(ReleasePlan.Mode.RECOVER);
+        assertThat(coordinator.confirm(recovery, uuid()).baseRevision()).isEqualTo(4);
+    }
+
     private Deployment runningKafka(boolean eligible) {
         when(gateway.supportsRestore()).thenReturn(eligible);
         crud.save(new SavePipelineRequest(id, pipeline.getName(), null, ReleaseApiTests.KAFKA, 1L));
