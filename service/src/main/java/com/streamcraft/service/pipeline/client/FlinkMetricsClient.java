@@ -84,6 +84,9 @@ public class FlinkMetricsClient {
         String jobUrl = jobUrl(flinkRestUrl, jobId);
         try {
             JsonNode job = get(URI.create(jobUrl), request(target));
+            if (job.has("jid") && !jobId.equalsIgnoreCase(job.path("jid").textValue())) {
+                throw new IllegalStateException("Unexpected Flink job identity.");
+            }
             return new JobDetails(jobUrl, jobId, mapFlinkStateToRunStatus(job.path("state").asText()),
                     job.path("start-time").asLong(), job.path("vertices"), target);
         } catch (HttpClientErrorException exception) {

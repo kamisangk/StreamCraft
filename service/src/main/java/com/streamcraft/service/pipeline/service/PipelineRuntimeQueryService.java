@@ -6,6 +6,8 @@ import com.streamcraft.service.pipeline.model.Pipeline;
 import com.streamcraft.service.pipeline.model.PipelineMetrics;
 import com.streamcraft.service.pipeline.model.PipelineRunStatus;
 import com.streamcraft.service.pipeline.persistence.PipelineRepository;
+import com.streamcraft.service.pipeline.web.PipelineMonitorGraphResponse;
+import com.streamcraft.service.pipeline.web.PipelineVersionsResponse;
 import com.streamcraft.service.runtime.model.FlinkRuntimeTarget;
 import java.util.ArrayList;
 import java.util.List;
@@ -44,8 +46,16 @@ public class PipelineRuntimeQueryService {
                 : repository.findTop2ByNameIgnoreCase(name);
     }
 
-    public JobObservation observeJob(String jobId) {
-        return runtimeStateSupport.observeJob(jobId);
+    public JobObservation observeJob(PipelineRepository.StoredJob job) {
+        return runtimeStateSupport.observeStoredJob(job.getId(), job.getLastJobId());
+    }
+
+    public PipelineVersionsResponse getVersions(Long id) {
+        return runtimeStateSupport.versions(getStored(id));
+    }
+
+    public PipelineMonitorGraphResponse getMonitorGraph(Long id) {
+        return runtimeStateSupport.monitorGraph(getStored(id));
     }
 
     public List<Pipeline> list() {

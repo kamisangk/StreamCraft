@@ -14,6 +14,7 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 import com.streamcraft.service.pipeline.client.FlinkMetricsClient;
 import com.streamcraft.service.pipeline.model.PipelineRunStatus;
 import com.streamcraft.service.pipeline.persistence.PipelineRepository;
+import com.streamcraft.service.pipeline.service.PipelineExecutionSnapshots;
 import com.streamcraft.service.pipeline.service.PipelineRuntimeQueryService;
 import com.streamcraft.service.pipeline.service.PipelineRuntimeStateSupport;
 import com.streamcraft.service.runtime.model.FlinkRuntimeTarget;
@@ -33,8 +34,9 @@ class StatusEvidenceServiceTest {
     private final FlinkRuntimeTargetService targets = mock(FlinkRuntimeTargetService.class);
     private final RestTemplate http = new RestTemplate();
     private final MockRestServiceServer server = MockRestServiceServer.bindTo(http).build();
+    private final PipelineExecutionSnapshots snapshots = mock(PipelineExecutionSnapshots.class);
     private final StatusEvidenceService service = new StatusEvidenceService(new PipelineRuntimeQueryService(
-            repository, new PipelineRuntimeStateSupport(null, targets, new FlinkMetricsClient(http))));
+            repository, new PipelineRuntimeStateSupport(null, targets, new FlinkMetricsClient(http), null, snapshots)));
 
     private void select(String jobId) {
         var stored = mock(PipelineRepository.StoredJob.class);
@@ -45,6 +47,7 @@ class StatusEvidenceServiceTest {
         FlinkRuntimeTarget target = new FlinkRuntimeTarget();
         target.setJobManagerUrl("http://private");
         when(targets.findTarget()).thenReturn(Optional.of(target));
+        when(snapshots.targetMatches(7L, jobId, target)).thenReturn(true);
     }
 
     @Test

@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.streamcraft.service.config.UiMessageService;
 import com.streamcraft.service.pipeline.model.Pipeline;
 import com.streamcraft.service.pipeline.persistence.PipelineRepository;
+import com.streamcraft.service.pipeline.web.PipelineMonitorGraphResponse;
 import com.streamcraft.service.pipeline.web.PipelinePreviewOutputResponse;
 import com.streamcraft.service.pipeline.web.PipelinePreviewResponse;
 import java.io.IOException;
@@ -24,6 +25,7 @@ public class PipelineDefinitionService {
     private final PipelineDefinitionValidator validator;
     private final PipelineDefinitionNormalizer definitionNormalizer;
     private final UiMessageService messages;
+    private final PipelineExecutionSnapshots snapshots;
 
     @Autowired
     public PipelineDefinitionService(
@@ -31,7 +33,9 @@ public class PipelineDefinitionService {
             ObjectMapper objectMapper,
             PipelineDefinitionValidator validator,
             PipelineDefinitionNormalizer definitionNormalizer,
-            UiMessageService messages) {
+            UiMessageService messages,
+            PipelineExecutionSnapshots snapshots) {
+        this.snapshots = snapshots;
         this.repository = repository;
         this.objectMapper = objectMapper;
         this.validator = validator;
@@ -43,8 +47,37 @@ public class PipelineDefinitionService {
             PipelineRepository repository,
             ObjectMapper objectMapper,
             PipelineDefinitionValidator validator,
+            PipelineDefinitionNormalizer definitionNormalizer,
+            UiMessageService messages) {
+        this(repository, objectMapper, validator, definitionNormalizer, messages, null);
+    }
+
+    public PipelineDefinitionService(
+            PipelineRepository repository,
+            ObjectMapper objectMapper,
+            PipelineDefinitionValidator validator,
             PipelineDefinitionNormalizer definitionNormalizer) {
         this(repository, objectMapper, validator, definitionNormalizer, UiMessageService.englishFallback());
+    }
+
+    @Transactional(readOnly = true)
+    public JsonNode getCoreDefinition(Long id, String deploymentId) {
+        if (deploymentId == null) {
+            if (snapshots.requiresDeploymentId(id)) {
+                throw new IllegalArgumentException(messages.get("pipeline.error.snapshotUnavailable"));
+            }
+            return getDefinition(id);
+        }
+        // The normalized document was frozen on acceptance. Never normalize or repair it against today's head.
+        try {
+            JsonNode definition = objectMapper.readTree(snapshots.resolve(id, deploymentId));
+            if (definition != null && definition.isObject()) {
+                return definition;
+            }
+        } catch (IOException | IllegalArgumentException | IllegalStateException ignored) {
+            // Do not disclose which reference, credential or pipeline failed validation.
+        }
+        throw new IllegalArgumentException(messages.get("pipeline.error.snapshotUnavailable"));
     }
 
     public String normalizeAndValidateForSave(String definitionJson) {
@@ -85,6 +118,14 @@ public class PipelineDefinitionService {
                         titleByNodeId.getOrDefault(output.nodeId(), output.nodeId()),
                         output.records()))
                 .toList());
+    }
+
+    PipelineMonitorGraphResponse monitorGraph(String jobId, long revision, String definitionJson) {
+        try {
+            return PipelineMonitorGraphResponse.from(jobId, revision, objectMapper.readTree(definitionJson));
+        } catch (IOException ex) {
+            return PipelineMonitorGraphResponse.unavailable(jobId);
+        }
     }
 
     DefinitionNodes parseDefinitionNodes(String definitionJson) throws IOException {

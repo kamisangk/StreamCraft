@@ -1,6 +1,7 @@
 package com.streamcraft.service.pipeline.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -36,7 +37,7 @@ class RuntimeSnapshotQueryTest {
 
     @Test
     void overviewAndMonitorReadOneCurrentTargetPerRefresh() {
-        var support = new PipelineRuntimeStateSupport(null, targets, null);
+        var support = new PipelineRuntimeStateSupport(null, targets, null, null, mock(PipelineExecutionSnapshots.class));
         var query = new PipelineRuntimeQueryService(repository, support);
         var overview = new OverviewService(targets, query, mapper);
         var monitor = new GlobalTaskMonitorService(query, targets);
@@ -94,7 +95,10 @@ class RuntimeSnapshotQueryTest {
 
     private PipelineRuntimeStateSupport support(RestTemplate rest) {
         var definitions = new PipelineDefinitionService(repository, mapper, null, null);
-        return new PipelineRuntimeStateSupport(definitions, targets, new FlinkMetricsClient(rest));
+        var snapshots = mock(PipelineExecutionSnapshots.class);
+        when(snapshots.targetMatches(any(Pipeline.class), any())).thenReturn(true);
+        when(snapshots.definitionFor(any(), any())).thenReturn("{\"nodes\":[]}");
+        return new PipelineRuntimeStateSupport(definitions, targets, new FlinkMetricsClient(rest), null, snapshots);
     }
 
     private static FlinkRuntimeTarget target() {

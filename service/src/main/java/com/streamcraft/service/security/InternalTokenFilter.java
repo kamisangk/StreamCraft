@@ -22,6 +22,12 @@ import org.springframework.web.filter.OncePerRequestFilter;
 @Component
 public class InternalTokenFilter extends OncePerRequestFilter {
 
+    private static final String INTERNAL_READER = InternalTokenFilter.class.getName() + ".reader";
+
+    public static boolean isInternalReader(HttpServletRequest request) {
+        return Boolean.TRUE.equals(request.getAttribute(INTERNAL_READER));
+    }
+
     private final InternalAccessProperties properties;
     private final RequestMatcher requestMatcher =
             new AntPathRequestMatcher("/api/pipelines/*/definition", "GET");
@@ -40,15 +46,14 @@ public class InternalTokenFilter extends OncePerRequestFilter {
             HttpServletRequest request,
             HttpServletResponse response,
             FilterChain filterChain) throws ServletException, IOException {
-        Authentication currentAuthentication = SecurityContextHolder.getContext().getAuthentication();
-        if (isAuthenticated(currentAuthentication)) {
-            filterChain.doFilter(request, response);
-            return;
-        }
-
         String token = request.getHeader(properties.headerName());
         if (!StringUtils.hasText(token)) {
             filterChain.doFilter(request, response);
+            return;
+        }
+        // A Core request must never fall through to an editor session's unscoped definition.
+        if (isAuthenticated(SecurityContextHolder.getContext().getAuthentication())) {
+            response.sendError(HttpServletResponse.SC_FORBIDDEN);
             return;
         }
         if (!token.equals(properties.token())) {
@@ -58,12 +63,13 @@ public class InternalTokenFilter extends OncePerRequestFilter {
 
         UsernamePasswordAuthenticationToken authentication = UsernamePasswordAuthenticationToken.authenticated(
                 "streamcraft-internal",
-                token,
+                null,
                 List.of(new SimpleGrantedAuthority("ROLE_INTERNAL")));
         authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
         SecurityContext context = SecurityContextHolder.createEmptyContext();
         context.setAuthentication(authentication);
         SecurityContextHolder.setContext(context);
+        request.setAttribute(INTERNAL_READER, Boolean.TRUE);
         filterChain.doFilter(request, response);
     }
 

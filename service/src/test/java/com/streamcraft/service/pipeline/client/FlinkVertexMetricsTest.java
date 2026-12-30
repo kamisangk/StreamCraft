@@ -1,6 +1,7 @@
 package com.streamcraft.service.pipeline.client;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withServerError;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
@@ -23,6 +24,16 @@ class FlinkVertexMetricsTest {
     private final RestTemplate rest = new RestTemplate();
     private final MockRestServiceServer server = MockRestServiceServer.createServer(rest);
     private final FlinkMetricsClient client = new FlinkMetricsClient(rest);
+
+    @Test
+    void mismatchedFlinkIdentityCannotSupplyVertexMetrics() {
+        expect(JOB, """
+                {"jid":"foreign", "state":"RUNNING", "vertices":[]}
+                """);
+        assertThatThrownBy(() -> client.getJobMetrics(BASE, "job", List.of("node"), Map.of()))
+                .isInstanceOf(RuntimeException.class);
+        server.verify();
+    }
 
     @ParameterizedTest
     @ValueSource(strings = {"FINISHED", "CANCELED"})

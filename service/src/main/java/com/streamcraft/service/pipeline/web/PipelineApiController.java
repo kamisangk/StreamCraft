@@ -5,6 +5,8 @@ import com.streamcraft.service.pipeline.service.PipelineCrudService;
 import com.streamcraft.service.pipeline.service.PipelineDefinitionService;
 import com.streamcraft.service.pipeline.service.PipelineExecutionService;
 import com.streamcraft.service.pipeline.service.PipelineRuntimeQueryService;
+import com.streamcraft.service.security.InternalTokenFilter;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import java.util.List;
 import java.util.Map;
@@ -22,6 +24,8 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/pipelines")
 public class PipelineApiController {
+
+    private static final String REVISION_HEADER = "X-Pipeline-Revision";
 
     private final PipelineCrudService pipelineCrudService;
     private final PipelineDefinitionService pipelineDefinitionService;
@@ -41,8 +45,10 @@ public class PipelineApiController {
 
     @PostMapping
     public ResponseEntity<PipelineSummaryResponse> save(@Valid @RequestBody SavePipelineRequest request) {
+        var saved = pipelineCrudService.save(request);
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(PipelineSummaryResponse.from(pipelineCrudService.save(request)));
+                .header(REVISION_HEADER, Long.toString(saved.getEditRevision()))
+                .body(PipelineSummaryResponse.from(saved));
     }
 
     @GetMapping
@@ -53,13 +59,39 @@ public class PipelineApiController {
     }
 
     @GetMapping("/{id}")
-    public PipelineDetailResponse get(@PathVariable Long id) {
-        return PipelineDetailResponse.from(pipelineRuntimeQueryService.getRuntimeStatusSnapshot(id));
+    public ResponseEntity<PipelineDetailResponse> get(@PathVariable Long id) {
+        var snapshot = pipelineRuntimeQueryService.getRuntimeStatusSnapshot(id);
+        return ResponseEntity.ok()
+                .header(REVISION_HEADER, Long.toString(snapshot.pipeline().getEditRevision()))
+                .body(PipelineDetailResponse.from(snapshot));
+    }
+
+    @GetMapping("/{id}/versions")
+    public PipelineVersionsResponse versions(@PathVariable Long id) {
+        return pipelineRuntimeQueryService.getVersions(id);
+    }
+
+    @GetMapping("/{id}/monitor-graph")
+    public PipelineMonitorGraphResponse monitorGraph(@PathVariable Long id) {
+        return pipelineRuntimeQueryService.getMonitorGraph(id);
     }
 
     @GetMapping("/{id}/definition")
-    public PipelineDefinitionResponse definition(@PathVariable Long id) {
-        return PipelineDefinitionResponse.from(pipelineDefinitionService.getDefinition(id));
+    public ResponseEntity<PipelineDefinitionResponse> definition(@PathVariable Long id, HttpServletRequest request) {
+        boolean internal = InternalTokenFilter.isInternalReader(request);
+        if (request.getQueryString() == null && request.getParameterMap().isEmpty()) {
+            var definition = internal ? pipelineDefinitionService.getCoreDefinition(id, null)
+                    : pipelineDefinitionService.getDefinition(id);
+            return ResponseEntity.ok(PipelineDefinitionResponse.from(definition));
+        }
+        if (!internal) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
+        String[] ids = request.getParameterValues("deploymentId");
+        if (request.getParameterMap().size() != 1 || ids == null || ids.length != 1 || ids[0].isBlank()) {
+            return ResponseEntity.badRequest().build();
+        }
+        return ResponseEntity.ok(PipelineDefinitionResponse.from(pipelineDefinitionService.getCoreDefinition(id, ids[0])));
     }
 
     @PostMapping("/{id}/run")

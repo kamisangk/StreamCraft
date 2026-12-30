@@ -30,7 +30,7 @@ public class StatusEvidenceService {
         if (matches.isEmpty()) return needsInput("PIPELINE_NOT_FOUND");
         if (matches.size() != 1) return needsInput("AMBIGUOUS");
         StoredJob stored = matches.get(0);
-        JobObservation job = queries.observeJob(stored.getLastJobId());
+        JobObservation job = queries.observeJob(stored);
         Map<String, Metric> metrics = Map.of("durationMs", Metric.of(job.durationMs()),
                 "runningTasks", Metric.of(job.runningTasks()), "totalTasks", Metric.of(job.totalTasks()));
         boolean complete = metrics.values().stream().allMatch(Metric::available);
@@ -43,7 +43,7 @@ public class StatusEvidenceService {
         return new StatusEvidence(Instant.now(), source, coverage,
                 coverage.equals("PARTIAL") ? "MISSING_METRICS" : job.reason(), stored.getId(),
                 status(stored.getLastRunStatus()), job.rawState(), status(job.status()), metrics, Map.of(),
-                List.of("NO_TARGET", "MISSING_JOB_ID", "INVALID_JOB_ID").contains(job.reason()) ? "UNKNOWN" : "STANDALONE");
+                List.of("NO_TARGET", "TARGET_CHANGED", "MISSING_JOB_ID", "INVALID_JOB_ID").contains(job.reason()) ? "UNKNOWN" : "STANDALONE");
     }
 
     private StatusEvidence platform() {
