@@ -56,12 +56,25 @@
         for (const button of el('panel').querySelectorAll('button:not(#draft-close)')) button.disabled = busy;
     }
 
+    function clearReview() {
+        draft = null;
+        el('table').hidden = true;
+        el('samples').replaceChildren();
+        if (!editor) el('link').removeAttribute('href');
+    }
+
+    el('input').addEventListener('input', () => {
+        clearReview();
+        el('status').textContent = '';
+        refresh();
+    });
+
     function invalidate() {
         generation++;
         if (busy || draft || undo) el('status').textContent = t('CONFLICT');
         busy = false;
-        draft = undo = session = null;
-        el('table').hidden = true;
+        undo = session = null;
+        clearReview();
         refresh();
     }
 
@@ -116,7 +129,7 @@
     form.addEventListener('submit', event => {
         event.preventDefault();
         perform('loading', async current => {
-            draft = null;
+            clearReview();
             refresh();
             const body = {...context(), ...session, instruction: el('input').value.trim()};
             const {pipelineId} = body;
@@ -167,10 +180,28 @@
         return;
     }
 
+    function createNodes(definition) {
+        const nodes = definition.nodes.map(normalizeNode);
+        const {KAFKA_SOURCE: source, FILTER: filter, MYSQL_SINK: matched, KAFKA_SINK: rejected} =
+            Object.fromEntries(nodes.map(node => [node.operator, node]));
+        const gap = CANVAS_NODE_PADDING;
+        if (filter.ui.x >= source.ui.x + NODE_WIDTH + gap
+            && matched.ui.x >= filter.ui.x + canvasWidthFootprintForNode(filter) + gap
+            && rejected.ui.y >= matched.ui.y + NODE_HEIGHT + gap) return nodes;
+
+        // Stagger the two branches around the filter when clamping collapses columns.
+        const {width, height} = byId('canvas-drop-zone').getBoundingClientRect();
+        const step = Math.min(NODE_HEIGHT + 48, Math.floor((height - 2 * gap - NODE_HEIGHT) / 3));
+        source.ui = {x: gap, y: gap};
+        matched.ui = clampCanvasNodePosition(matched, width, gap + step);
+        filter.ui = clampCanvasNodePosition(filter, gap, gap + 2 * step);
+        rejected.ui = clampCanvasNodePosition(rejected, width, gap + 3 * step);
+        return nodes;
+    }
+
     function changed(message) {
         clearPreviewResults();
-        draft = null;
-        el('table').hidden = true;
+        clearReview();
         markDirty(true);
         el('input').value = '';
         el('status').textContent = t(message);
@@ -187,7 +218,7 @@
             && verified.nodeId === draft.nodeId && verified.expression === draft.expression);
         const previous = {nodes: state.nodes, edges: state.edges, dirty: state.hasUnsavedChanges};
         if (draft.definition) {
-            state.nodes = draft.definition.nodes.map(normalizeNode);
+            state.nodes = createNodes(draft.definition);
             state.edges = draft.definition.edges.map(normalizeEdge);
         } else {
             state.nodes = state.nodes.map(node => node.id !== draft.nodeId ? node :

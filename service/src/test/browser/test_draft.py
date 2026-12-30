@@ -80,6 +80,37 @@ class DraftTest(unittest.TestCase):
         page.fill('#draft-input', page.get_attribute('#draft-input', 'placeholder'))
         page.click('#draft-generate')
 
+    def test_new_instruction_clears_review_and_keeps_session(self):
+        page = self.page
+        page.goto(studio.ORIGIN + '/ai')
+        self.generate()
+        page.click('#draft-preview')
+        expect(page.locator('#draft-table')).to_be_visible()
+        page.fill('#draft-input', 'Change threshold to 200')
+        expect(page.locator('#draft-review')).to_be_hidden()
+        self.assertIsNone(page.get_attribute('#draft-link', 'href'))
+        expect(page.locator('#draft-samples tr')).to_have_count(0)
+        page.click('#draft-generate')
+        expect(page.locator('#draft-review')).to_be_visible()
+        self.assertEqual(self.draft['draftRevision'], 2)
+
+    def test_desktop_create_layout(self):
+        page = self.page
+        page.set_viewport_size(dict(width=1280, height=900))
+        page.goto(studio.ORIGIN + '/studio')
+        page.click('#draft-open')
+        self.generate()
+        page.click('#draft-apply')
+        cards = page.locator('#nodes-layer .draggable-node')
+        expect(cards).to_have_count(4)
+        boxes = cards.evaluate_all('cards => cards.map(card => card.getBoundingClientRect().toJSON())')
+        for i, a in enumerate(boxes):
+            for b in boxes[:i]:
+                self.assertTrue(a['left'] >= b['right'] or b['left'] >= a['right']
+                                or a['top'] >= b['bottom'] or b['top'] >= a['bottom'], (a, b))
+        page.fill('#draft-input', 'Change threshold to 200')
+        expect(page.locator('#draft-undo')).to_be_visible()
+
     def test_handoff_compare_and_undo(self):
         page = self.page
         page.goto(studio.ORIGIN + '/ai')
