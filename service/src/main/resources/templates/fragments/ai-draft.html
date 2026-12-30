@@ -1,0 +1,63 @@
+<section xmlns:th="http://www.thymeleaf.org" th:fragment="panel(editor)" id="draft-panel"
+         th:classappend="${editor} ? 'draft-floating'" th:hidden="${editor}" aria-labelledby="draft-title">
+    <div class="draft-row">
+        <h2 id="draft-title"><i class="sc-icon" data-lucide="git-branch"></i><span th:text="#{ai.draft.title}"></span></h2>
+        <button th:if="${editor}" class="sc-btn-icon" id="draft-close" type="button" th:aria-label="#{ai.draft.close}">&#215;</button>
+    </div>
+    <form id="draft-form" autocomplete="off" th:attr="data-header=${_csrf.headerName},data-token=${_csrf.token}">
+        <label th:unless="${editor}" for="draft-id" th:text="#{ai.draft.scope}"></label>
+        <input th:unless="${editor}" id="draft-id" class="sc-input" inputmode="numeric" pattern="[0-9]+" th:placeholder="#{ai.draft.new}">
+        <label for="draft-input" th:text="#{ai.draft.instruction}"></label>
+        <textarea id="draft-input" class="sc-input" required rows="3" maxlength="1024" aria-describedby="draft-note"></textarea>
+        <div class="draft-row">
+            <p id="draft-note" th:text="#{ai.draft.note}"></p>
+            <button class="sc-btn-primary" type="submit" id="draft-generate" th:text="#{ai.draft.generate}"></button>
+        </div>
+    </form>
+    <p role="status" id="draft-status"></p>
+    <div id="draft-review" hidden>
+        <h3 id="draft-target"></h3>
+        <code id="draft-change"></code>
+        <p id="draft-branches" th:text="#{ai.draft.branches}"></p>
+        <p id="draft-required" th:text="#{ai.draft.required}"></p>
+        <table id="draft-table" hidden>
+            <caption th:text="#{ai.draft.samples}"></caption>
+            <thead><tr><th th:text="#{ai.draft.amount}"></th><th th:text="#{ai.draft.before}"></th><th th:text="#{ai.draft.after}"></th></tr></thead>
+            <tbody id="draft-samples"></tbody>
+        </table>
+        <div class="draft-row">
+            <button id="draft-preview" class="sc-btn-secondary" type="button" th:text="#{ai.draft.preview}"></button>
+            <button th:if="${editor}" id="draft-apply" class="sc-btn-primary" type="button" th:text="#{ai.draft.apply}"></button>
+            <a th:unless="${editor}" id="draft-link" class="sc-btn-primary" th:text="#{ai.draft.continue}"></a>
+        </div>
+    </div>
+    <button th:if="${editor}" id="draft-undo" hidden type="button" class="sc-btn-secondary" th:text="#{ai.draft.undo}"></button>
+    <style>
+        #draft-panel { margin-top:18px; padding:20px; min-width:0; border:1px solid var(--sc-border); border-radius:14px;
+            color:var(--sc-text); background:var(--sc-card); box-shadow:var(--sc-shadow-soft); font-size:14px; overflow-wrap:anywhere; }
+        #draft-panel[hidden], #draft-panel [hidden] { display:none; }
+        #draft-panel.draft-floating { position:fixed; z-index:60; right:12px; top:min(90px,12vh); width:min(425px,100vw - 24px);
+            max-height:calc(88dvh - 20px); overflow:auto; overscroll-behavior:contain; margin:0; background:var(--sc-card-strong); }
+        .draft-row, #draft-title { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+        .draft-row { justify-content:space-between; }
+        #draft-title { font-size:17px; font-weight:600; }
+        #draft-title svg, #draft-status { color:var(--sc-accent); }
+        #draft-close { font-size:22px; }
+        #draft-panel label, #draft-target { display:block; font-weight:600; margin:14px 0 6px; }
+        #draft-id { max-width:280px; }
+        #draft-panel p, #draft-table { font-size:13px; }
+        #draft-panel p:not(#draft-note), #draft-panel .draft-row:not(:first-child), #draft-undo { margin-top:10px; }
+        #draft-note, #draft-branches { color:var(--sc-text-body); }
+        #draft-note { flex:1 1 200px; }
+        #draft-panel :is(.sc-btn-primary,.sc-btn-secondary) { padding:9px 14px; }
+        #draft-panel button:disabled { opacity:.55; cursor:wait; }
+        #draft-review { border-top:1px solid var(--sc-border); margin-top:14px; }
+        #draft-change { display:block; padding:10px; background:var(--sc-accent-soft); border-radius:7px; }
+        #draft-required { padding-left:10px; border-left:3px solid var(--sc-warning); }
+        #draft-table { width:100%; text-align:left; font-variant-numeric:tabular-nums; }
+        #draft-table caption { text-align:left; font-weight:600; margin:14px 0 6px; }
+        #draft-table :is(th,td) { border-bottom:1px solid var(--sc-border-soft); padding:6px; }
+        #draft-table .draft-changed { font-weight:600; background:var(--sc-accent-soft); color:var(--sc-accent); }
+    </style>
+    <script defer th:src="@{/js/ai-draft.js}" src="/js/ai-draft.js"></script>
+</section>

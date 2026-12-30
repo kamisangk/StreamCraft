@@ -5,6 +5,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import java.util.Locale;
 import java.util.Optional;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.info.BuildProperties;
 import org.springframework.context.MessageSource;
 import org.springframework.context.support.ResourceBundleMessageSource;
@@ -68,6 +69,11 @@ public class PageController {
     @ModelAttribute("assistantAllowed")
     public boolean assistantAllowed(Authentication authentication) {
         return assistant != null && assistant.allowed(authentication);
+    }
+
+    @ModelAttribute("draftsEnabled")
+    public boolean draftsEnabled(@Value("${streamcraft.ai.drafts.enabled:false}") boolean enabled) {
+        return enabled;
     }
 
     @GetMapping("/ai")

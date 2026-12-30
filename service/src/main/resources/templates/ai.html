@@ -9,9 +9,12 @@
         <div class="ai-console">
             <div class="ai-row">
                 <h1 th:text="#{ai.title}"></h1>
-                <span class="ai-tag" th:text="#{ai.readOnly}"></span>
+                <span th:unless="${draftsEnabled}" class="ai-tag" th:text="#{ai.readOnly}"></span>
                 <a class="ai-link" th:href="@{/pipelines}" th:text="#{nav.pipelines}"></a>
             </div>
+            <th:block th:if="${draftsEnabled}">
+                <section th:replace="~{fragments/ai-draft :: panel(false)}"></section>
+            </th:block>
             <div class="ai-layout">
                 <form id="ai-form" autocomplete="off" class="ai-panel"
                       th:attr="data-header=${_csrf.headerName},data-token=${_csrf.token}">

@@ -104,6 +104,20 @@ function reply(body, revision, status = 200) {
     return Response.json(body, { status, headers });
 }
 
+test("draft changes invalidate late manual preview results", async () => {
+    const { context, state } = revisionPage();
+    context.canPreviewDefinition = () => ({ ok: true });
+    let finish;
+    context.fetch = () => new Promise(resolve => { finish = resolve; });
+    const preview = context.previewPipeline();
+    assert.equal(state.preview.running, true);
+    context.clearPreviewResults();
+    finish(reply({ outputs: [{ nodeId: "old" }] }));
+    await preview;
+    assert.equal(state.preview.outputs.length, 0);
+    assert.equal(state.preview.running, false);
+});
+
 test("run stops on a conflicting save and retains the exact legacy base and unsaved canvas", async () => {
     const { context, state, elements } = revisionPage();
     const writes = [];

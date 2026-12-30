@@ -98,8 +98,9 @@ function isMonitorMode() {
     return state.pageMode === PAGE_MODE_MONITOR;
 }
 
-function markDirty() {
+function markDirty(fromDraft = false) {
     state.editSequence++;
+    if (fromDraft !== true) window.StreamCraftDraft?.invalidate();
     state.hasUnsavedChanges = true;
 }
 
@@ -482,7 +483,7 @@ function bootstrapStudioEditor() {
         bindInspectorInputs();
         bindToolbarActions();
         loadRuntimeTarget();
-        loadExistingPipeline();
+        state.editorReady = loadExistingPipeline();
         window.addEventListener("focus", refreshEditorVersions);
         return;
     }

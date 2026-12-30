@@ -87,6 +87,7 @@ async function previewPipeline() {
 
     clearPreviewResults();
     state.preview = { outputs: [], error: "", running: true, touched: true };
+    const pending = state.preview;
     renderStudio();
 
     try {
@@ -108,6 +109,7 @@ async function previewPipeline() {
         }
 
         const payload = await response.json();
+        if (state.preview !== pending) return;
         state.preview = {
             outputs: Array.isArray(payload.outputs) ? payload.outputs : [],
             error: "",
@@ -116,6 +118,7 @@ async function previewPipeline() {
         };
         showMessage("success", t("studio.preview.success", "Test execution completed."));
     } catch (error) {
+        if (state.preview !== pending) return;
         state.preview = {
             outputs: [],
             error: error.message || t("studio.preview.error", "Test execution failed."),
@@ -216,6 +219,7 @@ function checkBaseRevision() {
 async function loadExistingPipeline() {
     if (!isEditorMode()) return false;
     state.editorSession++;
+    window.StreamCraftDraft?.invalidate();
     state.versionRequestId++;
     state.versions = null;
     state.baseRevision = null;
@@ -295,6 +299,7 @@ async function savePipeline() {
             window.history.replaceState({}, "", `/studio/${payload.id}`);
         }
         state.baseRevision = responseRevision(response);
+        window.StreamCraftDraft?.invalidate();
         state.versions = null;
         refreshEditorVersions();
         applyRunStatus(payload);
