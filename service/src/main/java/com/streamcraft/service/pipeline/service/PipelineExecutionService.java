@@ -85,6 +85,12 @@ public class PipelineExecutionService {
         FlinkRuntimeTarget runtimeTarget = runtimeStateSupport.requireRuntimeTarget();
         String deploymentNamespace = requiresClaim ? requireDeploymentNamespace() : null;
         String jobId = generateJobId();
+        snapshots.assertManualRunAllowed(id);
+        // A retired managed binding still names the only target and JobID that can prove termination.
+        if (snapshots.managedJob(id, pipeline.getLastJobId()) && !snapshots.requiresDeploymentId(id)) {
+            checkTarget(id, pipeline.getLastJobId(), runtimeTarget);
+            if (confirmedStatus(pipeline, runtimeTarget) == PipelineRunStatus.RUNNING) throw alreadyRunning();
+        }
         snapshots.reconcileTerminal(id);
         if (pipeline.getLastRunStatus() == PipelineRunStatus.RUNNING && !snapshots.hasJobBinding(pipeline)) {
             checkTarget(id, pipeline.getLastJobId(), runtimeTarget);
@@ -131,6 +137,14 @@ public class PipelineExecutionService {
         }
     }
 
+    /** One call for a committed managed attempt. Only the coordinator may decide its outcome. */
+    public SubmitFlinkJobResponse submitManaged(Long id, String reference, String jobId, int parallelism,
+                                                 String namespace, FlinkRuntimeTarget target) {
+        checkTarget(id, jobId, runtimeStateSupport.requireRuntimeTarget());
+        return flinkJobGateway.submit(buildSubmitRequest(id, new RunPipelineRequest(parallelism, false),
+                target, jobId, namespace, reference));
+    }
+
     private void checkTarget(Long pipelineId, String jobId, FlinkRuntimeTarget target) {
         if (!snapshots.targetMatches(pipelineId, jobId, target)) {
             throw new IllegalArgumentException(messages.get("pipeline.error.targetChanged"));
@@ -168,6 +182,7 @@ public class PipelineExecutionService {
                 && (claim.getClaimedAt() == null || claim.getClaimedAt().plus(SUBMISSION_GRACE).isAfter(Instant.now()))) {
             return false;
         }
+        snapshots.assertNoPendingDeployment(claim.getPipelineId());
         checkTarget(claim.getPipelineId(), claim.getJobId(), runtimeTarget);
         Pipeline probe = new Pipeline();
         probe.setId(claim.getPipelineId());
@@ -244,6 +259,7 @@ public class PipelineExecutionService {
     }
 
     public Pipeline stop(Long id) {
+        snapshots.assertNoPendingDeployment(id);
         Pipeline pipeline = getStored(id);
         if (!hasText(pipeline.getLastJobId())) {
             throw new IllegalArgumentException(messages.get("pipeline.error.runningJobIdMissing"));
@@ -259,6 +275,7 @@ public class PipelineExecutionService {
         }
 
         checkTarget(id, pipeline.getLastJobId(), runtimeStateSupport.requireRuntimeTarget());
+        snapshots.assertNoPendingDeployment(id);
         StopFlinkJobResponse response;
         try {
             response = flinkJobGateway.stop(new StopFlinkJobRequest(

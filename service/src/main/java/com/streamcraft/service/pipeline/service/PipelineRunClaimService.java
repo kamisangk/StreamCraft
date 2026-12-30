@@ -79,6 +79,10 @@ public class PipelineRunClaimService {
         PipelineRunClaim claim = repository.findById(expected.getId())
                 .orElseThrow(() -> new ClaimConflictException(null));
         verifyVersion(expected, claim);
+        if (!java.util.Objects.equals(expected.getOwnerToken(), claim.getOwnerToken())
+                || !java.util.Objects.equals(expected.getJobId(), claim.getJobId())) {
+            throw new ClaimConflictException(claim);
+        }
         if (!claim.isActive()) {
             return;
         }

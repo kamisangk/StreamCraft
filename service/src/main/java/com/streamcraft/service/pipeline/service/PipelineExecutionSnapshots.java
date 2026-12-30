@@ -66,6 +66,22 @@ public class PipelineExecutionSnapshots {
         Long id = pipeline.getId();
         // pin takes the same short write lock as edits and deletion. No external calls in this transaction.
         long revision = revisions.pin(pipeline);
+        assertManualRunAllowed(id);
+        return issue(id, revision, jobId, target);
+    }
+
+    /** Caller has already locked and pinned this head and checked the last deployment under that lock. */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public String reserveManaged(Pipeline pipeline, String jobId, FlinkRuntimeTarget target) {
+        if (!enabled) throw unavailable();
+        Long id = pipeline.getId();
+        assertNoPendingDeployment(id);
+        // The coordinator checked this exact previous job on the reviewed target before opening the transaction.
+        if (pipeline.getLastJobId() != null) retire(id, pipeline.getLastJobId());
+        return issue(id, pipeline.getEditRevision(), jobId, target);
+    }
+
+    private String issue(Long id, long revision, String jobId, FlinkRuntimeTarget target) {
         if (requiresDeploymentId(id)) throw new IllegalArgumentException(messages.get("pipeline.error.executionActive"));
         String fingerprint = targetFingerprint(target);
         if (!fingerprint.equals(targetFingerprint(targets.requireTarget()))) throw targetChanged();
@@ -81,7 +97,13 @@ public class PipelineExecutionSnapshots {
 
     @Transactional
     public Pipeline submitted(Pipeline previous, String jobId, String message) {
-        Long id = previous.getId();
+        publish(previous.getId(), previous.getLastJobId(), jobId, PipelineRunStatus.RUNNING, message);
+        return entities.find(Pipeline.class, previous.getId());
+    }
+
+    /** Managed acknowledgements establish the accepted revision but cannot establish RUNNING. */
+    @Transactional
+    public void publish(Long id, String previous, String jobId, PipelineRunStatus status, String message) {
         Instant now = Instant.now();
         int changed = jdbc.update("""
                 update pipeline_executions set submitted_at_ms = ?
@@ -93,11 +115,20 @@ public class PipelineExecutionSnapshots {
                 update Pipeline p set p.lastJobId = :job, p.lastRunStatus = :status, p.lastRunMessage = :message,
                     p.lastSubmittedAt = :now, p.updatedAt = :now
                 where p.id = :id and (p.lastJobId = :previous or (p.lastJobId is null and :previous is null))
-                """).setParameter("job", jobId).setParameter("status", PipelineRunStatus.RUNNING)
+                """).setParameter("job", jobId).setParameter("status", status)
                 .setParameter("message", message).setParameter("now", now).setParameter("id", id)
-                .setParameter("previous", previous.getLastJobId()).executeUpdate();
+                .setParameter("previous", previous).executeUpdate();
         if (updated != 1) throw unavailable();
-        return entities.find(Pipeline.class, id);
+    }
+
+    @Transactional
+    public void observed(Long id, String jobId, PipelineRunStatus status) {
+        int updated = entities.createQuery("""
+                update Pipeline p set p.lastRunStatus = :status, p.updatedAt = :now
+                where p.id = :id and p.lastJobId = :job and p.lastRunStatus is null
+                """).setParameter("job", jobId).setParameter("status", status)
+                .setParameter("now", Instant.now()).setParameter("id", id).executeUpdate();
+        if (updated != 1) throw unavailable();
     }
 
     @Transactional(readOnly = true)
@@ -131,10 +162,36 @@ public class PipelineExecutionSnapshots {
                 pipelineId, jobId);
     }
 
+    // A managed startup failure requires a new review. The check in prepare runs under the head lock.
+    void assertManualRunAllowed(Long id) {
+        if (jdbc.queryForList("""
+                select phase from deployments where pipeline_id = ? order by attempt_no desc limit 1
+                """, String.class, id).stream().anyMatch(phase -> !"RUNNING".equals(phase))) {
+            throw new IllegalArgumentException(messages.get("pipeline.error.executionActive"));
+        }
+    }
+
+    public void assertNoPendingDeployment(Long id) {
+        if (!jdbc.queryForList("""
+                select d.deployment_id from deployments d join pipeline_executions e on e.deployment_id = d.deployment_id
+                where e.active_pipeline_id = ? and d.phase <> 'RUNNING'
+                """, String.class, id).isEmpty()) {
+            throw new IllegalArgumentException(messages.get("pipeline.error.executionActive"));
+        }
+    }
+
+    boolean managedJob(Long id, String jobId) {
+        return !jdbc.queryForList("""
+                select d.deployment_id from deployments d join pipeline_executions e on e.deployment_id = d.deployment_id
+                where e.pipeline_id = ? and e.job_id = ?
+                """, String.class, id, jobId).isEmpty();
+    }
+
     /** For async cancellation or natural completion. A missing job is not evidence of termination. */
     public void reconcileTerminal(Long pipelineId) {
         Execution current = active(pipelineId).orElse(null);
         if (current == null) return;
+        assertNoPendingDeployment(pipelineId);
         FlinkRuntimeTarget target = targets.requireTarget();
         if (!current.matches(target)) throw targetChanged();
         var observation = metrics.observeJob(target, current.jobId());
@@ -144,14 +201,14 @@ public class PipelineExecutionSnapshots {
         retire(pipelineId, current.jobId());
     }
 
-    static boolean terminal(FlinkMetricsClient.JobObservation observation) {
+    public static boolean terminal(FlinkMetricsClient.JobObservation observation) {
         return observation != null && "OK".equals(observation.reason()) && switch (observation.rawState()) {
             case "CANCELED", "FINISHED", "FAILED" -> true;
             default -> false;
         };
     }
 
-    boolean hasJobBinding(Pipeline pipeline) {
+    public boolean hasJobBinding(Pipeline pipeline) {
         return forJob(pipeline.getId(), pipeline.getLastJobId()).isPresent();
     }
 
@@ -204,7 +261,7 @@ public class PipelineExecutionSnapshots {
 
     // Connection identity includes ciphertext rotation even for old targets with no connectionRevision.
     // Length prefixes distinguish null and empty fields. Health checks only change excluded observations.
-    static String targetFingerprint(FlinkRuntimeTarget target) {
+    public static String targetFingerprint(FlinkRuntimeTarget target) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             Object[] fields = {target.getId(), target.getType(), target.getJobManagerUrl(), target.getConnectionRevision(),
