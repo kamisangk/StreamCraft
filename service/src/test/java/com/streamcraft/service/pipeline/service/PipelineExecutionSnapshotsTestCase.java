@@ -128,7 +128,7 @@ class PipelineExecutionSnapshotsTestCase {
     }
 
     @Test
-    void legacyRunsNeedExplicitTerminationBeforeRetry() {
+    void legacyRunsNeedExplicitTerminationBeforeRetry(@Autowired UiMessageService messages) {
         first.setLastJobId("0123456789abcdef0123456789abcdef");
         first.setLastRunStatus(PipelineRunStatus.RUNNING);
         pipelines.saveAndFlush(first);
@@ -136,8 +136,10 @@ class PipelineExecutionSnapshotsTestCase {
                 new JobObservation("JOB_NOT_FOUND", "UNKNOWN", null, null, null, null),
                 new JobObservation("OK", "RUNNING", PipelineRunStatus.RUNNING, null, null, null),
                 new JobObservation("OK", "FINISHED", PipelineRunStatus.STOPPED, null, null, null));
-        assertThatThrownBy(() -> service.run(first.getId(), null)).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> service.run(first.getId(), null)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.run(first.getId(), null)).isInstanceOf(IllegalArgumentException.class)
+                .hasMessage(messages.get("pipeline.error.jobUnconfirmed"));
+        assertThatThrownBy(() -> service.run(first.getId(), null)).isInstanceOf(IllegalArgumentException.class)
+                .hasMessage(messages.get("pipeline.error.executionActive"));
         verify(gateway, never()).submit(any());
         assertThat(service.run(first.getId(), null).getLastJobId()).isNotEqualTo(first.getLastJobId());
     }

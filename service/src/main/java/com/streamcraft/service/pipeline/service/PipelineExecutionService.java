@@ -88,7 +88,9 @@ public class PipelineExecutionService {
         snapshots.reconcileTerminal(id);
         if (pipeline.getLastRunStatus() == PipelineRunStatus.RUNNING && !snapshots.hasJobBinding(pipeline)) {
             checkTarget(id, pipeline.getLastJobId(), runtimeTarget);
-            if (confirmedStatus(pipeline, runtimeTarget) == PipelineRunStatus.RUNNING) throw alreadyRunning();
+            if (confirmedStatus(pipeline, runtimeTarget) == PipelineRunStatus.RUNNING) {
+                throw new IllegalArgumentException(messages.get("pipeline.error.executionActive"));
+            }
             releaseTerminalClaim(id, pipeline.getLastJobId());
         }
         // A legacy Kafka submission can predate lastJobId and the editable graph may now be non-Kafka.
