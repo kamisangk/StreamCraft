@@ -15,13 +15,16 @@ import java.util.jar.JarOutputStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.client.MockRestServiceServer;
+import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestTemplate;
 
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.*;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
 class FlinkSavepointTests {
@@ -63,6 +66,25 @@ class FlinkSavepointTests {
         assertThat(client.stop(target, JOB, "file:///store", TRIGGER)).isEqualTo(TRIGGER);
         assertThat(client.poll(target, JOB, TRIGGER).status()).isEqualTo("PENDING");
         assertThat(client.poll(target, JOB, TRIGGER)).isEqualTo(new FlinkSavepointClient.Result("COMPLETED", POINT));
+        server.verify();
+    }
+
+    @Test
+    void onlyExplicitStopRejectionsAreRefusals() {
+        for (var status : new HttpStatus[]{HttpStatus.BAD_REQUEST, HttpStatus.UNAUTHORIZED, HttpStatus.FORBIDDEN,
+                HttpStatus.NOT_FOUND, HttpStatus.CONFLICT}) {
+            server.expect(requestTo(URL + "/stop")).andRespond(withStatus(status));
+        }
+        server.expect(requestTo(URL + "/savepoints/" + TRIGGER)).andRespond(withStatus(HttpStatus.FORBIDDEN));
+        for (int i = 0; i < 3; i++) {
+            assertThatThrownBy(() -> client.stop(target, JOB, "file:///store", TRIGGER))
+                    .isInstanceOf(FlinkSavepointClient.Refused.class);
+        }
+        for (int i = 0; i < 2; i++) {
+            assertThatThrownBy(() -> client.stop(target, JOB, "file:///store", TRIGGER))
+                    .isInstanceOf(HttpClientErrorException.class);
+        }
+        assertThatThrownBy(() -> client.poll(target, JOB, TRIGGER)).isInstanceOf(HttpClientErrorException.class);
         server.verify();
     }
 

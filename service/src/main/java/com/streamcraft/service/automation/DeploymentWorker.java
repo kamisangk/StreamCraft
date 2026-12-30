@@ -144,6 +144,11 @@ class DeploymentWorker {
             if (stopping == null) return;
             try {
                 savepoints.stop(target, plan.priorJobId(), plan.transition().directory(), row.triggerId());
+            } catch (FlinkSavepointClient.Refused refusal) {
+                // Only an explicit refusal AND the original writer still running can return its fence.
+                if ("RUNNING".equals(oldState(stopping, target))) reject(stopping, "SAVEPOINT_FAILED");
+                else pending(stopping, Phase.SAVEPOINT_PENDING, "SAVEPOINT_FAILED", "UNKNOWN");
+                return;
             } catch (RuntimeException unknown) {
                 // The preallocated trigger is the only safe way to resolve a lost response.
                 pending(stopping, Phase.SAVEPOINT_PENDING, "UNCONFIRMED", "UNKNOWN");

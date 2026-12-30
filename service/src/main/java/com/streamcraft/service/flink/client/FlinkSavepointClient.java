@@ -11,6 +11,7 @@ import java.util.Map;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
+import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestTemplate;
 
 /** A single request per operation. The deployment worker owns the durable trigger and poll schedule. */
@@ -29,10 +30,21 @@ public class FlinkSavepointClient {
 
     public record Result(String status, String location) {}
 
+    /** The stop request was rejected. The worker still has to verify the previous job is running. */
+    public static final class Refused extends RuntimeException {}
+
     public String stop(FlinkRuntimeTarget target, String jobId, String directory, String triggerId) {
         filePath(directory);
         var body = Map.of("targetDirectory", directory, "drain", false, "triggerId", id(triggerId));
-        JsonNode response = request(target, jobId, "/stop", body);
+        JsonNode response;
+        try {
+            response = request(target, jobId, "/stop", body);
+        } catch (HttpClientErrorException error) {
+            switch (error.getStatusCode().value()) {
+                case 400, 401, 403 -> throw new Refused();
+                default -> throw error;
+            }
+        }
         if (!triggerId.equals(response.path("request-id").textValue())) {
             throw new IllegalStateException("Unexpected Flink savepoint trigger.");
         }

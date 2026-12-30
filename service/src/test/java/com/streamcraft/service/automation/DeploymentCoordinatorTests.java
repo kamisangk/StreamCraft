@@ -542,6 +542,25 @@ class DeploymentCoordinatorTests {
         assertThat(coordinator.confirm(recovery, uuid()).baseRevision()).isEqualTo(4);
     }
 
+    @Test
+    void definiteStopRefusalReturnsFenceOnlyAfterConfirmingOriginalJobStillRunning() {
+        var first = runningKafka(true);
+        var denied = coordinator.confirm(plans.prepare(OWNER, id, 3, 1), uuid());
+        when(savepoints.stop(any(), any(), any(), any())).thenThrow(new FlinkSavepointClient.Refused());
+        worker.process(row(denied));
+        assertThat(view(denied).phase()).isEqualTo("FAILED");
+        assertThat(view(denied).reason()).isEqualTo("SAVEPOINT_FAILED");
+        assertThat(view(denied).oldState()).isEqualTo("RUNNING");
+        assertThat(snapshots.resolve(id, first.deploymentId())).contains("amount >= 200");
+        var second = coordinator.confirm(plans.prepare(OWNER, id, 3, 1), uuid());
+        when(metrics.observeJob(any(), eq(first.jobId()))).thenReturn(observed("RUNNING"), MISSING);
+        worker.process(row(second));
+        assertThat(view(second).phase()).isEqualTo("SAVEPOINT_PENDING");
+        assertThat(view(second).oldState()).isEqualTo("UNKNOWN");
+        assertThatThrownBy(() -> manual.stop(id)).isInstanceOf(IllegalArgumentException.class);
+        verify(gateway).submit(any());
+    }
+
     private Deployment runningKafka(boolean eligible) {
         when(gateway.supportsRestore()).thenReturn(eligible);
         crud.save(new SavePipelineRequest(id, pipeline.getName(), null, ReleaseApiTests.KAFKA, 1L));
