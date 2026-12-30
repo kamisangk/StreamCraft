@@ -38,6 +38,15 @@ public interface PipelineRepository extends JpaRepository<Pipeline, Long> {
             """)
     int updateRunStatus(Long id, String jobId, PipelineRunStatus status, String message, Instant now);
 
+    // The first SQL statement on an edit must be a write, including on SQLite.
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            update Pipeline p set p.name = :name, p.description = :description, p.definitionJson = :definition,
+                p.editRevision = p.editRevision + 1, p.updatedAt = :now
+            where p.id = :id and (:baseRevision is null or p.editRevision = :baseRevision)
+            """)
+    int updateDefinition(Long id, Long baseRevision, String name, String description, String definition, Instant now);
+
     List<Pipeline> findAllByOrderByUpdatedAtDesc();
 
     List<Pipeline> findByLastRunStatus(PipelineRunStatus lastRunStatus);

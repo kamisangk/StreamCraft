@@ -30,6 +30,9 @@ public class Pipeline {
     @Column(nullable = false)
     private String definitionJson;
 
+    @Column(nullable = false)
+    private long editRevision;
+
     private String lastJobId;
 
     @Enumerated(EnumType.STRING)
@@ -86,6 +89,14 @@ public class Pipeline {
 
     public void setDefinitionJson(String definitionJson) {
         this.definitionJson = definitionJson;
+    }
+
+    public long getEditRevision() {
+        return editRevision;
+    }
+
+    public void setEditRevision(long editRevision) {
+        this.editRevision = editRevision;
     }
 
     public String getLastJobId() {

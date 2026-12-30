@@ -5,9 +5,10 @@ import com.streamcraft.service.pipeline.model.Pipeline;
 import com.streamcraft.service.pipeline.model.PipelineRunStatus;
 import com.streamcraft.service.pipeline.persistence.PipelineRepository;
 import com.streamcraft.service.pipeline.web.SavePipelineRequest;
-import org.springframework.beans.factory.annotation.Autowired;
+import java.time.Instant;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 public class PipelineCrudService {
@@ -16,39 +17,53 @@ public class PipelineCrudService {
     private final PipelineDefinitionService definitionService;
     private final PipelineRuntimeStateSupport runtimeStateSupport;
     private final UiMessageService messages;
+    private final PipelineRevisionService revisions;
+    private final PipelineExecutionSnapshots snapshots;
+    private final TransactionTemplate transactions;
+    private final PipelineRunClaimService claims;
 
-    @Autowired
     public PipelineCrudService(
             PipelineRepository repository,
             PipelineDefinitionService definitionService,
             PipelineRuntimeStateSupport runtimeStateSupport,
-            UiMessageService messages) {
+            UiMessageService messages,
+            PipelineRevisionService revisions,
+            PipelineExecutionSnapshots snapshots,
+            TransactionTemplate transactions,
+            PipelineRunClaimService claims) {
         this.repository = repository;
         this.definitionService = definitionService;
         this.runtimeStateSupport = runtimeStateSupport;
-        this.messages = messages == null ? UiMessageService.englishFallback() : messages;
-    }
-
-    public PipelineCrudService(
-            PipelineRepository repository,
-            PipelineDefinitionService definitionService,
-            PipelineRuntimeStateSupport runtimeStateSupport) {
-        this(repository, definitionService, runtimeStateSupport, UiMessageService.englishFallback());
+        this.messages = messages;
+        this.revisions = revisions;
+        this.snapshots = snapshots;
+        this.transactions = transactions;
+        this.claims = claims;
     }
 
     @Transactional
     public Pipeline save(SavePipelineRequest request) {
-        Pipeline pipeline = request.id() == null
-                ? new Pipeline()
-                : getStored(request.id());
-
-        String normalizedDefinition = definitionService.normalizeAndValidateForSave(request.definitionJson());
-
-        pipeline.setName(request.name());
-        pipeline.setDescription(request.description());
-        pipeline.setDefinitionJson(normalizedDefinition);
-
-        return repository.save(pipeline);
+        String normalized = definitionService.normalizeAndValidateForSave(request.definitionJson());
+        Pipeline pipeline;
+        if (request.id() == null) {
+            if (request.baseRevision() != null) throw new PipelineRevisionConflictException(messages);
+            Pipeline created = new Pipeline();
+            created.setName(request.name());
+            created.setDescription(request.description());
+            created.setDefinitionJson(normalized);
+            created.setEditRevision(1);
+            pipeline = revisions.createSqliteHead(created).map(this::getStored).orElseGet(() -> repository.save(created));
+        } else {
+            int updated = repository.updateDefinition(request.id(), request.baseRevision(), request.name(),
+                    request.description(), normalized, Instant.now());
+            if (updated != 1) {
+                if (request.baseRevision() != null) throw new PipelineRevisionConflictException(messages);
+                throw new IllegalArgumentException(messages.get("pipeline.error.notFound"));
+            }
+            pipeline = getStored(request.id());
+        }
+        revisions.append(pipeline);
+        return pipeline;
     }
 
     public void delete(Long id) {
@@ -56,7 +71,15 @@ public class PipelineCrudService {
         if (runtimeStateSupport.resolveRuntimeStatus(pipeline) == PipelineRunStatus.RUNNING) {
             throw new IllegalArgumentException(messages.get("pipeline.error.stopBeforeDeletion"));
         }
-        repository.delete(pipeline);
+        snapshots.reconcileTerminal(id);
+        transactions.executeWithoutResult(status -> {
+            revisions.lock(pipeline);
+            snapshots.assertDeletable(id);
+            if (claims.find(id).filter(claim -> claim.isActive()).isPresent()) {
+                throw new IllegalArgumentException(messages.get("pipeline.error.stopBeforeDeletion"));
+            }
+            repository.delete(pipeline);
+        });
     }
 
     private Pipeline getStored(Long id) {
