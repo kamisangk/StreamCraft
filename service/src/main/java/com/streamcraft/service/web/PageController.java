@@ -76,6 +76,11 @@ public class PageController {
         return enabled;
     }
 
+    @ModelAttribute("replacementsEnabled")
+    public boolean replacementsEnabled(@Value("${streamcraft.replacement.enabled:false}") boolean enabled) {
+        return enabled;
+    }
+
     @ModelAttribute("deploymentsEnabled")
     public boolean deploymentsEnabled(@Value("${streamcraft.ai.deployments.enabled:false}") boolean enabled,
                                       @Value("${streamcraft.pipeline.snapshots.enabled:true}") boolean snapshots) {

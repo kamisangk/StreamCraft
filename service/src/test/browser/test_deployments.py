@@ -46,6 +46,9 @@ class DeploymentsTest(unittest.TestCase):
         self.history = []
         self.hold = self.lost = self.mismatch = False
         self.prior = None
+        self.unverified = False
+        self.mode = 'START'
+        self.rollback = False
         self.confirmations = self.preparations = self.rechecks = 0
         self.plan = None
         self.pending = []
@@ -65,6 +68,10 @@ class DeploymentsTest(unittest.TestCase):
         events.append(dict(at=now, phase=phase, reason=reason, rawState=state))
         data = dict(self.plan, jobId=JOB, deploymentId=ATTEMPT, updatedAt=now, events=events,
                     phase=phase, reason=reason, rawState=state)
+        if self.mode in ('ROLLBACK', 'RECOVER'):
+            data['baseRevision'] += 1
+        if self.mode != 'START':
+            data.update(oldState='FINISHED', savepoint='file:///store/sp', triggerId='c' * 32)
         self.history = [data]
         return data
 
@@ -77,12 +84,19 @@ class DeploymentsTest(unittest.TestCase):
             self.assertEqual(req.headers['x-csrf-token'], 'test')
             self.assertEqual(req.headers['content-type'], 'application/json')
             body = req.post_data_json
-            if url.path == PLANS:
+            if url.path in (PLANS, PLANS + '/rollback'):
+                self.assertEqual(url.path == PLANS + '/rollback', self.rollback)
                 self.assertEqual(body, dict(pipelineId=42, baseRevision=self.revision, parallelism=1))
                 self.preparations += 1
                 self.plan = dict(body, planId=PLAN, planRevision=REVISION, priorJobId=self.prior,
                                  priorState='FINISHED' if self.prior else 'NONE',
                                  expiresAt=int(time.time() * 1000) + 300000, review=REVIEW)
+                self.plan.update(mode=self.mode)
+                if self.mode != 'START':
+                    self.plan.update(priorState='FAILED' if self.mode == 'RECOVER' else 'RUNNING',
+                                     fromThreshold='100', toThreshold='200', recoveryRevision=3)
+                    if self.mode == 'RECOVER':
+                        self.plan.update(savepoint='file:///store/sp')
                 if self.hold:
                     return self.pending.append(route)
                 return route.fulfill(json=self.plan)
@@ -93,6 +107,8 @@ class DeploymentsTest(unittest.TestCase):
             self.assertEqual(url.path, f'{PLANS}/{PLAN}/confirm')
             self.assertEqual(body, dict(planRevision=REVISION, idempotencyKey=PLAN))
             self.confirmations += 1
+            if self.mode == 'REPLACE':
+                return route.fulfill(status=202, json=self.attempt('RECOVERY_REQUIRED', 'STARTUP_FAILED', 'FAILED'))
             if self.lost:
                 self.attempt('NEEDS_REVIEW', 'JOB_NOT_FOUND', None)
                 return route.fulfill(status=202, body='')
@@ -101,7 +117,7 @@ class DeploymentsTest(unittest.TestCase):
             self.assertEqual(url.query, 'pipelineId=42')
             return route.fulfill(json=self.history)
         self.assertEqual(url.path, f'{HISTORY}/{ATTEMPT}')
-        data = self.attempt('RUNNING', 'OBSERVED', 'RUNNING')
+        data = self.attempt('RUNNING', 'OBSERVED' if self.mode == 'START' or self.unverified else 'RESTORED', 'RUNNING')
         return route.fulfill(json=dict(data, jobId='e' * 32) if self.mismatch else data)
 
     def test_once_and_verified_history_across_both_pages(self):
@@ -143,6 +159,62 @@ class DeploymentsTest(unittest.TestCase):
         results.locator('button').click()
         expect(results.locator('summary')).to_contain_text('启动已验证')
         self.assertEqual((self.rechecks, self.confirmations), (1, 1))
+
+    def test_failed_replacement_and_separately_confirmed_recovery(self):
+        self.prior = 'd' * 32
+        self.mode = 'REPLACE'
+        self.open()
+        page = self.page
+        page.click('#deployment-prepare')
+        review = page.locator('#deployment-review')
+        for value in ['100 → 200', self.prior + ' · RUNNING', 'downtime', 'Previous output will remain']:
+            expect(review).to_contain_text(value)
+        self.assertEqual(self.confirmations, 0)
+        page.click('#deployment-confirm')
+        results = page.locator('#deployment-list')
+        for value in ['Recovery required', 'file:///store/sp', 'c' * 32, 'FINISHED']:
+            expect(results).to_contain_text(value)
+        self.mode = 'RECOVER'
+        self.rollback = True
+        page.click('#deployment-rollback')
+        for value in ['Copy v3 into new revision v5', 'file:///store/sp', 'Confirm recovery']:
+            expect(review).to_contain_text(value)
+        self.assertEqual(self.confirmations, 1)
+        page.click('#deployment-confirm')
+        expect(results.locator('summary')).to_contain_text('v5 · Startup verified')
+        self.assertEqual(self.confirmations, 2)
+
+    def test_running_without_restore_evidence_is_unconfirmed(self):
+        self.prior = 'd' * 32
+        self.rollback = self.unverified = True
+        self.mode = 'ROLLBACK'
+        self.open()
+        self.page.click('#deployment-rollback')
+        self.page.click('#deployment-confirm')
+        expect(self.page.locator('#deployment-progress')).to_contain_text('Do not submit again')
+        expect(self.page.locator('#deployment-list')).not_to_contain_text('Startup verified')
+        self.assertEqual(self.confirmations, 1)
+
+    def test_studio_rollback_requires_matching_review_and_confirmation(self):
+        self.prior = 'd' * 32
+        self.rollback = True
+        self.mode = 'REPLACE'
+        self.open(editor=True)
+        page = self.page
+        page.click('#deployment-rollback')
+        expect(page.locator('#deployment-status')).to_contain_text('过期')
+        expect(page.locator('#deployment-confirm')).to_be_hidden()
+        self.mode = 'ROLLBACK'
+        page.click('#deployment-rollback')
+        review = page.locator('#deployment-review')
+        for value in ['将 v3 复制为新版本 v5', '确认停止并回滚', '已有输出不会撤销']:
+            expect(review).to_contain_text(value)
+        self.assertTrue(page.eval_on_selector('#deployment-panel', 'p => p.scrollWidth <= p.clientWidth'))
+        self.assertEqual(self.confirmations, 0)
+        page.click('#deployment-confirm')
+        expect(page.locator('#deployment-list summary')).to_contain_text('v5 · 启动已验证')
+        self.assertEqual(self.confirmations, 1)
+        self.assertEqual(self.saved, [])
 
     def test_mismatched_job_id_cannot_verify_startup(self):
         self.mismatch = True

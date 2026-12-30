@@ -14,12 +14,13 @@
         </label>
         <button id="deployment-history" type="submit" class="sc-btn-secondary" formnovalidate th:text="#{deployment.history}"></button>
         <button th:if="${deploymentsEnabled}" id="deployment-prepare" type="button" class="sc-btn-primary" th:text="#{deployment.prepare}"></button>
+        <button th:if="${deploymentsEnabled and replacementsEnabled}" id="deployment-rollback" type="button" class="sc-btn-secondary" th:text="#{deployment.rollback}"></button>
     </form>
     <p id="deployment-status" role="status"></p>
     <section th:if="${deploymentsEnabled}" id="deployment-review" hidden>
         <h3 th:text="#{deployment.plan}"></h3>
         <dl id="deployment-summary"></dl>
-        <p class="deployment-notice" th:text="#{deployment.risk}"></p>
+        <p id="deployment-risk" class="deployment-notice" th:text="#{deployment.risk}"></p>
         <div class="deployment-row">
             <p id="deployment-expiry"></p>
             <button class="sc-btn-primary" type="button" id="deployment-confirm" th:text="#{deployment.confirm}"></button>
@@ -62,6 +63,7 @@
             #deployment-panel { padding:14px; }
             #deployment-form { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
             #deployment-form button { padding:8px; }
+            #deployment-rollback { grid-column:1 / -1; }
         }
     </style>
     <script defer th:src="@{/js/deployments.js}" src="/js/deployments.js"></script>

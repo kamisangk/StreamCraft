@@ -6,7 +6,10 @@
     const time = at => new Date(at).toLocaleString(StreamCraftI18n.locale);
     const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
     const job = /^[a-f0-9]{32}$/i;
-    const pending = ['PREFLIGHT', 'SUBMITTING', 'VERIFYING', 'RECONCILING'];
+    const pending = ['PREFLIGHT', 'SUBMITTING', 'VERIFYING', 'RECONCILING',
+        'STOPPING', 'SAVEPOINT_PENDING', 'VERIFY_OLD_TERMINAL', 'RESTORING'];
+    const republishes = data => ['ROLLBACK', 'RECOVER'].includes(data.mode);
+    const terminal = ['FAILED', 'FINISHED', 'CANCELED'];
     const path = '/api/deployments';
     const plans = '/api/deployment-plans';
     let generation = 0;
@@ -38,6 +41,7 @@
         el('history').disabled = busy || !pipelineId();
         if (!el('prepare')) return;
         el('prepare').disabled = busy || !pipelineId() || !!blocked();
+        if (el('rollback')) el('rollback').disabled = el('prepare').disabled;
         el('confirm').disabled = busy || !plan;
     }
 
@@ -97,6 +101,15 @@
         const {pipelineId, baseRevision, priorJobId, priorState, parallelism, review} = data;
         const row = (key, text) => list.append(node('dt', t(key)), node('dd', text));
         row('base', '#' + pipelineId + ' · v' + baseRevision);
+        if (data.mode && data.mode !== 'START') {
+            row('mode', t('mode.' + data.mode));
+            if (republishes(data)) row('republish', t('versions', data.recoveryRevision,
+                data.deploymentId ? baseRevision : baseRevision + 1));
+            row('threshold', data.fromThreshold + ' → ' + data.toThreshold);
+            if (data.triggerId) row('trigger', data.triggerId);
+            if (data.savepoint) row('savepoint', data.savepoint);
+            if (data.oldState) row('oldState', data.oldState);
+        }
         if (data.jobId) row('job', data.jobId);
         row('change', review.change);
         row('target', review.target);
@@ -108,11 +121,21 @@
         else row('revision', data.planRevision);
     }
 
+    function validTransition(data) {
+        if (data.mode === 'START' || data.mode === undefined) {
+            return data.priorState === 'NONE' ? !data.priorJobId : job.test(data.priorJobId) && terminal.includes(data.priorState);
+        }
+        if (!job.test(data.priorJobId) || !['REPLACE', 'ROLLBACK', 'RECOVER'].includes(data.mode)) return false;
+        if (republishes(data) && (!Number.isSafeInteger(data.recoveryRevision) || data.recoveryRevision < 0)) return false;
+        if (![data.fromThreshold, data.toThreshold].every(value => typeof value === 'string' && value.trim())) return false;
+        if (data.mode === 'RECOVER') return terminal.includes(data.priorState) && !!data.savepoint;
+        return data.priorState === 'RUNNING';
+    }
+
     function validReview(data) {
         return data.pipelineId === pipelineId() && Number.isSafeInteger(data.baseRevision) && data.baseRevision >= 0
             && Number.isSafeInteger(data.parallelism) && data.parallelism >= 1 && data.parallelism <= 128
-            && (data.priorState === 'NONE' ? !data.priorJobId : job.test(data.priorJobId)
-                && ['FAILED', 'FINISHED', 'CANCELED'].includes(data.priorState))
+            && validTransition(data)
             && ['target', 'sourcePosition', 'outputPolicy', 'change'].every(key =>
                 typeof data.review?.[key] === 'string' && data.review[key].trim());
     }
@@ -124,19 +147,22 @@
             || (editor && data.baseRevision !== state.baseRevision)) throw new Error('CONFLICT');
     }
 
-    async function prepare(current) {
+    async function prepare(current, rollback = false) {
         preparing = true;
         const id = pipelineId();
         const parallelism = el('parallelism').valueAsNumber;
         const baseRevision = editor ? state.baseRevision : (await request('/api/pipelines/' + id + '/versions')).editableRevision;
         if (!current()) return;
         if (!Number.isSafeInteger(baseRevision) || baseRevision < 0 || blocked()) throw new Error('CONFLICT');
-        const data = await request(plans, {pipelineId: id, baseRevision, parallelism});
+        const data = await request(rollback ? plans + '/rollback' : plans, {pipelineId: id, baseRevision, parallelism});
         if (!current()) return;
-        if (data.baseRevision !== baseRevision) throw new Error('CONFLICT');
+        if (data.baseRevision !== baseRevision || rollback !== republishes(data)) throw new Error('CONFLICT');
         checkPlan(data);
         plan = data;
         describe(el('summary'), plan);
+        const mode = plan.mode || 'START';
+        el('risk').textContent = t(mode === 'START' ? 'risk' : mode === 'RECOVER' ? 'recoverRisk' : 'stopRisk');
+        el('confirm').textContent = t(mode === 'START' ? 'confirm' : 'confirm.' + mode);
         el('expiry').textContent = t('expiry', time(plan.expiresAt));
         el('review').hidden = false;
         el('status').textContent = '';
@@ -146,13 +172,20 @@
     function validateAttempt(data, previous) {
         const last = data.events?.at(-1);
         if (!validReview(data) || !uuid.test(data.deploymentId) || !uuid.test(data.planId) || !job.test(data.jobId)
-            || ![...pending, 'RUNNING', 'FAILED', 'NEEDS_REVIEW'].includes(data.phase)
+            || ![...pending, 'RUNNING', 'FAILED', 'NEEDS_REVIEW', 'RECOVERY_REQUIRED'].includes(data.phase)
             || last?.phase !== data.phase || last.rawState !== data.rawState
             || (data.phase === 'RUNNING' && data.rawState !== 'RUNNING')) {
             throw new Error('UNCONFIRMED');
         }
+        if (data.phase === 'RUNNING' && data.mode && data.mode !== 'START'
+            && (last.reason !== 'RESTORED' || !data.savepoint || data.jobId === data.priorJobId
+                || (data.mode !== 'RECOVER' && data.oldState !== 'FINISHED'))) throw new Error('UNCONFIRMED');
         if (!previous) return;
-        if (data.planId !== previous.planId || data.baseRevision !== previous.baseRevision
+        const nextRevision = !previous.deploymentId && republishes(previous);
+        if (data.planId !== previous.planId || data.baseRevision !== previous.baseRevision + (nextRevision ? 1 : 0)
+            || data.mode !== previous.mode || data.priorJobId !== previous.priorJobId
+            || data.fromThreshold !== previous.fromThreshold || data.toThreshold !== previous.toThreshold
+            || data.recoveryRevision !== previous.recoveryRevision || (previous.savepoint && previous.savepoint !== data.savepoint)
             || (previous.deploymentId && (data.deploymentId !== previous.deploymentId || data.jobId !== previous.jobId))) {
             throw new Error('UNCONFIRMED');
         }
@@ -241,7 +274,7 @@
             result = await request(plans + '/' + planId + '/confirm', {planRevision, idempotencyKey: planId});
         } catch (error) {
             if (!current()) return;
-            if (['CONFLICT', 'FORBIDDEN', 'INVALID_QUERY', 'NOT_FOUND', 'JOB_ACTIVE', 'JOB_UNCONFIRMED'].includes(error.message)) throw error;
+            if (['CONFLICT', 'FORBIDDEN', 'INVALID_QUERY', 'NOT_FOUND', 'JOB_ACTIVE', 'JOB_UNCONFIRMED', 'INCOMPATIBLE'].includes(error.message)) throw error;
             const attempts = await history().catch(() => []);
             if (!current()) return;
             result = attempts.find(item => item.planId === planId);
@@ -252,6 +285,9 @@
 
     el('prepare')?.addEventListener('click', () => {
         if (el('form').reportValidity() && pipelineId() && !blocked()) perform('preparing', prepare);
+    });
+    el('rollback')?.addEventListener('click', () => {
+        if (el('form').reportValidity() && pipelineId() && !blocked()) perform('preparing', current => prepare(current, true));
     });
     el('confirm')?.addEventListener('click', () => {
         const reviewed = plan;
