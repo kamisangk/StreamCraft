@@ -42,9 +42,7 @@ class InspectionStore {
             return new InspectionSchedule(id, plan, 1, true, first);
         } catch (DataAccessException replay) {
             // SQLite maps a duplicate key to UncategorizedSQLException. Verify the winner on every dialect.
-            InspectionSchedule previous = find(owner, id).orElseThrow(() -> replay);
-            if (!previous.plan().equals(plan)) throw new IllegalStateException("Preview already used");
-            return previous;
+            return find(owner, id).orElseThrow(() -> replay);
         }
     }
 
@@ -62,14 +60,12 @@ class InspectionStore {
                 .stream().filter(row -> row.owner().equals(owner)).map(Owned::schedule).toList();
     }
 
-    InspectionSchedule change(String owner, InspectionSchedule schedule, long revision, Instant next) {
+    boolean change(String owner, String id, long revision, Instant next) {
         boolean enabled = next != null;
-        int count = jdbc.update("""
+        return jdbc.update("""
                 update inspection_schedules set enabled = ?, revision = revision + 1, next_due_ms = ?
                 where schedule_id = ? and username = ? and revision = ? and enabled = ?
-                """, enabled, enabled ? next.toEpochMilli() : null, schedule.id(), owner, revision, !enabled);
-        if (count != 1) throw new IllegalStateException("Inspection changed");
-        return new InspectionSchedule(schedule.id(), schedule.plan(), revision + 1, enabled, next);
+                """, enabled, enabled ? next.toEpochMilli() : null, id, owner, revision, !enabled) == 1;
     }
 
     List<Owned> due(Instant now) {

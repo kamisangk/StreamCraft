@@ -23,7 +23,9 @@ import org.springframework.boot.autoconfigure.jackson.JacksonAutoConfiguration;
 import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
 import org.springframework.boot.test.autoconfigure.jdbc.JdbcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.annotation.PersistenceExceptionTranslationPostProcessor;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.orm.jpa.vendor.HibernateJpaDialect;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -32,7 +34,8 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 @JdbcTest(properties = {"spring.datasource.url=jdbc:h2:mem:inspections;DB_CLOSE_DELAY=-1",
         "spring.datasource.driver-class-name=org.h2.Driver", "spring.datasource.hikari.maximum-pool-size=2"})
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@Import({InspectionStore.class, JacksonAutoConfiguration.class})
+@Import({InspectionStore.class, JacksonAutoConfiguration.class,
+        PersistenceExceptionTranslationPostProcessor.class, HibernateJpaDialect.class})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class InspectionEngineTestCase {
     private static final String OWNER = "operator";
@@ -91,6 +94,18 @@ class InspectionEngineTestCase {
         assertThatIllegalStateException().isThrownBy(() -> service.runNow(OWNER, id, 2, key));
         assertThatIllegalStateException().isThrownBy(() -> service.pause(OWNER, id, 2));
         verify(evidence).collect(DAILY);
+    }
+
+    @Test
+    void staleChangesAndDifferentPreviewContentRemainConflictsWithJpaExceptionTranslation() {
+        var changed = new InspectionPlan(InspectionPlan.Scope.PLATFORM, null,
+                InspectionPlan.Frequency.DAILY, 10, 0, "Asia/Shanghai");
+        service.create(OWNER, id, DAILY);
+        var paused = service.pause(OWNER, id, 1);
+        assertThatIllegalStateException().isThrownBy(() -> service.resume(OWNER, id, 1));
+        assertThatIllegalStateException().isThrownBy(() -> service.create(OWNER, id, changed));
+        assertThat(service.list(OWNER)).containsExactly(paused);
+        assertThat(service.resume(OWNER, id, 2).revision()).isEqualTo(3);
     }
 
     @Test

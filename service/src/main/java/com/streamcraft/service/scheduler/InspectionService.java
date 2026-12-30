@@ -45,7 +45,9 @@ public class InspectionService {
         verify(owner, true);
         requireId(previewId);
         requireScope(plan);
-        return store.create(owner, previewId, plan, plan.next(Instant.now()));
+        var schedule = store.create(owner, previewId, plan, plan.next(Instant.now()));
+        if (!schedule.plan().equals(plan)) throw new IllegalStateException("Preview already used");
+        return schedule;
     }
 
     public List<InspectionSchedule> list(String owner) {
@@ -55,14 +57,19 @@ public class InspectionService {
 
     public InspectionSchedule pause(String owner, String id, long revision) {
         verify(owner, true);
-        return store.change(owner, store.owned(owner, id), revision, null);
+        return change(owner, store.owned(owner, id), revision, null);
     }
 
     public InspectionSchedule resume(String owner, String id, long revision) {
         verify(owner, true);
         var schedule = store.owned(owner, id);
         requireScope(schedule.plan());
-        return store.change(owner, schedule, revision, schedule.plan().next(Instant.now()));
+        return change(owner, schedule, revision, schedule.plan().next(Instant.now()));
+    }
+
+    private InspectionSchedule change(String owner, InspectionSchedule schedule, long revision, Instant next) {
+        if (!store.change(owner, schedule.id(), revision, next)) throw new IllegalStateException("Inspection changed");
+        return new InspectionSchedule(schedule.id(), schedule.plan(), revision + 1, next != null, next);
     }
 
     public List<InspectionRun> history(String owner, String id) {
