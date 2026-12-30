@@ -29,6 +29,7 @@ import com.streamcraft.core.runtime.PipelineRuntime;
 import com.streamcraft.core.runtime.PipelineRuntimeDependencies;
 import com.streamcraft.core.runtime.PreviewCollectingSinkFactory;
 import com.streamcraft.core.runtime.transform.TransformOperatorFactory;
+import com.streamcraft.core.submission.FilterV1Submission;
 import com.streamcraft.core.submission.FlinkSubmissionClient;
 import com.streamcraft.core.submission.PackagedProgramJobGraphFactory;
 import com.streamcraft.core.submission.RemoteSubmissionArgumentsBuilder;
@@ -101,6 +102,9 @@ public class StreamCraftCoreApplication {
                         executionMode,
                         options.deploymentNamespace())
                 .run(definition);
+        if (options.operatorIdentity() != null) {
+            FilterV1Submission.identify(env, definition);
+        }
         String jobName = "StreamCraft_Job_" + definition.pipelineId();
         env.execute(jobName);
 
@@ -160,6 +164,9 @@ public class StreamCraftCoreApplication {
                 parallelism,
                 options.jobId());
 
+        if (options.restoreSavepoint() != null) {
+            FilterV1Submission.restore(jobGraph, options.restoreSavepoint());
+        }
         JobID jobId = client.submit(jobGraph);
         System.out.println("STREAMCRAFT_JOB_ID=" + jobId);
         System.out.flush();

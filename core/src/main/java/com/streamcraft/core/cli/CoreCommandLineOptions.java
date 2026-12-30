@@ -2,6 +2,7 @@ package com.streamcraft.core.cli;
 
 import com.streamcraft.core.config.CheckpointRuntimeOptions;
 import com.streamcraft.core.runtime.ExecutionMode;
+import com.streamcraft.shared.UpgradeCompatibility;
 
 public record CoreCommandLineOptions(
         String url,
@@ -16,7 +17,16 @@ public record CoreCommandLineOptions(
         String previewOutputFile,
         String deploymentNamespace,
         String jobId,
-        CheckpointRuntimeOptions checkpointOptions) {
+        CheckpointRuntimeOptions checkpointOptions,
+        String operatorIdentity,
+        String restoreSavepoint) {
+
+    public CoreCommandLineOptions(String url, String file, boolean testMode, String definitionAuthToken,
+            String clusterBaseUrl, Integer parallelism, boolean submitOnly, String shipJar, ExecutionMode executionMode,
+            String previewOutputFile, String deploymentNamespace, String jobId, CheckpointRuntimeOptions checkpointOptions) {
+        this(url, file, testMode, definitionAuthToken, clusterBaseUrl, parallelism, submitOnly, shipJar, executionMode,
+                previewOutputFile, deploymentNamespace, jobId, checkpointOptions, null, null);
+    }
 
     /** Keeps callers compiled against the pre-JobID option shape source-compatible. */
     public CoreCommandLineOptions(
@@ -77,6 +87,14 @@ public record CoreCommandLineOptions(
     }
 
     public CoreCommandLineOptions {
+        if (operatorIdentity != null && (!UpgradeCompatibility.IDENTITY.equals(operatorIdentity)
+                || testMode || executionMode != ExecutionMode.RUN || jobId == null || parallelism == null)) {
+            throw new IllegalArgumentException("Operator identity requires a supported RUN, JobID and parallelism.");
+        }
+        if (restoreSavepoint != null && (operatorIdentity == null || restoreSavepoint.isBlank()
+                || clusterBaseUrl == null || clusterBaseUrl.isBlank())) {
+            throw new IllegalArgumentException("Restore requires a savepoint, operator identity and remote submission.");
+        }
         checkpointOptions = checkpointOptions == null
                 ? CheckpointRuntimeOptions.defaults()
                 : checkpointOptions;
@@ -95,6 +113,8 @@ public record CoreCommandLineOptions(
         String previewOutputFile = null;
         String deploymentNamespace = null;
         String jobId = null;
+        String operatorIdentity = null;
+        String restoreSavepoint = null;
         CheckpointRuntimeOptions environmentCheckpointOptions =
                 CheckpointRuntimeOptions.fromEnvironment(System.getenv());
         String checkpointStorage = environmentCheckpointOptions.storage();
@@ -154,6 +174,16 @@ public record CoreCommandLineOptions(
                     ensureValueExists(args, i, "--job-id");
                     jobId = args[++i];
                 }
+                case "--operator-identity" -> {
+                    ensureValueExists(args, i, arg);
+                    if (operatorIdentity != null) throw new IllegalArgumentException("Duplicate --operator-identity.");
+                    operatorIdentity = args[++i];
+                }
+                case "--restore-savepoint" -> {
+                    ensureValueExists(args, i, arg);
+                    if (restoreSavepoint != null) throw new IllegalArgumentException("Duplicate --restore-savepoint.");
+                    restoreSavepoint = args[++i];
+                }
                 case "--checkpoint-storage" -> {
                     ensureValueExists(args, i, "--checkpoint-storage");
                     checkpointStorage = args[++i];
@@ -205,7 +235,9 @@ public record CoreCommandLineOptions(
                         checkpointTimeoutMs,
                         checkpointStorage,
                         restartAttempts,
-                        restartDelayMs));
+                        restartDelayMs),
+                operatorIdentity,
+                restoreSavepoint);
     }
 
     private static long parseLong(String raw, String option) {

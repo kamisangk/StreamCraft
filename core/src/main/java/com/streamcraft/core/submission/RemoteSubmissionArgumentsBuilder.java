@@ -42,6 +42,11 @@ public class RemoteSubmissionArgumentsBuilder {
             args.add("--job-id");
             args.add(options.jobId());
         }
+        // Restore is applied to the outer JobGraph. Only the identity belongs to graph construction.
+        if (options.operatorIdentity() != null) {
+            args.add("--operator-identity");
+            args.add(options.operatorIdentity());
+        }
         addCheckpointOptions(args, options);
         return args;
     }
