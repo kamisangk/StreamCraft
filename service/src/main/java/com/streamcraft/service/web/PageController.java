@@ -82,6 +82,11 @@ public class PageController {
         return enabled && snapshots;
     }
 
+    @ModelAttribute("inspectionsEnabled")
+    public boolean inspectionsEnabled(@Value("${streamcraft.ai.inspections.enabled:false}") boolean enabled) {
+        return enabled;
+    }
+
     @GetMapping("/ai")
     public String assistant(Authentication authentication, Model model, Locale locale) {
         if (!Boolean.TRUE.equals(model.getAttribute("assistantAllowed"))) {
