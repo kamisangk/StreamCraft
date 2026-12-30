@@ -46,6 +46,22 @@ public class StatusEvidenceService {
                 List.of("NO_TARGET", "TARGET_CHANGED", "MISSING_JOB_ID", "INVALID_JOB_ID").contains(job.reason()) ? "UNKNOWN" : "STANDALONE");
     }
 
+    public record StoredJobs(Instant observedAt, long total, long observed, long failures) {}
+
+    /** A saved pipeline can have a display status without ever receiving a JobID. */
+    public StoredJobs storedJobs() {
+        long total = 0;
+        long observed = 0;
+        long failures = 0;
+        for (var group : queries.countStoredStatuses()) {
+            total += group.getTotal();
+            if (group.getRunStatus() == null) continue;
+            observed += group.getWithJobId();
+            if (group.getRunStatus() == PipelineRunStatus.FAILED) failures += group.getWithJobId();
+        }
+        return new StoredJobs(Instant.now(), total, observed, failures);
+    }
+
     private StatusEvidence platform() {
         Map<String, Long> counts = new HashMap<>(Map.of("TOTAL", 0L, "RUNNING", 0L,
                 "FAILED", 0L, "STOPPED", 0L, "UNKNOWN", 0L));

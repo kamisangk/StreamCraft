@@ -98,7 +98,9 @@ class LangChainModelGatewayTest {
         assertThat(gateway.explain(new ModelGateway.Facts("private-job token=marker", 1, 2), Locale.ENGLISH).code())
                 .isEqualTo("INVALID_FACTS");
         assertThat(requests).isEmpty();
-        assertThat(gateway.explain(FACTS, Locale.ENGLISH).explanation()).contains("Missing values");
+        var result = gateway.explain(FACTS, Locale.ENGLISH);
+        assertThat(result.explanation()).contains("Missing values");
+        assertThat(result.caveat()).isEqualTo("METRIC_GAP");
         assertThat(gateway.explain(FACTS, Locale.CHINESE).explanation()).contains("指标缺失");
         assertThat(requests).hasSize(2).allSatisfy(request -> assertThat(request)
                 .contains("State=RUNNING, metrics available=1/2").doesNotContain("marker", "private-job", "tools"));

@@ -8,7 +8,11 @@ public interface ModelGateway {
     record Facts(String rawState, int availableMetrics, int totalMetrics) {}
 
     /** Only OK carries an explanation. All other codes leave the original observation unchanged. */
-    record Result(String code, String explanation) {}
+    record Result(String code, String explanation, String caveat) {
+        public Result(String code, String explanation) {
+            this(code, explanation, null);
+        }
+    }
 
     Result explain(Facts facts, Locale locale);
 

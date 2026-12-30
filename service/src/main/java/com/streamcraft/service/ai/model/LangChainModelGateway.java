@@ -109,7 +109,11 @@ final class LangChainModelGateway implements ModelGateway {
             // Includes SDK processing and the response body, even when only headers arrive on time.
             String choice = request.get(timeoutMs, TimeUnit.MILLISECONDS);
             String explanation = validate.apply(choice);
-            return recordResult(explanation == null ? "INVALID_RESPONSE" : "OK", explanation);
+            if (explanation == null) return recordResult("INVALID_RESPONSE", null);
+            // Only validated monitoring codes may be retained for later localization.
+            String caveat = "METRIC_GAP".equals(choice) || "SNAPSHOT".equals(choice) ? choice : null;
+            health = "OK";
+            return new Result("OK", explanation, caveat);
         } catch (TimeoutException timeout) {
             request.cancel(true);
             return recordResult("TIMEOUT", null);

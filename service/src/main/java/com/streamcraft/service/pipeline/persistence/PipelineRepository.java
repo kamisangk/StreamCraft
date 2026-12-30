@@ -21,6 +21,7 @@ public interface PipelineRepository extends JpaRepository<Pipeline, Long> {
     interface StoredCount {
         PipelineRunStatus getRunStatus();
         long getTotal();
+        long getWithJobId();
     }
 
     @Query("select p.editRevision from Pipeline p where p.id = :id")
@@ -30,7 +31,8 @@ public interface PipelineRepository extends JpaRepository<Pipeline, Long> {
 
     List<StoredJob> findTop2ByNameIgnoreCase(String name);
 
-    @Query("select p.lastRunStatus as runStatus, count(p) as total from Pipeline p group by p.lastRunStatus")
+    @Query("select p.lastRunStatus as runStatus, count(p) as total, "
+            + "count(nullif(trim(p.lastJobId), '')) as withJobId from Pipeline p group by p.lastRunStatus")
     List<StoredCount> countStoredStatuses();
 
     @Transactional
