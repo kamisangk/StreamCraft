@@ -920,6 +920,8 @@
             </div>
         </div>
         <div data-studio-actionbar class="studio-actionbar shrink-0">
+            <a th:if="${assistantAllowed}" id="ai-return" th:href="@{/ai}" class="sc-btn-secondary px-3 py-2 text-xs"
+               target="_blank" rel="noopener" th:text="#{ai.title}"></a>
             <button id="theme-toggle" type="button" class="sc-btn-icon" th:aria-label="#{topbar.themeToggle}" aria-label="Toggle theme">
                 <i id="theme-toggle-light-icon" data-lucide="sun" class="hidden sc-icon" aria-hidden="true"></i>
                 <i id="theme-toggle-dark-icon" data-lucide="moon" class="hidden sc-icon" aria-hidden="true"></i>
@@ -3506,5 +3508,6 @@
         }
     })();
 </script>
+<script th:if="${assistantAllowed}" th:src="@{/js/ai.js}"></script>
 </body>
 </html>

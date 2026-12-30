@@ -70,6 +70,15 @@
             <span class="sc-nav-label" th:text="#{nav.settings}">Settings</span>
             <i data-lucide="chevron-right" class="sc-icon sc-icon-sm sc-nav-arrow" aria-hidden="true"></i>
         </a>
+
+        <a th:if="${assistantAllowed}" th:href="@{/ai}" data-nav-key="ai"
+           th:attr="aria-current=${activeNav == 'ai'} ? 'page' : null" th:title="#{ai.title}"
+           class="sc-nav-link" th:classappend="${activeNav == 'ai'} ? ' sc-nav-link-active' : ''">
+            <span class="sc-nav-index" aria-hidden="true">05</span>
+            <i data-lucide="sparkles" class="sc-icon sc-icon-sm sc-nav-icon" aria-hidden="true"></i>
+            <span class="sc-nav-label" th:text="#{ai.title}"></span>
+            <i data-lucide="chevron-right" class="sc-icon sc-icon-sm sc-nav-arrow" aria-hidden="true"></i>
+        </a>
     </nav>
 
     <footer class="sc-sidebar-foot">

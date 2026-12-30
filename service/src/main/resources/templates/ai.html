@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html th:lang="${currentLocaleTag}" lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/app-shell :: commonHead(${pageTitle})}"><title>StreamCraft</title></head>
+<body class="sc-shell-page h-screen w-screen flex overflow-hidden">
+<aside th:replace="~{fragments/sidebar :: sidebar(${activeNav})}"></aside>
+<main class="sc-page-frame flex-1 flex flex-col min-w-0 overflow-hidden">
+    <header th:replace="~{fragments/topbar :: topbar(${pageTitle}, ${pageSubtitle})}"></header>
+    <div class="sc-page-content flex-1 overflow-y-auto">
+        <div class="ai-console">
+            <div class="ai-row">
+                <h1 th:text="#{ai.title}"></h1>
+                <span class="ai-tag" th:text="#{ai.readOnly}"></span>
+                <a class="ai-link" th:href="@{/pipelines}" th:text="#{nav.pipelines}"></a>
+            </div>
+            <div class="ai-layout">
+                <form id="ai-form" autocomplete="off" class="ai-panel"
+                      th:attr="data-header=${_csrf.headerName},data-token=${_csrf.token}">
+                    <h2><i data-lucide="search" class="sc-icon"></i><span th:text="#{ai.query}"></span></h2>
+                    <label for="ai-scope" th:text="#{ai.scope}"></label>
+                    <select class="sc-input" id="ai-scope">
+                        <option value="platform" th:text="#{ai.platform}"></option>
+                        <option value="pipelineId" th:text="#{ai.pipelineId}"></option>
+                        <option value="pipelineName" th:text="#{ai.pipelineName}"></option>
+                    </select>
+                    <input id="ai-selector" class="sc-input" hidden disabled required maxlength="255">
+                    <label for="ai-question" th:text="#{ai.question}"></label>
+                    <textarea id="ai-question" class="sc-input" maxlength="1024" rows="2" th:placeholder="#{ai.example}"></textarea>
+                    <p th:text="#{ai.hint}"></p>
+                    <button class="sc-btn-primary" type="submit"><i data-lucide="activity" class="sc-icon"></i><span th:text="#{ai.submit}"></span></button>
+                </form>
+                <section class="ai-panel">
+                    <div class="ai-row">
+                        <h2><i data-lucide="radio" class="sc-icon"></i><span th:text="#{ai.evidence}"></span></h2>
+                        <span role="status" id="ai-progress"></span>
+                    </div>
+                    <div id="ai-result" hidden>
+                        <h3 id="ai-target"></h3>
+                        <div id="ai-facts"></div>
+                        <p id="ai-source"></p>
+                        <p id="ai-gap"></p>
+                        <div id="ai-links" class="ai-row">
+                            <a class="sc-btn-secondary" id="ai-monitor" th:text="#{nav.pipelineMonitor}"></a>
+                            <a class="sc-btn-secondary" id="ai-studio" th:text="#{ai.studio}"></a>
+                        </div>
+                        <div id="ai-model">
+                            <h2><i data-lucide="sparkles" class="sc-icon"></i><span th:text="#{ai.model}"></span></h2>
+                            <p id="ai-note"></p>
+                        </div>
+                    </div>
+                </section>
+            </div>
+        </div>
+    </div>
+</main>
+<style>
+    .ai-console { max-width: 1340px; margin: auto; color: var(--sc-text); font-size: 14px; }
+    .ai-console [hidden] { display: none; }
+    .ai-console h1 { font-weight: 700; font-size: 26px; }
+    .ai-console h2, .ai-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .ai-console h2 { font-size: 17px; font-weight: 600; }
+    .ai-console h2 i, .ai-console h2 svg, .ai-link { color: var(--sc-accent); }
+    .ai-link, #ai-progress { margin-left: auto; }
+    .ai-link:hover { text-decoration: underline; }
+    .ai-layout { display: grid; grid-template-columns: minmax(290px, 31%) 1fr; gap: 18px; margin-top: 18px; }
+    .ai-panel { min-width: 0; padding: 22px; background: var(--sc-card); border: 1px solid var(--sc-border); border-radius: 14px; box-shadow: var(--sc-shadow-soft); }
+    .ai-panel label, .ai-panel h3 { display: block; margin: 22px 0 7px; font-weight: 600; }
+    .ai-panel p, #ai-progress, .ai-tag { font-size: 13px; color: var(--sc-text-body); }
+    .ai-panel p, #ai-selector { margin-top: 10px; }
+    .ai-panel button { width: 100%; margin-top: 20px; }
+    .ai-panel button, #ai-links a { padding: 10px 16px; }
+    .ai-tag { background: var(--sc-accent-soft); color: var(--sc-accent); border-radius: 6px; padding: 4px 9px; }
+    #ai-facts { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(130px,100%),1fr)); gap: 1px; background: var(--sc-border-soft); border: 1px solid var(--sc-border-soft); border-radius: 10px; overflow: hidden; }
+    #ai-facts dl { padding: 16px; background: var(--sc-card-strong); }
+    #ai-facts dt { color: var(--sc-text-body); font-size: 13px; }
+    #ai-facts dd { margin-top: 6px; font: 600 16px 'Fira Code',monospace; overflow-wrap: anywhere; }
+    #ai-facts .ai-count { font-size: 24px; }
+    #ai-links, #ai-model { margin-top: 20px; }
+    #ai-model { border-top: 1px solid var(--sc-border); padding-top: 18px; }
+    #ai-gap:not(:empty) { border-left: 3px solid var(--sc-warning); padding-left: 10px; }
+    @media (max-width: 960px) { .ai-layout { grid-template-columns: 100%; } .ai-panel { padding: 16px; } }
+</style>
+<script th:src="@{/js/ai.js}"></script>
+</body>
+</html>

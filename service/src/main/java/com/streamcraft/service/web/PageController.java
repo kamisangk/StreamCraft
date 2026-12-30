@@ -1,5 +1,6 @@
 package com.streamcraft.service.web;
 
+import com.streamcraft.service.ai.service.AssistantAccess;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Locale;
 import java.util.Optional;
@@ -7,12 +8,15 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.info.BuildProperties;
 import org.springframework.context.MessageSource;
 import org.springframework.context.support.ResourceBundleMessageSource;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.ModelAttribute;
+import org.springframework.web.server.ResponseStatusException;
 
 @Controller
 public class PageController {
@@ -20,14 +24,18 @@ public class PageController {
     private final MessageSource messageSource;
     private final String buildVersion;
 
+    private final AssistantAccess assistant;
+
     @Autowired
-    public PageController(MessageSource messageSource, Optional<BuildProperties> buildProperties) {
+    public PageController(MessageSource messageSource, Optional<BuildProperties> buildProperties,
+                          AssistantAccess assistant) {
+        this.assistant = assistant;
         this.messageSource = messageSource;
         this.buildVersion = buildProperties.map(BuildProperties::getVersion).orElse(null);
     }
 
     public PageController(MessageSource messageSource) {
-        this(messageSource, Optional.empty());
+        this(messageSource, Optional.empty(), null);
     }
 
     PageController() {
@@ -55,6 +63,19 @@ public class PageController {
 
         model.addAttribute("buildVersion", buildVersion);
         return "login";
+    }
+
+    @ModelAttribute("assistantAllowed")
+    public boolean assistantAllowed(Authentication authentication) {
+        return assistant != null && assistant.allowed(authentication);
+    }
+
+    @GetMapping("/ai")
+    public String assistant(Authentication authentication, Model model, Locale locale) {
+        if (!Boolean.TRUE.equals(model.getAttribute("assistantAllowed"))) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+        }
+        return renderStandardPage("ai", "ai", "ai.title", null, authentication, model, locale);
     }
 
     @GetMapping("/main")
