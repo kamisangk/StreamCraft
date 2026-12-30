@@ -64,10 +64,10 @@
                 fact(key, evidence.counts[key], true);
             }
         }
-        element('source').textContent = [t('source') + ' ' + t(evidence.source), evidence.target,
+        element('source').textContent = [t('source') + ' ' + t(evidence.source), t('target') + ' ' + t(evidence.target),
             t('observed') + ' ' + new Date(evidence.observedAt).toLocaleString(StreamCraftI18n.locale)].join(' · ');
         element('gap').textContent = evidence.reason === 'OK' ? '' : t(evidence.reason);
-        progress.textContent = t(evidence.coverage);
+        progress.textContent = t(evidence.coverage === 'UNAVAILABLE' ? 'liveUnavailable' : evidence.coverage);
         element('result').hidden = false;
     }
 
@@ -115,17 +115,18 @@
     async function restore() {
         const current = ++generation;
         const hash = location.hash;
+        const hasSession = hash.startsWith('#ai=');
         if (back) {
             back.href = '/ai';
             back.textContent = t('title');
+            if (!hasSession) return;
         } else {
             session = null;
             setScope('platform');
             element('result').hidden = true;
-            if (!hash) return query();
+            if (!hasSession) return query();
             progress.textContent = t('loading');
         }
-        if (!hash.startsWith('#ai=')) return;
         const id = hash.slice(4);
         try {
             if (!uuid.test(id)) throw new Error();
