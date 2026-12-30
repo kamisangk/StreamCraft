@@ -13,6 +13,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataAccessException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.TransactionException;
 
 @Service
 public class InspectionService {
@@ -138,7 +139,17 @@ public class InspectionService {
             LOG.warn("Evidence unavailable for inspection run {}", run.id());
             status = "FAILED";
         }
-        store.finish(run, status, report);
+        try {
+            store.finish(run, status, report);
+        } catch (DataAccessException | TransactionException failure) {
+            // Retry only publication in a fresh transaction. The run token also fences an uncertain commit.
+            LOG.warn("Retrying publication of inspection run {}", run.id());
+            if (report != null && !eligible(owner, plan)) {
+                store.finish(run, "REVOKED", null);
+            } else {
+                store.finish(run, status, report);
+            }
+        }
     }
 
     private boolean eligible(String owner, InspectionPlan plan) {

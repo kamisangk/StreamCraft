@@ -4,7 +4,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
+import static org.mockito.AdditionalAnswers.delegatesTo;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -23,10 +28,12 @@ import org.springframework.boot.autoconfigure.jackson.JacksonAutoConfiguration;
 import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
 import org.springframework.boot.test.autoconfigure.jdbc.JdbcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.TransientDataAccessResourceException;
 import org.springframework.dao.annotation.PersistenceExceptionTranslationPostProcessor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.orm.jpa.vendor.HibernateJpaDialect;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.transaction.TransactionSystemException;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -155,6 +162,54 @@ class InspectionEngineTestCase {
         verify(evidence).collect(plan);
         assertThat(store.history(id)).extracting(InspectionRun::status).containsExactly("REVOKED", "REVOKED");
         assertThat(store.history(id)).allMatch(run -> run.report() == null);
+    }
+
+    @Test
+    void retriesOnlyPublicationAndReleasesTheSlotAfterTransientFailure() {
+        var failing = failingStore();
+        doThrow(new TransientDataAccessResourceException("write failed")).doAnswer(delegatesTo(store))
+                .when(failing).finish(any(), any(), any());
+        service.dispatch(DUE);
+        assertThat(store.history(id)).singleElement().satisfies(run -> {
+            assertThat(run.status()).isEqualTo("COMPLETED");
+            assertThat(run.report()).isEqualTo(REPORT);
+        });
+        assertThat(store.due(DUE.plus(1, ChronoUnit.DAYS))).hasSize(1);
+        verify(evidence).collect(DAILY);
+    }
+
+    @Test
+    void ownerRevokedAfterFailedCommitCannotPublishOnRetry() {
+        var failing = failingStore();
+        doAnswer(invocation -> {
+            when(access.currentAdmin(OWNER)).thenReturn(false);
+            throw new TransactionSystemException("commit failed");
+        }).doAnswer(delegatesTo(store)).when(failing).finish(any(), any(), any());
+        service.dispatch(DUE);
+        assertThat(store.history(id)).singleElement().satisfies(run -> {
+            assertThat(run.status()).isEqualTo("REVOKED");
+            assertThat(run.report()).isNull();
+        });
+        verify(evidence).collect(DAILY);
+    }
+
+    @Test
+    void persistentPublicationFailureStopsAfterOneRetryAndLeavesRecoveryToRestart() {
+        var failing = failingStore();
+        doThrow(new TransactionSystemException("commit failed")).when(failing).finish(any(), any(), any());
+        service.dispatch(DUE);
+        verify(failing, times(2)).finish(any(), any(), any());
+        verify(evidence).collect(DAILY);
+        assertThat(store.history(id)).extracting(InspectionRun::status).containsExactly("RUNNING");
+        store.recover();
+        assertThat(store.history(id)).extracting(InspectionRun::status).containsExactly("INTERRUPTED");
+    }
+
+    private InspectionStore failingStore() {
+        store.create(OWNER, id, DAILY, DUE);
+        var failing = mock(InspectionStore.class, delegatesTo(store));
+        service = new InspectionService(failing, access, pipelines, evidence, true, true);
+        return failing;
     }
 
     @Test
