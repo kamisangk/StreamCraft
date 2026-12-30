@@ -38,6 +38,11 @@ public class CompositeFlinkJobGateway implements FlinkJobGateway {
     }
 
     @Override
+    public boolean supportsRestore() {
+        return coreSubmissionClient.supportsRestore(flinkGatewayProperties.getCoreJarPath());
+    }
+
+    @Override
     public SubmitFlinkJobResponse submit(SubmitFlinkJobRequest request) {
         int parallelism = FlinkParallelismResolver.resolve(request.parallelism());
         return coreSubmissionClient.submit(new CoreSubmitRequest(
@@ -53,7 +58,9 @@ public class CompositeFlinkJobGateway implements FlinkJobGateway {
                 flinkGatewayProperties.getCheckpointIntervalMs(),
                 flinkGatewayProperties.getCheckpointTimeoutMs(),
                 flinkGatewayProperties.getRestartAttempts(),
-                flinkGatewayProperties.getRestartDelayMs()));
+                flinkGatewayProperties.getRestartDelayMs(),
+                request.operatorIdentity(),
+                request.restoreSavepoint()));
     }
 
     @Override

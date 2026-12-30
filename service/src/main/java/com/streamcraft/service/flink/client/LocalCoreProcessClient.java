@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.streamcraft.service.flink.FlinkParallelismResolver;
 import com.streamcraft.service.pipeline.client.SubmitFlinkJobResponse;
 import com.streamcraft.service.runtime.service.FlinkCredentialStore;
+import com.streamcraft.shared.UpgradeCompatibility;
 import com.streamcraft.shared.flink.FlinkTls;
 import java.io.IOException;
 import java.io.InputStream;
@@ -23,6 +24,7 @@ import java.util.Map;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.jar.JarFile;
 
 public class LocalCoreProcessClient implements CoreSubmissionClient {
 
@@ -49,6 +51,16 @@ public class LocalCoreProcessClient implements CoreSubmissionClient {
         this.connections = connections;
         this.javaCommand = javaCommand;
         this.processRunner = processRunner;
+    }
+
+    @Override
+    public boolean supportsRestore(String coreJarPath) {
+        if (coreJarPath == null || coreJarPath.isBlank()) return false;
+        try (JarFile jar = new JarFile(coreJarPath)) {
+            return jar.getJarEntry("com/streamcraft/core/submission/FilterV1Submission.class") != null;
+        } catch (IOException e) {
+            return false;
+        }
     }
 
     @Override
@@ -93,6 +105,19 @@ public class LocalCoreProcessClient implements CoreSubmissionClient {
         if (request.deploymentNamespace() != null && !request.deploymentNamespace().isBlank()) {
             command.add("--deployment-namespace");
             command.add(request.deploymentNamespace());
+        }
+        if (request.operatorIdentity() != null || request.restoreSavepoint() != null) {
+            // Older Core packages may silently ignore unfamiliar options and start fresh.
+            if (!UpgradeCompatibility.IDENTITY.equals(request.operatorIdentity()) || !supportsRestore(request.coreJarPath())) {
+                throw new IllegalStateException("Core does not support the required operator identity.");
+            }
+            command.add("--operator-identity");
+            command.add(request.operatorIdentity());
+            if (request.restoreSavepoint() != null) {
+                FlinkSavepointClient.filePath(request.restoreSavepoint());
+                command.add("--restore-savepoint");
+                command.add(request.restoreSavepoint());
+            }
         }
         addCheckpointOption(command, "--checkpoint-storage", request.checkpointStorage());
         addCheckpointOption(command, "--checkpoint-interval-ms", request.checkpointIntervalMs());

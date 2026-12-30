@@ -6,7 +6,19 @@ public record SubmitFlinkJobRequest(
         Boolean testMode,
         Integer parallelism,
         String jobId,
-        String deploymentNamespace) {
+        String deploymentNamespace,
+        String operatorIdentity,
+        String restoreSavepoint) {
+
+    public SubmitFlinkJobRequest(
+            String clusterBaseUrl,
+            String pipelineDefinitionUrl,
+            Boolean testMode,
+            Integer parallelism,
+            String jobId,
+            String deploymentNamespace) {
+        this(clusterBaseUrl, pipelineDefinitionUrl, testMode, parallelism, jobId, deploymentNamespace, null, null);
+    }
 
     public SubmitFlinkJobRequest(
             String clusterBaseUrl,
