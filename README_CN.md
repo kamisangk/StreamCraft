@@ -230,9 +230,9 @@ JDBC URL 中的默认数据库，并填写 `username` 和 `password`。`batchSiz
 | `streamcraft.pipeline.runtime.service-base-url` | `http://localhost:8080` | Flink 作业回访 Service 的基础 URL |
 | `streamcraft.pipeline.runtime.parallelism` | `1` | 默认流水线并行度 |
 
-### AI 工作台、Studio 草稿与部署
+### AI 工作台、Studio 草稿、部署与巡检
 
-工作台、草稿生成、部署和模型访问默认均关闭。在 Service 环境中设置 `STREAMCRAFT_AI_ENABLED=true` 并重启 Service。以管理员身份登录后，打开 **AI 工作台**（`/ai`）。
+工作台、草稿生成、部署、巡检和模型访问默认均关闭。在 Service 环境中设置 `STREAMCRAFT_AI_ENABLED=true` 并重启 Service。以管理员身份登录后，打开 **AI 工作台**（`/ai`）。
 
 - 选择「整个平台」可按已存储的状态统计流水线数量。要查询实时状态，选择「工作流 ID」或「工作流全名」，输入对应值后点击「查询状态」。重名时请使用 ID。
 - 对照存储状态和带观测时间的 Flink 原始状态，查看任务数和运行时长。缺少 JobID 或查询失败时，实时状态显示为 `UNKNOWN`。指标缺失时会标注为「缺失」，实测值为零时显示 0。
@@ -267,6 +267,16 @@ JDBC URL 中的默认数据库，并填写 `username` 和 `password`。`batchSiz
 
 如需暂停新的部署确认，设置 `STREAMCRAFT_AI_DEPLOYMENTS_ENABLED=false` 并重启 Service。保持工作台开启可查看历史并重新核对 JobID。Service 会继续核查结果未明的提交。
 
+#### 定时只读巡检
+
+设置 `STREAMCRAFT_AI_ENABLED=true` 和 `STREAMCRAFT_AI_INSPECTIONS_ENABLED=true`，重启 Service。仅支持单实例 Service。巡检无需启用模型，也无法提交、重启或停止 Flink 作业。
+
+1. 管理员在 AI 工作台打开「定时巡检」。选择整个平台可统计已存储的作业状态，选择单条流水线可实时查询 Flink。支持每小时、每天或周一至周五执行。例如，使用默认时区 `Asia/Shanghai`，设为每天 09:00 执行。
+2. 点击「预览计划」，核对范围、时区和接下来三次执行时间，五分钟内在同一会话中点击「确认创建计划」。新预览会替换旧预览。夏令时切换时，跳过不存在的本地时间，重复出现的时间仅在首次出现时执行一次。
+3. 对启用的计划可点击「立即巡检」，或打开「巡检报告」查看最近 100 条记录。仅创建者可管理计划和查看报告。Service 在采集数据和发布结果前都会重新核查权限。失败数仅统计有观测数据的作业，无数据时显示未知。模型不可用时仍保留观测结果。
+
+停机后恢复时，Quartz 只补查最近一次到期的巡检，更早的记录标为已跳过。重启时尚未完成的巡检标为 `INTERRUPTED`。点击「暂停」可暂停单个计划，点击「恢复」后从下一个计划时间开始。如需关闭所有新巡检，设置 `STREAMCRAFT_AI_INSPECTIONS_ENABLED=false` 并重启 Service。保持工作台开启即可查看历史。如希望重新启用时不补查，请先暂停各个计划。
+
 ### 切换 MySQL
 
 ```bash
@@ -281,9 +291,9 @@ bin/start-service.sh
 
 **升级前请备份数据库和凭据密钥。** 可编辑的最新定义仍以明文保存，可能包含敏感信息。请限制对数据库、备份和编辑器响应的访问。
 
-Flyway V6 新增 `pipelines.edit_revision` 和加密历史版本表 `pipeline_revisions`。V7 新增 `pipeline_executions`，记录新作业与提交版本、运行目标的绑定关系。V8 新增 `deployments` 和 `deployment_events`，用于恢复提交状态和查看历史。已有的 Kafka 运行锁继续生效。升级前已提交的作业标为版本未核实。删除流水线后仍保留版本和执行历史。
+Flyway V6 新增 `pipelines.edit_revision` 和加密历史版本表 `pipeline_revisions`。V7 新增 `pipeline_executions`，记录新作业与提交版本、运行目标的绑定关系。V8 新增 `deployments` 和 `deployment_events`，用于恢复提交状态和查看历史。V9 新增 `inspection_schedules` 和 `inspection_runs`，保存巡检计划与报告。已有的 Kafka 运行锁继续生效。升级前已提交的作业标为版本未核实。删除流水线后仍保留版本和执行历史。
 
-回滚前请按上面的配置暂停新作业提交。保留兼容的 Service，直到提交中的请求和作业全部结束，且活动绑定已解除。请保留 V6 至 V8 的数据、运行锁、原运行目标配置和密钥。恢复升级前的数据库会丢失之后的修改。确认 Service 和 Core 版本兼容后再恢复提交。
+回滚前请按上面的配置暂停巡检和新作业提交。保留兼容的 Service，直到提交中的请求和作业全部结束，且活动绑定已解除。请保留 V6 至 V9 的数据、运行锁、原运行目标配置和密钥。恢复升级前的数据库会丢失之后的修改。确认 Service 和 Core 版本兼容后再恢复提交。
 
 ## 部署包结构
 
@@ -304,7 +314,7 @@ streamcraft-<version>-bin/
 |---|---|
 | `/login` | 登录 |
 | `/main` | 概览 |
-| `/ai` | AI 工作台、Studio 草稿与部署（启用后仅管理员可访问） |
+| `/ai` | AI 工作台、Studio 草稿、部署与巡检（启用后仅管理员可访问） |
 | `/pipelines` | 流水线列表 |
 | `/pipelines/{id}/monitor` | 流水线监控详情 |
 | `/studio` | 新建流水线 |

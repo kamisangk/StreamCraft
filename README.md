@@ -237,9 +237,9 @@ Common properties (`conf/application.properties`):
 | `streamcraft.pipeline.runtime.service-base-url` | `http://localhost:8080` | Base URL used by Flink jobs to call the service |
 | `streamcraft.pipeline.runtime.parallelism` | `1` | Default pipeline parallelism |
 
-### AI console, Studio drafts and deployments
+### AI console, Studio drafts, deployments and inspections
 
-The console, draft generation, deployments and model access are off by default. Set `STREAMCRAFT_AI_ENABLED=true` in the Service environment and restart Service. Sign in as an administrator and open **AI console** (`/ai`).
+The console, draft generation, deployments, inspections and model access are off by default. Set `STREAMCRAFT_AI_ENABLED=true` in the Service environment and restart Service. Sign in as an administrator and open **AI console** (`/ai`).
 
 - **Platform** shows stored pipeline counts by status. For a live check, select **Pipeline ID** or **Exact pipeline name**, enter the value and click **Check status**. Use the ID if several pipelines share a name.
 - Compare the stored state with the timestamped Flink state, task counts and duration. A missing JobID or failed lookup leaves the live state `UNKNOWN`. The console distinguishes missing metrics from measured zeros.
@@ -274,6 +274,16 @@ Set `STREAMCRAFT_AI_ENABLED=true` and `STREAMCRAFT_AI_DEPLOYMENTS_ENABLED=true`,
 
 To freeze new confirmations, set `STREAMCRAFT_AI_DEPLOYMENTS_ENABLED=false` and restart Service. Keep the console enabled for history and rechecks. Service continues checking uncertain submissions.
 
+#### Schedule read-only inspections
+
+Set `STREAMCRAFT_AI_ENABLED=true` and `STREAMCRAFT_AI_INSPECTIONS_ENABLED=true` and restart Service. Use a single Service instance. Inspections cannot submit, restart or stop Flink jobs. Model access is optional.
+
+1. As an administrator, open **Inspections** in the AI console. Choose the platform for stored job statuses or one pipeline for a live Flink check. Set an hourly, daily or Monday–Friday schedule. For example, choose daily at 09:00 in the default `Asia/Shanghai` zone.
+2. Select **Preview schedule**. Check the scope, time zone and next three dates, then select **Confirm schedule** in the same session within five minutes. A new preview replaces the previous one. During daylight saving changes, the scheduler skips nonexistent times and runs once at the earlier offset for repeated times.
+3. Use **Run now** on an enabled schedule or open **Reports** for the latest 100 occurrences. Only the owner can manage the schedule and read its reports. Service rechecks access before collecting and publishing results. Counts cover observed jobs only. With no observations, the failure count is unknown. A model outage leaves the evidence available.
+
+After downtime, Quartz checks the latest overdue occurrence and marks earlier ones skipped. Checks interrupted by a restart appear as `INTERRUPTED`. **Pause** suspends a schedule. **Resume** starts at the next future occurrence. To disable all new inspections, set `STREAMCRAFT_AI_INSPECTIONS_ENABLED=false` and restart Service. Leave the console enabled for history. Pause schedules first to avoid catch-up when re-enabling inspections.
+
 ### Switching to MySQL
 
 ```bash
@@ -288,9 +298,9 @@ bin/start-service.sh
 
 **Back up the database and credential key before upgrading.** Restrict access to the database, backups and editor responses. The current editable definition remains in plaintext and may contain secrets.
 
-Flyway V6 adds `pipelines.edit_revision` and encrypted `pipeline_revisions`. V7 adds `pipeline_executions` to bind each new job to its submitted revision and runtime target. V8 adds `deployments` and `deployment_events` for recovery and history. Existing Kafka claims remain in effect. Older jobs have an unverified revision. Deleting a pipeline retains revision and execution history.
+Flyway V6 adds `pipelines.edit_revision` and encrypted `pipeline_revisions`. V7 adds `pipeline_executions` to bind each new job to its submitted revision and runtime target. V8 adds `deployments` and `deployment_events` for recovery and history. V9 adds `inspection_schedules` and `inspection_runs` for schedules and reports. Existing Kafka claims remain in effect. Older jobs have an unverified revision. Deleting a pipeline retains revision and execution history.
 
-For rollback, pause new runs as described above. Keep a compatible Service available until outstanding submissions and jobs finish and active bindings are resolved. Preserve the V6–V8 records, claims, original target settings and key. Restoring a pre-upgrade database loses subsequent changes. Resume submissions only with compatible Service and Core versions.
+For rollback, pause inspections and new runs as described above. Keep a compatible Service available until outstanding submissions and jobs finish and active bindings are resolved. Preserve the V6–V9 records, claims, original target settings and key. Restoring a pre-upgrade database loses subsequent changes. Resume submissions only with compatible Service and Core versions.
 
 ## Package Layout
 
@@ -311,7 +321,7 @@ streamcraft-<version>-bin/
 |---|---|
 | `/login` | Login |
 | `/main` | Overview |
-| `/ai` | AI console, Studio drafts and deployments (administrators, when enabled) |
+| `/ai` | AI console, Studio drafts, deployments and inspections (administrators, when enabled) |
 | `/pipelines` | Pipeline list |
 | `/pipelines/{id}/monitor` | Pipeline monitor detail |
 | `/studio` | Create pipeline |
