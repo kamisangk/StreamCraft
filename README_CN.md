@@ -230,9 +230,9 @@ JDBC URL 中的默认数据库，并填写 `username` 和 `password`。`batchSiz
 | `streamcraft.pipeline.runtime.service-base-url` | `http://localhost:8080` | Flink 作业回访 Service 的基础 URL |
 | `streamcraft.pipeline.runtime.parallelism` | `1` | 默认流水线并行度 |
 
-### 只读 AI 工作台
+### AI 工作台与 Studio 草稿
 
-工作台和模型默认均关闭。在 Service 环境中设置 `STREAMCRAFT_AI_ENABLED=true` 并重启 Service。以管理员身份登录后，打开 **AI 工作台**（`/ai`）。
+工作台、草稿生成和模型访问默认均关闭。在 Service 环境中设置 `STREAMCRAFT_AI_ENABLED=true` 并重启 Service。以管理员身份登录后，打开 **AI 工作台**（`/ai`）。
 
 - 选择「整个平台」可按已存储的状态统计流水线数量。要查询实时状态，选择「工作流 ID」或「工作流全名」，输入对应值后点击「查询状态」。重名时请使用 ID。
 - 对照存储状态和带观测时间的 Flink 原始状态，查看任务数和运行时长。缺少 JobID 或查询失败时，实时状态显示为 `UNKNOWN`。指标缺失时会标注为「缺失」，实测值为零时显示 0。
@@ -240,7 +240,22 @@ JDBC URL 中的默认数据库，并填写 `username` 和 `password`。`batchSiz
 
 如需 AI 解读，还需设置 `STREAMCRAFT_AI_MODEL_ENABLED=true`、`STREAMCRAFT_AI_MODEL_BASE_URL`（兼容 OpenAI 的 HTTPS 基础地址，如 `https://model.example.org/v1`）和 `STREAMCRAFT_AI_MODEL_NAME`。通过服务端密钥管理机制注入 `STREAMCRAFT_AI_MODEL_API_KEY`。`STREAMCRAFT_AI_MODEL_TIMEOUT_MS` 默认为 `3000`，可设为 `100` 至 `10000` 毫秒。
 
-只有查到明确的 Flink 实时状态时，状态查询才会请求解读。提示词中仅包含状态、可用指标数和指标总数，不含用户问题和流水线定义。模型只能选择预设的本地化提示。Service 最多同时处理两个模型请求，不排队，SDK 不重试。每次请求的输出上限为 16 个 token，响应大小限制为 16 KiB。模型不可用时，工作台仍会显示观测结果。
+只有查到明确的 Flink 实时状态时，状态查询才会请求解读。提示词中仅包含状态、可用指标数和指标总数，不含用户问题和流水线定义。模型只能选择预设的本地化提示。Service 最多同时处理两个模型请求，不排队，SDK 不重试。每次请求的输出上限为 48 个 token，响应大小限制为 16 KiB。模型不可用时，工作台仍会显示观测结果。
+
+#### 审阅草稿
+
+同时设置 `STREAMCRAFT_AI_ENABLED=true` 和 `STREAMCRAFT_AI_DRAFTS_ENABLED=true`，重启 Service。关闭模型访问时也可以使用以下示例。请在 Studio 属性面板中填写连接信息，切勿在指令中输入凭据。
+
+1. 在未选择流水线的工作台或 Studio 空白画布上输入「Kafka JSON 订单，金额大于等于 100，匹配写入 MySQL，其余写入 Kafka」。检查过滤条件和两个分支的去向。从工作台进入时，请在同一浏览器会话中打开 Studio 草稿。
+2. 使用本地 Core 预览五条模拟数据，再将草稿应用到画布。输入「把阈值从 100 改为 200」。如果有多个过滤节点，请先在 Studio 中选中目标节点。
+3. 再次预览。只有金额 100 和 120 从 MySQL 转向 Kafka，99 仍进入 Kafka，200 和 360 仍进入 MySQL。预览需要本地 Core JAR，使用模拟输入并在本地收集输出，仅验证过滤条件和两个直连分支。预览不会连接实际数据源或写入目标系统，也不会验证其他算子或读取生产数据。
+4. 在 Studio 中应用或撤销更改，这些操作只影响当前画布。运行前请补齐连接信息并检查起始偏移量。保存和运行仍需分别手动操作。
+
+上述示例使用本地模板，不会请求模型。配置模型后，还可以尝试「订单流来自 Kafka JSON，金额至少 100 的进 MySQL，剩下的发回 Kafka」或「把这个过滤器的金额门槛调到 200」。Service 按原顺序向模型提供商发送识别出的中英文业务词和一个十进制阈值。这些信息可能透露业务规则。提示词中不含流水线定义、节点 ID、凭据、样例数据或未识别的词语。
+
+草稿仅支持数值比较 `amount >= threshold`。阈值必须非负，整数部分最多九位，小数部分最多六位。过滤节点的匹配分支必须直连 MySQL，拒绝分支必须直连 Kafka。编辑时只能修改阈值。若指令含糊、模型不可用或模型回复与指令不符，请使用上述本地模板。
+
+通过 `POST /api/ai/drafts` 提交指令，通过 `GET /api/ai/drafts/{conversationId}` 查看草稿，通过 `POST /api/ai/drafts/{conversationId}/preview` 预览样例。POST 请求需要 CSRF 令牌。草稿仅限创建它的管理员在当前登录会话中访问，随对话到期，最长保留 30 分钟。发生版本冲突后请重新生成。关闭草稿开关后无法生成和预览草稿，仍可手动使用 Studio。
 
 ### 切换 MySQL
 
@@ -279,7 +294,7 @@ streamcraft-<version>-bin/
 |---|---|
 | `/login` | 登录 |
 | `/main` | 概览 |
-| `/ai` | 只读 AI 工作台（启用后仅管理员可访问） |
+| `/ai` | AI 工作台与 Studio 草稿（启用后仅管理员可访问） |
 | `/pipelines` | 流水线列表 |
 | `/pipelines/{id}/monitor` | 流水线监控详情 |
 | `/studio` | 新建流水线 |

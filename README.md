@@ -237,9 +237,9 @@ Common properties (`conf/application.properties`):
 | `streamcraft.pipeline.runtime.service-base-url` | `http://localhost:8080` | Base URL used by Flink jobs to call the service |
 | `streamcraft.pipeline.runtime.parallelism` | `1` | Default pipeline parallelism |
 
-### Read-only AI console
+### AI console and Studio drafts
 
-The console and model are both off by default. Set `STREAMCRAFT_AI_ENABLED=true` in the Service environment and restart Service. Sign in as an administrator and open **AI console** (`/ai`).
+The console, draft generation and model access are off by default. Set `STREAMCRAFT_AI_ENABLED=true` in the Service environment and restart Service. Sign in as an administrator and open **AI console** (`/ai`).
 
 - **Platform** shows stored pipeline counts by status. For a live check, select **Pipeline ID** or **Exact pipeline name**, enter the value and click **Check status**. Use the ID if several pipelines share a name.
 - Compare the stored state with the timestamped Flink state, task counts and duration. A missing JobID or failed lookup leaves the live state `UNKNOWN`. The console distinguishes missing metrics from measured zeros.
@@ -247,7 +247,22 @@ The console and model are both off by default. Set `STREAMCRAFT_AI_ENABLED=true`
 
 For optional explanations, also set `STREAMCRAFT_AI_MODEL_ENABLED=true`, `STREAMCRAFT_AI_MODEL_BASE_URL` (OpenAI-compatible HTTPS base URL, e.g. `https://model.example.org/v1`) and `STREAMCRAFT_AI_MODEL_NAME`. Supply `STREAMCRAFT_AI_MODEL_API_KEY` as a server-side secret. `STREAMCRAFT_AI_MODEL_TIMEOUT_MS` defaults to `3000` and accepts `100`–`10000` ms.
 
-Only status queries with a known live state can request an explanation. The model sees the state and how many metrics are available out of the total. Service excludes questions and pipeline definitions from the prompt. The model selects a predefined note in the UI language. Service allows two concurrent requests, no queue or SDK retries, a 16-token output budget and a 16 KiB response limit. If the model is unavailable, the console still shows the observations.
+Only status queries with a known live state can request an explanation. The model sees the state and how many metrics are available out of the total. Service excludes questions and pipeline definitions from the prompt. The model selects a predefined note in the UI language. Service allows two concurrent requests, no queue or SDK retries, a 48-token output budget and a 16 KiB response limit. If the model is unavailable, the console still shows the observations.
+
+#### Review a draft
+
+Set `STREAMCRAFT_AI_DRAFTS_ENABLED=true` alongside `STREAMCRAFT_AI_ENABLED=true` and restart Service. The examples below work with model access disabled. Keep credentials out of instructions. Use the Studio inspector for connection details.
+
+1. Start in the console without a selected pipeline or on a blank Studio canvas. Enter “Kafka JSON orders, amount >= 100, matched to MySQL, rejected to Kafka”. Review the filter and both destinations. From the console, open the draft in Studio in the same browser session.
+2. Preview the five synthetic amounts in local Core, then apply the draft to the canvas. Enter “Change threshold from 100 to 200”. If there are multiple filters, select the intended filter in Studio first.
+3. Preview again. Only 100 and 120 move from MySQL to Kafka. 99 stays on Kafka, while 200 and 360 stay on MySQL. Preview evaluates the supported filter and its two direct branches in isolation using mock input and collecting sinks. It requires the local Core JAR and does not test live connections, other operators or production data.
+4. Apply or undo in Studio. Both actions affect the working copy only. Fill in the required connection settings and review offsets before running. Saving and running remain separate manual actions.
+
+The examples above use local templates and make no model request. With model access configured, you can also try “Read orders from Kafka JSON and send records with amount at least 100 to MySQL and the rest back to Kafka” or “Adjust this filter threshold to 200”. Service sends the provider a sequence of recognized English or Chinese business terms in their original order and one decimal threshold. This can reveal the business rule. Pipeline definitions, node IDs, credentials, samples and unrecognized terms stay out of the prompt.
+
+Drafts support only the numeric comparison `amount >= threshold`, with a nonnegative threshold of up to nine integer and six fractional digits. The filter must send matches directly to MySQL and rejections directly to Kafka. You can change the threshold only. If wording is ambiguous, a provider is unavailable or its response conflicts with your instruction, use the local templates above.
+
+The draft API accepts instructions at `POST /api/ai/drafts`. Review with `GET /api/ai/drafts/{conversationId}` and request samples with `POST /api/ai/drafts/{conversationId}/preview`. POST requests require CSRF protection. Drafts belong to the signed-in administrator and expire with the conversation after at most 30 minutes or when the session ends. Regenerate after conflicting edits. Disabling the draft switch blocks generation and preview. Manual Studio remains available.
 
 ### Switching to MySQL
 
@@ -286,7 +301,7 @@ streamcraft-<version>-bin/
 |---|---|
 | `/login` | Login |
 | `/main` | Overview |
-| `/ai` | Read-only AI console (administrators, when enabled) |
+| `/ai` | AI console and Studio drafts (administrators, when enabled) |
 | `/pipelines` | Pipeline list |
 | `/pipelines/{id}/monitor` | Pipeline monitor detail |
 | `/studio` | Create pipeline |
