@@ -230,9 +230,9 @@ JDBC URL 中的默认数据库，并填写 `username` 和 `password`。`batchSiz
 | `streamcraft.pipeline.runtime.service-base-url` | `http://localhost:8080` | Flink 作业回访 Service 的基础 URL |
 | `streamcraft.pipeline.runtime.parallelism` | `1` | 默认流水线并行度 |
 
-### AI 工作台与 Studio 草稿
+### AI 工作台、Studio 草稿与部署
 
-工作台、草稿生成和模型访问默认均关闭。在 Service 环境中设置 `STREAMCRAFT_AI_ENABLED=true` 并重启 Service。以管理员身份登录后，打开 **AI 工作台**（`/ai`）。
+工作台、草稿生成、部署和模型访问默认均关闭。在 Service 环境中设置 `STREAMCRAFT_AI_ENABLED=true` 并重启 Service。以管理员身份登录后，打开 **AI 工作台**（`/ai`）。
 
 - 选择「整个平台」可按已存储的状态统计流水线数量。要查询实时状态，选择「工作流 ID」或「工作流全名」，输入对应值后点击「查询状态」。重名时请使用 ID。
 - 对照存储状态和带观测时间的 Flink 原始状态，查看任务数和运行时长。缺少 JobID 或查询失败时，实时状态显示为 `UNKNOWN`。指标缺失时会标注为「缺失」，实测值为零时显示 0。
@@ -249,13 +249,23 @@ JDBC URL 中的默认数据库，并填写 `username` 和 `password`。`batchSiz
 1. 在未选择流水线的工作台或 Studio 空白画布上输入「Kafka JSON 订单，金额大于等于 100，匹配写入 MySQL，其余写入 Kafka」。检查过滤条件和两个分支的去向。从工作台进入时，请在同一浏览器会话中打开 Studio 草稿。
 2. 使用本地 Core 预览五条模拟数据，再将草稿应用到画布。输入「把阈值从 100 改为 200」。如果有多个过滤节点，请先在 Studio 中选中目标节点。
 3. 再次预览。只有金额 100 和 120 从 MySQL 转向 Kafka，99 仍进入 Kafka，200 和 360 仍进入 MySQL。预览需要本地 Core JAR，使用模拟输入并在本地收集输出，仅验证过滤条件和两个直连分支。预览不会连接实际数据源或写入目标系统，也不会验证其他算子或读取生产数据。
-4. 在 Studio 中应用或撤销更改，这些操作只影响当前画布。运行前请补齐连接信息并检查起始偏移量。保存和运行仍需分别手动操作。
+4. 在 Studio 中应用或撤销更改，这些操作只影响当前画布。补齐连接信息、检查起始偏移量并保存。启动时请选择一种方式，在 Studio 中点击「运行」，或按下文审核部署计划。
 
 上述示例使用本地模板，不会请求模型。配置模型后，还可以尝试「订单流来自 Kafka JSON，金额至少 100 的进 MySQL，剩下的发回 Kafka」或「把这个过滤器的金额门槛调到 200」。Service 按原顺序向模型提供商发送识别出的中英文业务词和一个十进制阈值。这些信息可能透露业务规则。提示词中不含流水线定义、节点 ID、凭据、样例数据或未识别的词语。
 
 草稿仅支持数值比较 `amount >= threshold`。阈值必须非负，整数部分最多九位，小数部分最多六位。过滤节点的匹配分支必须直连 MySQL，拒绝分支必须直连 Kafka。编辑时只能修改阈值。若指令含糊、模型不可用或模型回复与指令不符，请使用上述本地模板。
 
 通过 `POST /api/ai/drafts` 提交指令，通过 `GET /api/ai/drafts/{conversationId}` 查看草稿，通过 `POST /api/ai/drafts/{conversationId}/preview` 预览样例。POST 请求需要 CSRF 令牌。草稿仅限创建它的管理员在当前登录会话中访问，随对话到期，最长保留 30 分钟。发生版本冲突后请重新生成。关闭草稿开关后无法生成和预览草稿，仍可手动使用 Studio。
+
+#### 部署已保存的流水线
+
+设置 `STREAMCRAFT_AI_ENABLED=true` 和 `STREAMCRAFT_AI_DEPLOYMENTS_ENABLED=true`，保持流水线快照开启并重启 Service。管理员可部署上面的 Kafka 订单流，或将不分页的 HTTP 来源直连 HTTP 输出。无需启用草稿生成或模型访问。
+
+1. 在 Studio 或 AI 工作台中打开已保存流水线的「部署」，设置并行度并点击「审核计划」。支持首次启动。再次启动前，原目标上的 Flink 必须确认上一个 JobID 已进入 `FINISHED`、`CANCELED` 或 `FAILED` 状态。仅凭存储状态无法判断。
+2. 核对保存版本、变更、运行目标、上次作业、输入起点和输出策略。「确认并部署」会启动新的生产作业，不恢复旧状态。输入可能重复或跳过，输出可能重复写入，停止作业无法撤销写入。计划变更或过期（五分钟）后请重新审核。
+3. 两个入口均可查看「部署历史」。只有 Flink 对预期 JobID 返回 `RUNNING` 才能确认启动成功，请另行核实输出。超时或未收到回复时请勿重复提交。若显示「需人工核查」，点击「重新核对 JobID」仅查询原作业，不会启动新作业。
+
+如需暂停新的部署确认，设置 `STREAMCRAFT_AI_DEPLOYMENTS_ENABLED=false` 并重启 Service。保持工作台开启可查看历史并重新核对 JobID。Service 会继续核查结果未明的提交。
 
 ### 切换 MySQL
 
@@ -271,9 +281,9 @@ bin/start-service.sh
 
 **升级前请备份数据库和凭据密钥。** 可编辑的最新定义仍以明文保存，可能包含敏感信息。请限制对数据库、备份和编辑器响应的访问。
 
-Flyway V6 新增 `pipelines.edit_revision` 和加密历史版本表 `pipeline_revisions`。V7 新增 `pipeline_executions`，记录新作业与提交版本、运行目标的绑定关系。已有的 Kafka 运行锁继续生效。升级前已提交的作业标为版本未核实。删除流水线后仍保留版本和执行历史。
+Flyway V6 新增 `pipelines.edit_revision` 和加密历史版本表 `pipeline_revisions`。V7 新增 `pipeline_executions`，记录新作业与提交版本、运行目标的绑定关系。V8 新增 `deployments` 和 `deployment_events`，用于恢复提交状态和查看历史。已有的 Kafka 运行锁继续生效。升级前已提交的作业标为版本未核实。删除流水线后仍保留版本和执行历史。
 
-回滚前请按上面的配置暂停新作业提交。保留兼容的 Service，直到提交中的请求和作业全部结束，且活动绑定已解除。请保留 V6 和 V7 的数据、运行锁、原运行目标配置和密钥。恢复升级前的数据库会丢失之后的修改。确认 Service 和 Core 版本兼容后再恢复提交。
+回滚前请按上面的配置暂停新作业提交。保留兼容的 Service，直到提交中的请求和作业全部结束，且活动绑定已解除。请保留 V6 至 V8 的数据、运行锁、原运行目标配置和密钥。恢复升级前的数据库会丢失之后的修改。确认 Service 和 Core 版本兼容后再恢复提交。
 
 ## 部署包结构
 
@@ -294,7 +304,7 @@ streamcraft-<version>-bin/
 |---|---|
 | `/login` | 登录 |
 | `/main` | 概览 |
-| `/ai` | AI 工作台与 Studio 草稿（启用后仅管理员可访问） |
+| `/ai` | AI 工作台、Studio 草稿与部署（启用后仅管理员可访问） |
 | `/pipelines` | 流水线列表 |
 | `/pipelines/{id}/monitor` | 流水线监控详情 |
 | `/studio` | 新建流水线 |
