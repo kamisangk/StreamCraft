@@ -75,6 +75,12 @@ class ReleaseReviews {
                 messages.get("release.kafkaOutput", write, delivery), change + " Kafka JSON → amount >= " + threshold);
     }
 
+    ReleasePlan.Review restore(ReleasePlan.Review review, ReleasePlan.Transition transition) {
+        return new ReleasePlan.Review(review.target(), messages.get("release.restorePosition"), review.outputPolicy(),
+                messages.get("release.handover") + " Kafka JSON → amount >= " + transition.fromThreshold()
+                        + " → " + transition.toThreshold());
+    }
+
     private Map<String, JsonNode> connectors(JsonNode graph) {
         var configs = new HashMap<String, JsonNode>();
         for (JsonNode node : graph.path("nodes")) {

@@ -83,6 +83,29 @@ public class PipelineExecutionSnapshots {
         return issue(id, pipeline.getEditRevision(), jobId, target);
     }
 
+    /** Exchange the active fence only for the exact reviewed execution. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public String replace(Pipeline pipeline, String jobId, FlinkRuntimeTarget target, String recoveryId, long revision) {
+        if (!enabled) throw unavailable();
+        Long id = pipeline.getId();
+        if (recoveryId == null) assertNoPendingDeployment(id);
+        int retired = jdbc.update("""
+                update pipeline_executions set active_pipeline_id = null where active_pipeline_id = ?
+                    and target_fingerprint = ? and ((? is null and job_id = ?) or deployment_id = ?)
+                """, id, targetFingerprint(target), recoveryId, pipeline.getLastJobId(), recoveryId);
+        if (retired != 1) throw unavailable();
+        return issue(id, revision, jobId, target);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void restoreFence(Long id, String jobId, String previous) {
+        retire(id, jobId);
+        if (jdbc.update("""
+                update pipeline_executions set active_pipeline_id = ? where pipeline_id = ? and job_id = ?
+                    and submitted_at_ms is not null and active_pipeline_id is null
+                """, id, id, previous) != 1) throw unavailable();
+    }
+
     private String issue(Long id, long revision, String jobId, FlinkRuntimeTarget target) {
         if (requiresDeploymentId(id)) throw new IllegalArgumentException(messages.get("pipeline.error.executionActive"));
         String fingerprint = targetFingerprint(target);

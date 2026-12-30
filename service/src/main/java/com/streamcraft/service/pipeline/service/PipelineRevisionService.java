@@ -44,6 +44,11 @@ public class PipelineRevisionService {
         return Optional.of(id);
     }
 
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public void recordPublication(Pipeline pipeline) {
+        append(pipeline);
+    }
+
     void append(Pipeline pipeline) {
         append(pipeline.getId(), pipeline.getEditRevision(), pipeline.getDefinitionJson());
     }

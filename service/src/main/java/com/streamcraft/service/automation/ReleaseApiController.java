@@ -50,13 +50,22 @@ public class ReleaseApiController {
 
     @PostMapping(value = "/deployment-plans", consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<?> prepare(Authentication user, HttpServletRequest request) {
+        return prepare(user, request, false);
+    }
+
+    @PostMapping(value = "/deployment-plans/rollback", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<?> rollback(Authentication user, HttpServletRequest request) {
+        return prepare(user, request, true);
+    }
+
+    private ResponseEntity<?> prepare(Authentication user, HttpServletRequest request, boolean rollback) {
         if (!access.enabled() || !access.interactive(user)) return forbidden();
         var body = read(request, Prepare.class);
         if (body.pipelineId() < 1 || body.baseRevision() < 0 || body.parallelism() < 1 || body.parallelism() > 128) {
             return error(400, "INVALID_QUERY");
         }
         long ticket = session.begin(body.pipelineId());
-        var plan = plans.prepare(user.getName(), body.pipelineId(), body.baseRevision(), body.parallelism());
+        var plan = plans.prepare(user.getName(), body.pipelineId(), body.baseRevision(), body.parallelism(), rollback);
         if (!access.interactive(user)) return forbidden();
         session.put(ticket, plan);
         return ResponseEntity.ok(plan.view());

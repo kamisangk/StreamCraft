@@ -12,6 +12,11 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.streamcraft.service.automation.DeploymentLedger.Attempt;
+import com.streamcraft.service.flink.client.FlinkSavepointClient;
+import com.streamcraft.service.flink.client.FlinkSavepointClient.Result;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import org.junit.jupiter.api.io.TempDir;
 import com.streamcraft.service.pipeline.client.FlinkJobGateway;
 import com.streamcraft.service.pipeline.client.FlinkMetricsClient;
 import com.streamcraft.service.pipeline.client.FlinkMetricsClient.JobObservation;
@@ -75,6 +80,8 @@ class DeploymentCoordinatorTests {
     @Autowired DeploymentCoordinator coordinator;
     @Autowired DeploymentLedger ledger;
     @MockBean FlinkJobGateway gateway;
+@Autowired ReplacementPolicy replacements;
+@MockBean FlinkSavepointClient savepoints;
     @MockBean FlinkMetricsClient metrics;
     @MockBean RuntimeTargetValidationScheduler scheduler;
     @MockBean DeploymentWorker scheduledWorker;
@@ -85,8 +92,12 @@ class DeploymentCoordinatorTests {
     private Long id;
     private final String key = uuid();
 
+    @TempDir static Path directory;
+
     @DynamicPropertySource
     static void credentials(DynamicPropertyRegistry properties) {
+        properties.add("streamcraft.replacement.enabled", () -> true);
+        properties.add("streamcraft.replacement.directory", () -> directory.toUri().toString());
         properties.add("STREAMCRAFT_FLINK_CREDENTIAL_KEY", () -> Base64.getEncoder().encodeToString(new byte[32]));
     }
 
@@ -359,6 +370,123 @@ class DeploymentCoordinatorTests {
         verify(gateway, times(2)).submit(any());
     }
 
+    @Test
+    void replacementRequiresVerifiedIdentityAndOnlyThresholdCanChange() {
+        var legacy = runningKafka(false);
+        assertThatThrownBy(() -> plans.prepare(OWNER, id, 3, 1)).isInstanceOf(ReleasePlans.Rejected.class);
+        assertThat(view(legacy).phase()).isEqualTo("RUNNING");
+        verify(savepoints, never()).stop(any(), any(), any(), any());
+    }
+
+    @Test
+    void savepointFailureReturnsTheFenceToTheVerifiedWriter() {
+        var first = runningKafka(true);
+        assertThatThrownBy(() -> plans.prepare(OWNER, id, 3, 2)).isInstanceOf(ReleasePlans.Rejected.class);
+        var attempt = coordinator.confirm(plans.prepare(OWNER, id, 3, 1), uuid());
+        when(savepoints.poll(any(), eq(first.jobId()), eq(attempt.triggerId()))).thenReturn(new Result("FAILED", null));
+        worker.process(row(attempt));
+        worker.process(row(attempt));
+        assertThat(view(attempt).reason()).isEqualTo("SAVEPOINT_FAILED");
+        assertThat(snapshots.resolve(id, first.deploymentId())).contains("amount >= 200");
+        crud.save(new SavePipelineRequest(id, pipeline.getName(), null, ReleaseApiTests.KAFKA
+                .replace("200", "300").replace("orders", "other"), 3L));
+        assertThatThrownBy(() -> plans.prepare(OWNER, id, 4, 1)).isInstanceOf(ReleasePlans.Rejected.class);
+        verify(gateway).submit(any());
+    }
+
+    @Test
+    void stopCrashReconcilesTriggerAndRequiresMetadataTerminalAndRestoreEvidence() throws Exception {
+        var first = runningKafka(true);
+        var attempt = coordinator.confirm(plans.prepare(OWNER, id, 3, 1), uuid());
+        assertThatThrownBy(() -> manual.stop(id)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> manual.run(id, null)).isInstanceOf(IllegalArgumentException.class);
+        doAnswer(call -> {
+            assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+            assertThat(view(attempt).phase()).isEqualTo("STOPPING");
+            throw new AssertionError("worker stopped");
+        }).when(savepoints).stop(any(), eq(first.jobId()), any(), eq(attempt.triggerId()));
+        var original = row(attempt);
+        assertThatThrownBy(() -> worker.process(original)).isInstanceOf(AssertionError.class);
+        worker = worker();
+        worker.process(original);
+        Path path = Files.createTempDirectory(directory, "savepoint");
+        String location = path.toUri().toString();
+        when(savepoints.poll(any(), eq(first.jobId()), eq(attempt.triggerId())))
+                .thenReturn(new Result("PENDING", null), new Result("COMPLETED", location));
+        worker.process(row(attempt));
+        worker.process(row(attempt));
+        assertThat(view(attempt).savepoint()).isEqualTo(location);
+        when(metrics.observeJob(any(), eq(first.jobId()))).thenReturn(MISSING, observed("FINISHED"));
+        worker.process(row(attempt));
+        assertThat(view(attempt).oldState()).isEqualTo("UNKNOWN");
+        worker.process(row(attempt));
+        assertThat(view(attempt).reason()).isEqualTo("STORAGE_UNAVAILABLE");
+        verify(gateway).submit(any());
+        Files.writeString(path.resolve("_metadata"), "saved");
+        worker.process(row(attempt));
+        when(metrics.observeJob(any(), eq(attempt.jobId()))).thenReturn(observed("RUNNING"));
+        when(savepoints.restored(any(), eq(attempt.jobId()), eq(location))).thenReturn(false, true);
+        worker.process(row(attempt));
+        assertThat(view(attempt).reason()).isEqualTo("RESTORE_UNVERIFIED");
+        worker.process(row(attempt));
+        assertThat(view(attempt).phase()).isEqualTo("RUNNING");
+        verify(savepoints).stop(any(), any(), any(), any());
+        verify(gateway).submit(org.mockito.ArgumentMatchers.argThat(request -> location.equals(request.restoreSavepoint())
+                && "filter-v1".equals(request.operatorIdentity())));
+        var rollback = plans.prepare(OWNER, id, 3, 1, true);
+        assertThat(rollback.transition().mode()).isEqualTo(ReleasePlan.Mode.ROLLBACK);
+        assertThat(coordinator.confirm(rollback, uuid()).baseRevision()).isEqualTo(4);
+        assertThat(pipelines.findById(id).orElseThrow().getDefinitionJson()).contains("amount >= 200");
+    }
+
+    @Test
+    void confirmedRecoveryAfterTerminalFailurePublishesPreviousConfigurationOnce() throws Exception {
+        var first = runningKafka(true);
+        var attempt = coordinator.confirm(plans.prepare(OWNER, id, 3, 1), uuid());
+        Path path = Files.createTempDirectory(directory, "savepoint");
+        Files.writeString(path.resolve("_metadata"), "saved");
+        String location = path.toUri().toString();
+        when(savepoints.poll(any(), any(), any())).thenReturn(new Result("COMPLETED", location));
+        worker.process(row(attempt));
+        worker.process(row(attempt));
+        when(metrics.observeJob(any(), eq(first.jobId()))).thenReturn(observed("FINISHED"));
+        worker.process(row(attempt));
+        when(metrics.observeJob(any(), eq(attempt.jobId()))).thenReturn(MISSING, observed("FAILED"));
+        worker.process(row(attempt));
+        assertThatThrownBy(() -> plans.prepare(OWNER, id, 3, 1, true)).isInstanceOf(ReleasePlans.Rejected.class);
+        worker.process(row(attempt));
+        assertThat(view(attempt).phase()).isEqualTo("RECOVERY_REQUIRED");
+        assertThatThrownBy(() -> manual.run(id, null)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> plans.prepare(OWNER, id, 3, 1)).isInstanceOf(ReleasePlans.Rejected.class);
+        var plan = plans.prepare(OWNER, id, 3, 1, true);
+        assertThat(plan.transition().mode()).isEqualTo(ReleasePlan.Mode.RECOVER);
+        assertThat(plan.transition().position()).isEqualTo(location);
+        assertThat(pipelines.findEditRevision(id)).contains(3L);
+        var recovery = coordinator.confirm(plan, key);
+        assertThat(coordinator.confirm(plan, key).deploymentId()).isEqualTo(recovery.deploymentId());
+        assertThat(pipelines.findEditRevision(id)).contains(4L);
+        assertThat(snapshots.resolve(id, recovery.deploymentId())).contains("amount >= 200");
+        worker.process(row(recovery));
+        when(metrics.observeJob(any(), eq(recovery.jobId()))).thenReturn(observed("RUNNING"));
+        when(savepoints.restored(any(), eq(recovery.jobId()), eq(location))).thenReturn(true);
+        worker.process(row(recovery));
+        assertThat(view(recovery).phase()).isEqualTo("RUNNING");
+        verify(savepoints).stop(any(), any(), any(), any());
+        verify(gateway, times(3)).submit(any());
+    }
+
+    private Deployment runningKafka(boolean eligible) {
+        when(gateway.supportsRestore()).thenReturn(eligible);
+        crud.save(new SavePipelineRequest(id, pipeline.getName(), null, ReleaseApiTests.KAFKA, 1L));
+        var first = coordinator.confirm(plans.prepare(OWNER, id, 2, 1), uuid());
+        worker.process(row(first));
+        when(metrics.observeJob(any(), eq(first.jobId()))).thenReturn(observed("RUNNING"));
+        worker.process(row(first));
+        when(gateway.supportsRestore()).thenReturn(true);
+        crud.save(new SavePipelineRequest(id, pipeline.getName(), null, ReleaseApiTests.KAFKA.replace("200", "300"), 2L));
+        return first;
+    }
+
     private void changeClaimOwner() {
         jdbc.update("update pipeline_run_claims set owner_token = 'successor', version = version + 1 where pipeline_id = ?", id);
     }
@@ -372,12 +500,12 @@ class DeploymentCoordinatorTests {
         crud.save(new SavePipelineRequest(id, pipeline.getName(), null, kafka, 1L));
         var plan = new ReleasePlan(uuid(), uuid(), OWNER, id, 2L, PipelineExecutionSnapshots.targetFingerprint(target),
                 null, "NONE", null, 1, "test-namespace", System.currentTimeMillis() + 60000,
-                new ReleasePlan.Review("loopback", "http", "EXACTLY_ONCE", "test"));
+                new ReleasePlan.Review("loopback", "http", "EXACTLY_ONCE", "test"), null);
         return coordinator.confirm(plan, key);
     }
 
     private DeploymentWorker worker() {
-        return new DeploymentWorker(ledger, coordinator, pipelines, manual, snapshots, claims, runtime, metrics, tx);
+        return new DeploymentWorker(ledger, coordinator, pipelines, manual, snapshots, claims, runtime, metrics, tx, replacements, savepoints);
     }
 
     private ReleasePlan review() {

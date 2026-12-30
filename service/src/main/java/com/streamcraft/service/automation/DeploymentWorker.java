@@ -2,6 +2,7 @@ package com.streamcraft.service.automation;
 
 import com.streamcraft.service.automation.DeploymentLedger.Attempt;
 import com.streamcraft.service.automation.DeploymentLedger.Phase;
+import com.streamcraft.service.flink.client.FlinkSavepointClient;
 import com.streamcraft.service.pipeline.client.FlinkMetricsClient;
 import com.streamcraft.service.pipeline.client.FlinkMetricsClient.JobObservation;
 import com.streamcraft.service.pipeline.client.SubmitFlinkJobResponse;
@@ -39,12 +40,17 @@ class DeploymentWorker {
     private final FlinkRuntimeTargetService targets;
     private final FlinkMetricsClient metrics;
     private final TransactionTemplate transactions;
+    private final ReplacementPolicy replacements;
+    private final FlinkSavepointClient savepoints;
     private final AtomicBoolean busy = new AtomicBoolean();
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
 
     DeploymentWorker(DeploymentLedger ledger, DeploymentCoordinator coordinator, PipelineRepository pipelines,
                      PipelineExecutionService execution, PipelineExecutionSnapshots snapshots, PipelineRunClaimService claims,
-                     FlinkRuntimeTargetService targets, FlinkMetricsClient metrics, TransactionTemplate transactions) {
+                     FlinkRuntimeTargetService targets, FlinkMetricsClient metrics, TransactionTemplate transactions,
+                     ReplacementPolicy replacements, FlinkSavepointClient savepoints) {
+        this.replacements = replacements;
+        this.savepoints = savepoints;
         this.ledger = ledger;
         this.coordinator = coordinator;
         this.pipelines = pipelines;
@@ -86,7 +92,9 @@ class DeploymentWorker {
         try {
             switch (row.phase()) {
                 case PREFLIGHT -> submit(row);
-                case SUBMITTING -> uncertain(row, "INTERRUPTED");
+                case STOPPING, SAVEPOINT_PENDING -> poll(row);
+                case VERIFY_OLD_TERMINAL -> verifyOld(row);
+                case SUBMITTING, RESTORING -> uncertain(row, "INTERRUPTED");
                 case VERIFYING, RECONCILING -> observe(row);
                 default -> { }
             }
@@ -119,6 +127,8 @@ class DeploymentWorker {
                 reject(row, "TARGET_CHANGED");
                 return;
             }
+            replacements.requireAvailable(plan.transition());
+            if (row.savepoint() != null) replacements.requireReadable(plan.transition(), row.savepoint());
             coordinator.checkPrior(plan, pipelines.findById(plan.pipelineId()).orElseThrow(), target);
             snapshots.resolve(plan.pipelineId(), row.id());
             coordinator.authorize(plan);
@@ -129,15 +139,112 @@ class DeploymentWorker {
             reject(row, "PREFLIGHT_FAILED");
             return;
         }
-        Attempt submitting = transactions.execute(status -> {
-            if (!ledger.move(row, Phase.SUBMITTING, "SUBMITTING", "UNKNOWN", 0, System.currentTimeMillis())) return null;
+        if (plan.stopsJob()) {
+            Attempt stopping = advance(row, Phase.STOPPING, "RUNNING");
+            if (stopping == null) return;
+            try {
+                savepoints.stop(target, plan.priorJobId(), plan.transition().directory(), row.triggerId());
+            } catch (RuntimeException unknown) {
+                // The preallocated trigger is the only safe way to resolve a lost response.
+                pending(stopping, Phase.SAVEPOINT_PENDING, "UNCONFIRMED", "UNKNOWN");
+                return;
+            }
+            advance(stopping, Phase.SAVEPOINT_PENDING, "RUNNING");
+        } else {
+            send(row, target);
+        }
+    }
+
+    private Attempt advance(Attempt row, Phase next, String state) {
+        return transactions.execute(status -> {
+            if (!ledger.move(row, next, next.name(), state, 0, System.currentTimeMillis(),
+                    row.savepoint(), row.plan().stopsJob() ? state : row.oldState())) return null;
             ownedClaim(row);
-            return ledger.find(plan.owner(), row.id()).orElseThrow();
+            return ledger.find(row.plan().owner(), row.id()).orElseThrow();
         });
+    }
+
+    private void poll(Attempt row) {
+        var plan = row.plan();
+        FlinkSavepointClient.Result result;
+        FlinkRuntimeTarget target = targets.findTarget().orElse(null);
+        if (!matches(plan, target)) {
+            pending(row, Phase.SAVEPOINT_PENDING, "TARGET_CHANGED", "UNKNOWN");
+            return;
+        }
+        try {
+            result = savepoints.poll(target, plan.priorJobId(), row.triggerId());
+        } catch (RuntimeException unavailable) {
+            pending(row, Phase.SAVEPOINT_PENDING, "UNAVAILABLE", "UNKNOWN");
+            return;
+        }
+        if ("FAILED".equals(result.status())) {
+            String state = oldState(row, target);
+            if ("RUNNING".equals(state)) reject(row, "SAVEPOINT_FAILED");
+            else pending(row, Phase.SAVEPOINT_PENDING, "SAVEPOINT_FAILED", state);
+            return;
+        }
+        if (!"COMPLETED".equals(result.status())) {
+            pending(row, Phase.SAVEPOINT_PENDING, "SAVEPOINT_PENDING", "UNKNOWN");
+            return;
+        }
+        transactions.executeWithoutResult(status -> ledger.move(row, Phase.VERIFY_OLD_TERMINAL,
+                "VERIFY_OLD_TERMINAL", "UNKNOWN", 0, System.currentTimeMillis(), result.location(), "UNKNOWN"));
+    }
+
+    private String oldState(Attempt row, FlinkRuntimeTarget target) {
+        try {
+            JobObservation observation = metrics.observeJob(target, row.plan().priorJobId());
+            if (observation != null && "OK".equals(observation.reason())) return observation.rawState();
+        } catch (RuntimeException ignored) {
+            // A lost observation never authorizes another writer.
+        }
+        return "UNKNOWN";
+    }
+
+    private void verifyOld(Attempt row) {
+        var plan = row.plan();
+        FlinkRuntimeTarget target = targets.findTarget().orElse(null);
+        if (!matches(plan, target)) {
+            pending(row, Phase.VERIFY_OLD_TERMINAL, "TARGET_CHANGED", "UNKNOWN");
+            return;
+        }
+        String state = oldState(row, target);
+        if (!"FINISHED".equals(state)) {
+            pending(row, Phase.VERIFY_OLD_TERMINAL, "VERIFY_OLD_TERMINAL", state);
+            return;
+        }
+        try {
+            replacements.requireReadable(plan.transition(), row.savepoint());
+        } catch (RuntimeException unavailable) {
+            pending(row, Phase.VERIFY_OLD_TERMINAL, "STORAGE_UNAVAILABLE", state);
+            return;
+        }
+        try {
+            replacements.requireAvailable(plan.transition());
+            snapshots.resolve(plan.pipelineId(), row.id());
+            coordinator.authorize(plan);
+        } catch (RuntimeException refused) {
+            recovery(row, "PREFLIGHT_FAILED", state);
+            return;
+        }
+        send(row, target);
+    }
+
+    private void recovery(Attempt row, String reason, String state) {
+        transactions.executeWithoutResult(status -> ledger.move(row, Phase.RECOVERY_REQUIRED, reason, state,
+                0, null, row.savepoint(), state));
+    }
+
+    private void send(Attempt row, FlinkRuntimeTarget target) {
+        var plan = row.plan();
+        Attempt submitting = advance(row, row.savepoint() == null ? Phase.SUBMITTING : Phase.RESTORING,
+                plan.stopsJob() ? "FINISHED" : "UNKNOWN");
         if (submitting == null) return;
         SubmitFlinkJobResponse result;
         try {
-            result = execution.submitManaged(plan.pipelineId(), row.id(), row.jobId(), plan.parallelism(), plan.namespace(), target);
+            result = execution.submitManaged(plan.pipelineId(), row.id(), row.jobId(), plan.parallelism(), plan.namespace(),
+                    target, plan.transition().identity(), row.savepoint());
         } catch (RuntimeException noReply) {
             // No exception text or process output can prove that Flink did not accept the job.
             uncertain(submitting, "UNCONFIRMED");
@@ -155,11 +262,19 @@ class DeploymentWorker {
     }
 
     private void reject(Attempt row, String reason) {
+        if (row.savepoint() != null) {
+            recovery(row, reason, row.oldState());
+            return;
+        }
         transactions.executeWithoutResult(status -> {
             if (!ledger.move(row, Phase.FAILED, reason, "UNKNOWN", 0, null)) return;
             var claim = ownedClaim(row);
             if (claim != null) claims.releaseAfterSubmitFailure(claim, reason);
-            snapshots.retire(row.plan().pipelineId(), row.jobId());
+            if (row.plan().stopsJob()) {
+                snapshots.restoreFence(row.plan().pipelineId(), row.jobId(), row.plan().priorJobId());
+            } else {
+                snapshots.retire(row.plan().pipelineId(), row.jobId());
+            }
         });
     }
 
@@ -180,6 +295,11 @@ class DeploymentWorker {
                 return;
             }
             job = metrics.observeJob(target, row.jobId());
+            if (row.savepoint() != null && job != null && "OK".equals(job.reason()) && "RUNNING".equals(job.rawState())
+                    && !savepoints.restored(target, row.jobId(), row.savepoint())) {
+                pending(row, Phase.RECONCILING, "RESTORE_UNVERIFIED", "RUNNING");
+                return;
+            }
         } catch (RuntimeException unavailable) {
             job = null;
         }
@@ -194,13 +314,15 @@ class DeploymentWorker {
         }
         String state = job.rawState();
         transactions.executeWithoutResult(status -> {
-            if (!ledger.move(row, running ? Phase.RUNNING : Phase.FAILED, running ? "OBSERVED" : "STARTUP_FAILED",
+            Phase failure = row.savepoint() == null ? Phase.FAILED : Phase.RECOVERY_REQUIRED;
+            String success = row.savepoint() == null ? "OBSERVED" : "RESTORED";
+            if (!ledger.move(row, running ? Phase.RUNNING : failure, running ? success : "STARTUP_FAILED",
                     state, row.polls() + 1, null)) return;
             if (!matches(row.plan(), targets.findTarget().orElse(null))) throw new IllegalArgumentException();
             PipelineRunStatus result = running ? PipelineRunStatus.RUNNING
                     : "FAILED".equals(state) ? PipelineRunStatus.FAILED : PipelineRunStatus.STOPPED;
             var claim = publish(row, result);
-            if (!running) {
+            if (!running && row.savepoint() == null) {
                 if (claim != null) claims.releaseAfterTerminal(claim, "FLINK_JOB_TERMINAL");
                 snapshots.retire(row.plan().pipelineId(), row.jobId());
             }
@@ -223,7 +345,8 @@ class DeploymentWorker {
         boolean exhausted = polls >= POLL_LIMIT;
         Long next = exhausted ? null : System.currentTimeMillis() + (1000L << Math.min(3, polls - 1));
         transactions.executeWithoutResult(status -> ledger.move(row, exhausted ? Phase.NEEDS_REVIEW : phase,
-                reason, state, polls, next));
+                reason, state, polls, next, row.savepoint(), phase == Phase.VERIFY_OLD_TERMINAL
+                        || phase == Phase.SAVEPOINT_PENDING ? state : row.oldState()));
     }
 
     private PipelineRunClaim ownedClaim(Attempt row) {

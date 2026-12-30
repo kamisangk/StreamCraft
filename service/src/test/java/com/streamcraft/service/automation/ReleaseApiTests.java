@@ -71,7 +71,7 @@ class ReleaseApiTests {
             {"id":"b","type":"SINK","operator":"HTTP_SINK","config":{"url":"http://localhost/out","method":"POST"}}],
             "edges":[{"id":"ab","sourceNodeId":"a","sourcePortId":"records","targetNodeId":"b","targetPortId":"records"}]}
             """;
-    private static final String KAFKA = """
+    static final String KAFKA = """
             {"nodes":[{"id":"s","type":"SOURCE","operator":"KAFKA_SOURCE","config":{"authType":"NONE","bootstrapServers":"hidden",
             "groupId":"hidden","topics":["hidden"],"format":"JSON","consumeMode":"timestamp","startupTimestampMillis":123}},
             {"id":"f","type":"TRANSFORM","operator":"FILTER","config":{"condition":"amount >= 200","onError":"REJECT"}},
@@ -92,6 +92,7 @@ class ReleaseApiTests {
     @MockBean FlinkRuntimeTargetService targets;
     @MockBean FlinkMetricsClient metrics;
     @MockBean DeploymentCoordinator deployments;
+@MockBean ReplacementPolicy replacements;
     private final MockHttpSession session = new MockHttpSession();
     private final Pipeline pipeline = new Pipeline();
     private final FlinkRuntimeTarget target = new FlinkRuntimeTarget();
@@ -138,7 +139,7 @@ class ReleaseApiTests {
         mvc.perform(request(path, confirmation).with(user("other").roles("ADMIN"))).andExpect(status().isNotFound());
         mvc.perform(request(path, confirmation.replace(revision, UUID.randomUUID().toString()))).andExpect(status().isConflict());
         var result = new Deployment(UUID.randomUUID().toString(), 7L, 2L, JOB, "PREFLIGHT", "PENDING", "UNKNOWN",
-                1, null, List.of(), id, 1, "NONE", null);
+                1, null, List.of(), id, 1, "NONE", null, ReleasePlan.Mode.START, null, null, null, null, null, null);
         when(deployments.confirm(any(), anyString())).thenReturn(result);
         mvc.perform(request(path, confirmation)).andExpect(status().isAccepted());
         when(deployments.replay("admin", id, revision, id)).thenReturn(Optional.of(result));
@@ -180,7 +181,7 @@ class ReleaseApiTests {
     @Test
     void supersededAndExpiredSessionPlansCannotConfirm() {
         var store = new ReleaseSession();
-        var stale = new ReleasePlan("id", "rev", "admin", 7L, 1, "target", null, "NONE", null, 1, null, 1, null);
+        var stale = new ReleasePlan("id", "rev", "admin", 7L, 1, "target", null, "NONE", null, 1, null, 1, null, null);
         long first = store.begin(7L);
         long second = store.begin(7L);
         assertThatThrownBy(() -> store.put(first, stale)).isInstanceOf(ReleasePlans.Rejected.class);

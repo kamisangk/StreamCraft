@@ -13,10 +13,12 @@ import org.springframework.transaction.annotation.Transactional;
 /** A single writer compares the attempt, owner and phase before appending its event in the same transaction. */
 @Repository
 class DeploymentLedger {
-    enum Phase { PREFLIGHT, SUBMITTING, VERIFYING, RECONCILING, RUNNING, FAILED, NEEDS_REVIEW }
+    enum Phase { PREFLIGHT, SUBMITTING, VERIFYING, RECONCILING, RUNNING, FAILED, NEEDS_REVIEW,
+        STOPPING, SAVEPOINT_PENDING, VERIFY_OLD_TERMINAL, RESTORING, RECOVERY_REQUIRED }
 
     record Attempt(String id, String jobId, String token, ReleasePlan plan, Phase phase, long version,
-                   int polls, boolean submitted, long issuedAt) {}
+                   int polls, boolean submitted, long issuedAt, String triggerId, String savepoint,
+                   String oldState, String resumePhase) {}
 
     private static final String SELECT = """
             select d.*, e.job_id, e.submitted_at_ms, e.issued_at_ms
@@ -27,7 +29,8 @@ class DeploymentLedger {
     private final RowMapper<Attempt> attempt = (row, index) -> new Attempt(row.getString("deployment_id"),
             row.getString("job_id"), row.getString("owner_token"), decode(row.getString("plan_json")),
             Phase.valueOf(row.getString("phase")), row.getLong("version"), row.getInt("polls"),
-            row.getObject("submitted_at_ms") != null, row.getLong("issued_at_ms"));
+            row.getObject("submitted_at_ms") != null, row.getLong("issued_at_ms"), row.getString("trigger_id"),
+            row.getString("savepoint_uri"), row.getString("old_state"), row.getString("resume_phase"));
 
     DeploymentLedger(JdbcTemplate jdbc, ObjectMapper mapper) {
         this.jdbc = jdbc;
@@ -50,6 +53,11 @@ class DeploymentLedger {
                 .stream().filter(row -> row.plan().owner().equals(owner)).findFirst();
     }
 
+    Optional<Attempt> verified(String owner, Long pipelineId, String jobId) {
+        return jdbc.query(SELECT + "where d.pipeline_id = ? and e.job_id = ? and d.phase = 'RUNNING'",
+                attempt, pipelineId, jobId).stream().filter(row -> owner.equals(row.plan().owner())).findFirst();
+    }
+
     List<Deployment> history(String owner, Long pipelineId) {
         return jdbc.query(SELECT + "where d.username = ? and d.pipeline_id = ? order by d.attempt_no desc limit 20",
                 attempt, owner, pipelineId).stream().filter(row -> row.plan().owner().equals(owner))
@@ -64,9 +72,10 @@ class DeploymentLedger {
                 row.id(), row.version());
         Deployment.Event last = events.get(events.size() - 1);
         ReleasePlan plan = row.plan();
-        return new Deployment(row.id(), plan.pipelineId(), plan.baseRevision(), row.jobId(), last.phase(), last.reason(),
+        return new Deployment(row.id(), plan.pipelineId(), plan.revision(), row.jobId(), last.phase(), last.reason(),
                 last.rawState(), last.at(), plan.review(), List.copyOf(events), plan.planId(), plan.parallelism(),
-                plan.priorState(), plan.priorJobId());
+                plan.priorState(), plan.priorJobId(), plan.transition().mode(), plan.transition().recoveryRevision(),
+                plan.transition().fromThreshold(), plan.transition().toThreshold(), row.savepoint(), row.triggerId(), row.oldState());
     }
 
     List<Attempt> due() {
@@ -80,22 +89,31 @@ class DeploymentLedger {
                 Long.class, plan.pipelineId());
         jdbc.update("""
                 insert into deployments (deployment_id, pipeline_id, attempt_no, plan_id, plan_json, username,
-                    request_key, owner_token, phase, version, polls, next_check_ms)
-                values (?, ?, ?, ?, ?, ?, ?, ?, 'PREFLIGHT', 0, 0, ?)
+                    request_key, owner_token, phase, version, polls, next_check_ms, trigger_id, savepoint_uri, old_state)
+                values (?, ?, ?, ?, ?, ?, ?, ?, 'PREFLIGHT', 0, 0, ?, ?, ?, ?)
                 """, id, plan.pipelineId(), attemptNo, plan.planId(), encode(plan), plan.owner(), key, token,
-                System.currentTimeMillis());
+                System.currentTimeMillis(), plan.stopsJob() ? java.util.UUID.randomUUID().toString().replace("-", "") : null,
+                plan.transition().position(), plan.transition().identity() == null ? null : plan.priorState());
         event(id, 0, Phase.PREFLIGHT, "PENDING", "UNKNOWN");
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
     public boolean move(Attempt row, Phase phase, String reason, String state, int polls, Long nextCheck) {
+        return move(row, phase, reason, state, polls, nextCheck, row.savepoint(), row.oldState());
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean move(Attempt row, Phase phase, String reason, String state, int polls, Long nextCheck,
+                        String location, String oldState) {
         int updated = jdbc.update("""
-                update deployments set phase = ?, version = version + 1, polls = ?, next_check_ms = ?
+                update deployments set phase = ?, version = version + 1, polls = ?, next_check_ms = ?,
+                    savepoint_uri = ?, old_state = ?, resume_phase = ?
                 where deployment_id = ? and owner_token = ? and phase = ? and version = ?
                     and exists (select 1 from pipeline_executions e where e.deployment_id = ?
                         and e.active_pipeline_id = ? and e.job_id = ? and e.revision = ? and e.target_fingerprint = ?)
-                """, phase.name(), polls, nextCheck, row.id(), row.token(), row.phase().name(), row.version(),
-                row.id(), row.plan().pipelineId(), row.jobId(), row.plan().baseRevision(), row.plan().targetFingerprint());
+                """, phase.name(), polls, nextCheck, location, oldState, row.phase().name(),
+                row.id(), row.token(), row.phase().name(), row.version(),
+                row.id(), row.plan().pipelineId(), row.jobId(), row.plan().revision(), row.plan().targetFingerprint());
         if (updated != 1) return false;
         event(row.id(), row.version() + 1, phase, reason, state);
         return true;

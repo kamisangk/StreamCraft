@@ -34,12 +34,13 @@ public class DeploymentCoordinator {
     private final TransactionTemplate transactions;
     private final PipelineDefinitionService definitions;
     private final PipelineDeploymentProperties properties;
+    private final ReplacementPolicy replacements;
 
     DeploymentCoordinator(DeploymentLedger ledger, ReleaseAccess access, PipelineRepository pipelines,
                           PipelineRevisionService revisions, PipelineExecutionSnapshots snapshots,
                           PipelineRunClaimService claims, FlinkRuntimeTargetService targets, FlinkMetricsClient metrics,
                           TransactionTemplate transactions, PipelineDefinitionService definitions,
-                          PipelineDeploymentProperties properties) {
+                          PipelineDeploymentProperties properties, ReplacementPolicy replacements) {
         this.ledger = ledger;
         this.access = access;
         this.pipelines = pipelines;
@@ -51,6 +52,7 @@ public class DeploymentCoordinator {
         this.transactions = transactions;
         this.definitions = definitions;
         this.properties = properties;
+        this.replacements = replacements;
     }
 
     public String latestId(Long pipelineId) {
@@ -80,7 +82,10 @@ public class DeploymentCoordinator {
         Attempt row = ledger.find(owner, id).orElseThrow(IllegalArgumentException::new);
         if (row.phase() != Phase.NEEDS_REVIEW) throw new IllegalArgumentException();
         transactions.executeWithoutResult(status -> {
-            if (!ledger.move(row, Phase.RECONCILING, "PENDING", "UNKNOWN", 0, System.currentTimeMillis())) {
+            Phase resume = "VERIFY_OLD_TERMINAL".equals(row.resumePhase()) ? Phase.VERIFY_OLD_TERMINAL
+                    : "STOPPING".equals(row.resumePhase()) || "SAVEPOINT_PENDING".equals(row.resumePhase())
+                    ? Phase.SAVEPOINT_PENDING : Phase.RECONCILING;
+            if (!ledger.move(row, resume, "PENDING", "UNKNOWN", 0, System.currentTimeMillis())) {
                 throw new IllegalArgumentException();
             }
         });
@@ -96,11 +101,17 @@ public class DeploymentCoordinator {
             Pipeline pipeline = pipelines.findById(plan.pipelineId()).orElseThrow(IllegalArgumentException::new);
             if (pipeline.getEditRevision() != plan.baseRevision()
                     || !Objects.equals(plan.priorJobId(), pipeline.getLastJobId())) throw new IllegalArgumentException();
-            String namespace = definitions.validateForRun(pipeline.getDefinitionJson()) ? properties.requiredNamespace() : null;
+            String candidate = plan.republishes() ? revisions.read(plan.pipelineId(), plan.transition().recoveryRevision())
+                    : pipeline.getDefinitionJson();
+            String namespace = definitions.validateForRun(candidate) ? properties.requiredNamespace() : null;
             if (!Objects.equals(plan.namespace(), namespace)) throw new IllegalArgumentException();
             FlinkRuntimeTarget target = targets.requireTarget();
+            replacements.requireAvailable(plan.transition());
+            if (plan.transition().position() != null) replacements.requireReadable(plan.transition(), plan.transition().position());
             checkPrior(plan, pipeline, target);
-            return transactions.execute(status -> accept(plan, key, pipeline, target));
+            synchronized (snapshots) {
+                return transactions.execute(status -> accept(plan, key, pipeline, target));
+            }
         } catch (RuntimeException conflict) {
             // A concurrent winner may have advanced lastJobId or occupied the key during the remote probe.
             var winner = replay(plan.owner(), plan.planId(), plan.planRevision(), key);
@@ -119,9 +130,25 @@ public class DeploymentCoordinator {
         authorize(plan);
         String token = UUID.randomUUID().toString();
         String job = UUID.randomUUID().toString().replace("-", "");
-        String id = snapshots.reserveManaged(pipeline, job, target);
+        String recoveryId = null;
+        if (plan.transition().mode() == ReleasePlan.Mode.RECOVER) {
+            var failed = replacements.recovery(plan.owner(), plan.lastDeploymentId());
+            if (failed == null || !Objects.equals(plan.transition().position(), failed.savepoint())) {
+                throw new IllegalArgumentException();
+            }
+            recoveryId = failed.id();
+        }
+        if (plan.republishes()) {
+            String candidate = revisions.read(plan.pipelineId(), plan.transition().recoveryRevision());
+            if (pipelines.updateDefinition(plan.pipelineId(), plan.baseRevision(), pipeline.getName(),
+                    pipeline.getDescription(), candidate, java.time.Instant.now()) != 1) throw new IllegalArgumentException();
+            revisions.recordPublication(pipelines.findById(plan.pipelineId()).orElseThrow());
+        }
+        String id = plan.stopsJob() || recoveryId != null
+                ? snapshots.replace(pipeline, job, target, recoveryId, plan.revision())
+                : snapshots.reserveManaged(pipeline, job, target);
         claims.find(plan.pipelineId()).filter(PipelineRunClaim::isActive).ifPresent(claim -> {
-            if (!claim.getJobId().equals(plan.priorJobId())) throw new IllegalArgumentException();
+            if (plan.stopsJob() || !claim.getJobId().equals(plan.priorJobId())) throw new IllegalArgumentException();
             snapshots.assertClaimOwner(claim);
             claims.releaseAfterTerminal(claim, "FLINK_JOB_TERMINAL");
         });
@@ -145,7 +172,9 @@ public class DeploymentCoordinator {
         }
         if (!snapshots.hasJobBinding(pipeline) || !snapshots.targetMatches(pipeline, target)) throw new IllegalArgumentException();
         var observation = metrics.observeJob(target, plan.priorJobId());
-        if (!PipelineExecutionSnapshots.terminal(observation) || !observation.rawState().equals(plan.priorState())) {
+        if (observation == null || !"OK".equals(observation.reason())
+                || !(plan.stopsJob() ? "RUNNING".equals(observation.rawState()) : PipelineExecutionSnapshots.terminal(observation))
+                || !observation.rawState().equals(plan.priorState())) {
             throw new IllegalArgumentException();
         }
     }

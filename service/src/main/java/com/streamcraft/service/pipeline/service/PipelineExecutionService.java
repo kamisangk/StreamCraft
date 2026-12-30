@@ -139,10 +139,11 @@ public class PipelineExecutionService {
 
     /** One call for a committed managed attempt. Only the coordinator may decide its outcome. */
     public SubmitFlinkJobResponse submitManaged(Long id, String reference, String jobId, int parallelism,
-                                                 String namespace, FlinkRuntimeTarget target) {
+                                                 String namespace, FlinkRuntimeTarget target,
+                                                 String identity, String restoreSavepoint) {
         checkTarget(id, jobId, runtimeStateSupport.requireRuntimeTarget());
-        return flinkJobGateway.submit(buildSubmitRequest(id, new RunPipelineRequest(parallelism, false),
-                target, jobId, namespace, reference));
+        return flinkJobGateway.submit(new SubmitFlinkJobRequest(target.getJobManagerUrl(), buildDefinitionUrl(id, reference),
+                false, parallelism, jobId, namespace, identity, restoreSavepoint));
     }
 
     private void checkTarget(Long pipelineId, String jobId, FlinkRuntimeTarget target) {
@@ -260,6 +261,13 @@ public class PipelineExecutionService {
     }
 
     public Pipeline stop(Long id) {
+        // Single Service instance. Serialize cancellation with the transfer of the active execution fence.
+        synchronized (snapshots) {
+            return stopCurrent(id);
+        }
+    }
+
+    private Pipeline stopCurrent(Long id) {
         snapshots.assertNoPendingDeployment(id);
         Pipeline pipeline = getStored(id);
         if (!hasText(pipeline.getLastJobId())) {
