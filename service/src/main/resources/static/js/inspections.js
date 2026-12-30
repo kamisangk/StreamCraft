@@ -242,10 +242,11 @@
             const observed = node('p', ai('observed') + ' ');
             observed.append(localTime(report.observedAt, zone));
             view.append(observed, facts);
-            if (unavailable || report.coverage === 'PARTIAL') {
-                view.append(node('p', t(unavailable ? 'noData' : 'partial'), 'inspection-warning'));
-            }
-            if (['SNAPSHOT', 'METRIC_GAP'].includes(report.summary)) {
+            let warning;
+            if (unavailable) warning = 'noData';
+            else if (report.coverage === 'PARTIAL') warning = report.source === 'FLINK' ? 'METRIC_GAP' : 'partial';
+            if (warning) view.append(node('p', t(warning), 'inspection-warning'));
+            if (report.summary !== warning && ['SNAPSHOT', 'METRIC_GAP'].includes(report.summary)) {
                 view.append(node('p', ai('model') + ' · ' + t(report.summary)));
             }
         } else view.append(node('p', t('noReport')));

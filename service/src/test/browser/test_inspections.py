@@ -172,6 +172,22 @@ class InspectionsTest(unittest.TestCase):
         expect(self.detail.locator('dd')).to_have_count(0)
         self.assertEqual(self.posts, [])
 
+    def test_partial_flink_metrics_warn_once_with_or_without_model_summary(self):
+        plan = dict(PLAN, scope='PIPELINE', pipelineId=42)
+        self.schedule = dict(id='schedule', plan=plan, revision=1, enabled=True, nextDue=NEXT[0])
+        report = dict(REPORT, source='FLINK', coverage='PARTIAL', total=1, observed=1)
+        self.history = [dict(RUN, report=report), dict(RUN, id='gap', report=dict(report, summary='METRIC_GAP'))]
+        self.open()
+        self.page.click('[data-action=history]')
+        buttons = self.page.locator('#inspection-history button')
+        for button in (buttons.first, buttons.last):
+            button.click()
+            expect(button).to_have_attribute('aria-current', 'true')
+            expect(self.detail.locator('.inspection-warning')).to_contain_text('Some metrics are missing')
+            expect(self.detail.get_by_text('Some metrics are missing')).to_have_count(1)
+            expect(self.detail).not_to_contain_text('Partial coverage')
+            expect(self.detail.locator('dd').last).to_have_text('0')
+
     def test_revoked_access_discards_review(self):
         self.denied = True
         self.open()
