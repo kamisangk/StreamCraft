@@ -93,7 +93,7 @@ Open **Runtime target** and enter the JobManager REST address, such as `http://l
 
 Leave the file and password blank to reuse them for the same cluster URL. Re-enter the password when replacing a file. To clear request credentials, select no authentication and save. Clear the custom CA and mTLS settings individually by unchecking their options and saving.
 
-Service encrypts credentials with AES-256-GCM. Set `STREAMCRAFT_FLINK_CREDENTIAL_KEY` to a Base64-encoded 32-byte key, or persist the automatically generated `~/.streamcraft/flink-credentials.key` under the Service account. Keep the same key across restarts and instances sharing a database. If the key is lost, re-enter the credentials.
+Service encrypts credentials and pipeline revision history with AES-256-GCM. Set `STREAMCRAFT_FLINK_CREDENTIAL_KEY` to a Base64-encoded 32-byte key, or persist the automatically generated `~/.streamcraft/flink-credentials.key` under the Service account. Keep the same key across restarts and instances sharing a database. Back up the key separately. Losing it makes encrypted revisions unreadable even if you re-enter the credentials.
 
 ### Run Tests
 
@@ -233,6 +233,7 @@ Common properties (`conf/application.properties`):
 | `streamcraft.flink.checkpoint-storage` | Unset | Required for remote submission. Set `STREAMCRAFT_CHECKPOINT_STORAGE` to a durable checkpoint URI the Flink cluster can read and write. |
 | `streamcraft.deployment.namespace` | Unset | Required for Kafka `EXACTLY_ONCE`. Set `STREAMCRAFT_DEPLOYMENT_NAMESPACE` to a stable deployment namespace. |
 | `streamcraft.runtime-target.validation-interval` | `5000` | Runtime target health-check interval in milliseconds |
+| `streamcraft.pipeline.snapshots.enabled` | `true` | Set `STREAMCRAFT_PIPELINE_SNAPSHOTS_ENABLED=false` and restart Service to pause new runs. Existing snapshot reads, metrics and stops remain available. |
 | `streamcraft.pipeline.runtime.service-base-url` | `http://localhost:8080` | Base URL used by Flink jobs to call the service |
 | `streamcraft.pipeline.runtime.parallelism` | `1` | Default pipeline parallelism |
 
@@ -258,7 +259,13 @@ export SPRING_DATASOURCE_PASSWORD=streamcraft
 bin/start-service.sh
 ```
 
-Database schemas are managed by Flyway migrations: a fresh database receives the initial migration, while an existing database is baselined first. **Back up your database before upgrading.**
+### Upgrading and rolling back
+
+**Back up the database and credential key before upgrading.** Restrict access to the database, backups and editor responses. The current editable definition remains in plaintext and may contain secrets.
+
+Flyway V6 adds `pipelines.edit_revision` and encrypted `pipeline_revisions`. V7 adds `pipeline_executions` to bind each new job to its submitted revision and runtime target. Existing Kafka claims remain in effect. Older jobs have an unverified revision. Deleting a pipeline retains revision and execution history.
+
+For rollback, pause new runs as described above. Keep a compatible Service available until outstanding submissions and jobs finish and active bindings are resolved. Preserve the V6/V7 records, claims, original target settings and key. Restoring a pre-upgrade database loses subsequent changes. Resume submissions only with compatible Service and Core versions.
 
 ## Package Layout
 
@@ -294,7 +301,9 @@ streamcraft-<version>-bin/
 | `POST` | `/api/pipelines` | Save pipeline |
 | `GET` | `/api/pipelines` | List pipelines |
 | `GET` | `/api/pipelines/{id}` | Read pipeline details |
-| `GET` | `/api/pipelines/{id}/definition` | Read runtime pipeline definition |
+| `GET` | `/api/pipelines/{id}/versions` | Read editable, accepted and verified running revisions |
+| `GET` | `/api/pipelines/{id}/monitor-graph` | Read the submitted graph without operator configuration or samples |
+| `GET` | `/api/pipelines/{id}/definition` | Read the editable DSL as an authorized user |
 | `POST` | `/api/pipelines/preview` | Preview pipeline |
 | `POST` | `/api/pipelines/{id}/run` | Run pipeline |
 | `POST` | `/api/pipelines/{id}/stop` | Request asynchronous cancellation |
@@ -310,10 +319,18 @@ streamcraft-<version>-bin/
 | `PUT` | `/api/runtime-target/standalone` | Save the Flink target |
 | `POST` | `/api/settings/password` | Change the admin password |
 
+### Saving and running a specific revision
+
+- Create without `id` or `baseRevision`. New pipelines start at revision 1. Pipelines upgraded from before V6 start at 0. Each save advances the revision.
+- Keep the decimal `X-Pipeline-Revision` response header from `GET /api/pipelines/{id}` or `POST /api/pipelines` with that document. Send it as the JSON number `baseRevision` on both save and run. After saving, run with the returned revision. On HTTP 409 keep local edits and compare with the latest definition before retrying. Legacy clients may omit the field. Such saves can overwrite concurrent edits, and runs pin the saved revision validated at submission.
+- `/versions` reports `editableRevision` and the last acknowledged `acceptedRevision`. Only trust `runningRevision` when `runningVerified` is true. Service checks the original target and matching Flink JobID for raw `RUNNING`. Missing revisions may be omitted. Match `/monitor-graph` and `/metrics` by `jobId`. Hide the graph if the revision is unknown or the IDs differ.
+- Core reads the pinned DSL via `GET /api/pipelines/{id}/definition?deploymentId={uuid}` with the internal token header. Replace the default `STREAMCRAFT_INTERNAL_TOKEN` with a private value. The UUID selects a snapshot and grants no access on its own. Internal reads require it while the execution is active. The reference expires after five minutes or earlier on retirement. Later saves leave the submitted graph and metric mapping unchanged.
+
 ### Stopping and retrying a pipeline
 
 - If `/stop` returns `lastRunStatus: RUNNING`, refresh the status with `GET /api/pipelines/{id}`. Wait for the job to end before deleting or rerunning the pipeline. StreamCraft displays both `FINISHED` and `CANCELED` Flink jobs as `STOPPED`.
-- If a Kafka `EXACTLY_ONCE` submission times out or is interrupted, wait at least 2 minutes from the start of submission before retrying. On retry, the service checks the original JobID with Flink. It releases the previous claim only when Flink confirms a terminal state or returns 404. If the lookup fails, restore connectivity to Flink first.
+- A timeout, interruption or mismatched acknowledgement can leave a submission active and block reruns and deletion. Check the recorded JobID on the original target. Service must observe `CANCELED`, `FINISHED` or `FAILED` for that job. A 404, a failed lookup or expiry of the read window cannot release the binding. This also applies to Kafka `EXACTLY_ONCE` claims. Allow at least two minutes for a pending Kafka submission before retrying.
+- Resolve active jobs before saving runtime settings or rotating credentials. Even saving the same URL creates a new connection revision. Service blocks snapshot reads and cancellation against the changed target, and job metrics become unavailable. If the original connection or job state cannot be verified, ask the cluster operator to reconcile the recorded JobID on the original cluster. Keep the execution and claim records intact.
 
 ## License
 

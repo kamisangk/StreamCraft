@@ -93,7 +93,7 @@ bin/start-service.sh
 
 同一集群地址下，证书文件和密码留空可沿用已保存的值。替换文件时请重新输入对应密码。选择无认证可清除请求凭据，自定义 CA 和 mTLS 可分别取消勾选并保存。
 
-Service 使用 AES-256-GCM 加密保存凭据。可将 `STREAMCRAFT_FLINK_CREDENTIAL_KEY` 设为经 Base64 编码的 32 字节密钥，或持久化 Service 运行账号首次保存凭据时自动生成的 `~/.streamcraft/flink-credentials.key`。重启或多个实例共用数据库时需使用同一密钥。密钥丢失后需重新填写凭据。
+Service 使用 AES-256-GCM 加密保存凭据和流水线历史版本。可将 `STREAMCRAFT_FLINK_CREDENTIAL_KEY` 设为经 Base64 编码的 32 字节密钥，或持久化 Service 运行账号首次加密时自动生成的 `~/.streamcraft/flink-credentials.key`。重启或多个实例共用数据库时需使用同一密钥。请单独备份密钥。密钥丢失后，即使重新填写凭据也无法解密历史版本。
 
 ### 运行测试
 
@@ -226,6 +226,7 @@ JDBC URL 中的默认数据库，并填写 `username` 和 `password`。`batchSiz
 | `streamcraft.flink.checkpoint-storage` | 空 | 远程提交必填。设置 Flink 集群可读写的持久化检查点存储 URI，可通过 `STREAMCRAFT_CHECKPOINT_STORAGE` 指定 |
 | `streamcraft.deployment.namespace` | 空 | Kafka `EXACTLY_ONCE` 必填。可通过 `STREAMCRAFT_DEPLOYMENT_NAMESPACE` 指定稳定的部署命名空间 |
 | `streamcraft.runtime-target.validation-interval` | `5000` | 运行目标健康检查间隔（毫秒） |
+| `streamcraft.pipeline.snapshots.enabled` | `true` | 设置 `STREAMCRAFT_PIPELINE_SNAPSHOTS_ENABLED=false` 并重启 Service 可暂停新作业提交。已有作业的快照读取、指标查询和停止功能仍可使用。 |
 | `streamcraft.pipeline.runtime.service-base-url` | `http://localhost:8080` | Flink 作业回访 Service 的基础 URL |
 | `streamcraft.pipeline.runtime.parallelism` | `1` | 默认流水线并行度 |
 
@@ -251,7 +252,13 @@ export SPRING_DATASOURCE_PASSWORD=streamcraft
 bin/start-service.sh
 ```
 
-数据库结构由 Flyway 迁移管理：全新数据库执行初始迁移，已有数据库先建立 baseline 再执行后续迁移。**升级前请备份数据库。**
+### 升级与回滚
+
+**升级前请备份数据库和凭据密钥。** 可编辑的最新定义仍以明文保存，可能包含敏感信息。请限制对数据库、备份和编辑器响应的访问。
+
+Flyway V6 新增 `pipelines.edit_revision` 和加密历史版本表 `pipeline_revisions`。V7 新增 `pipeline_executions`，记录新作业与提交版本、运行目标的绑定关系。已有的 Kafka 运行锁继续生效。升级前已提交的作业标为版本未核实。删除流水线后仍保留版本和执行历史。
+
+回滚前请按上面的配置暂停新作业提交。保留兼容的 Service，直到提交中的请求和作业全部结束，且活动绑定已解除。请保留 V6 和 V7 的数据、运行锁、原运行目标配置和密钥。恢复升级前的数据库会丢失之后的修改。确认 Service 和 Core 版本兼容后再恢复提交。
 
 ## 部署包结构
 
@@ -287,7 +294,9 @@ streamcraft-<version>-bin/
 | `POST` | `/api/pipelines` | 保存流水线 |
 | `GET` | `/api/pipelines` | 流水线列表 |
 | `GET` | `/api/pipelines/{id}` | 流水线详情 |
-| `GET` | `/api/pipelines/{id}/definition` | 运行时流水线定义 |
+| `GET` | `/api/pipelines/{id}/versions` | 查询可编辑版本、上次受理版本和已核实的运行版本 |
+| `GET` | `/api/pipelines/{id}/monitor-graph` | 查询提交时的拓扑图，省略算子配置和样本 |
+| `GET` | `/api/pipelines/{id}/definition` | 已授权用户读取可编辑的 DSL |
 | `POST` | `/api/pipelines/preview` | 预览流水线 |
 | `POST` | `/api/pipelines/{id}/run` | 运行流水线 |
 | `POST` | `/api/pipelines/{id}/stop` | 请求异步停止流水线 |
@@ -303,10 +312,18 @@ streamcraft-<version>-bin/
 | `PUT` | `/api/runtime-target/standalone` | 保存 Flink 目标 |
 | `POST` | `/api/settings/password` | 修改管理员密码 |
 
+### 保存和运行指定版本
+
+- 新建时省略 `id` 和 `baseRevision`。新流水线从版本 1 开始，V6 之前的流水线升级后从版本 0 开始。每次保存都会递增版本号。
+- 读取 `GET /api/pipelines/{id}` 或保存 `POST /api/pipelines` 后，请将响应头 `X-Pipeline-Revision` 中的十进制版本号与对应文档一同保留。保存和运行时均通过 JSON 数字字段 `baseRevision` 传回版本号。先保存再运行时使用保存响应中的新版本号。收到 HTTP 409 后，请保留本地修改，对照最新定义核实后再重试。旧客户端可省略该字段，此时保存可能覆盖并发修改，运行时会锁定提交时通过校验的已保存版本。
+- `/versions` 返回可编辑版本 `editableRevision` 和上次受理版本 `acceptedRevision`。仅当 `runningVerified` 为 true 时，`runningRevision` 才是已核实的运行版本。Service 会核对原运行目标、Flink JobID 和原始 `RUNNING` 状态。未知版本字段可能省略。请按 `jobId` 匹配 `/monitor-graph` 和 `/metrics`，版本未知或作业 ID 不一致时隐藏拓扑图。
+- Core 通过 `GET /api/pipelines/{id}/definition?deploymentId={uuid}` 读取锁定的 DSL，请求头中须携带内部令牌。请为 `STREAMCRAFT_INTERNAL_TOKEN` 设置私有值。UUID 仅用于选择快照，本身不授予访问权限。存在活动绑定时内部读取必须携带该参数。引用在五分钟后过期，提前解除绑定时立即失效。后续保存不会改变已提交作业的拓扑图和指标映射。
+
 ### 停止与重试
 
 - 调用 `/stop` 后，若 `lastRunStatus` 仍为 `RUNNING`，请通过 `GET /api/pipelines/{id}` 刷新状态。确认作业结束后再删除或重跑。Flink 的 `FINISHED` 和 `CANCELED` 均显示为 `STOPPED`。
-- Kafka `EXACTLY_ONCE` 流水线提交超时或中断后，请从发起提交时算起等待至少 2 分钟再重试。重试时，Service 会按原 JobID 查询 Flink。只有确认作业已结束或 Flink 返回 404 时，才会释放旧的运行锁。若查询失败，请先恢复与 Flink 的连接。
+- 提交超时、中断或返回的 JobID 不匹配时，活动绑定可能继续阻止重跑和删除。请在原运行目标上核实记录的 JobID。Service 需要确认该作业已进入 `CANCELED`、`FINISHED` 或 `FAILED` 状态。HTTP 404、查询失败或快照读取期限届满均不会解除绑定。Kafka `EXACTLY_ONCE` 运行锁也遵循此规则。若 Kafka 提交结果不明，请从提交开始至少等待两分钟再重试。
+- 请先处理完活动作业，再保存运行目标设置或轮换凭据。即使地址相同，重新保存也会生成新的连接版本。目标变更后，Service 会阻止读取原作业快照和通过新连接取消原作业，相关指标也不可用。若无法核实原连接或作业状态，请联系集群运维人员，按记录的 JobID 在原集群上核查处理，并保留执行记录和运行锁。
 
 ## 许可证
 
