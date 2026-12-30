@@ -1,0 +1,107 @@
+<dialog xmlns:th="http://www.thymeleaf.org" th:fragment="panel" id="inspection-panel"
+        aria-labelledby="inspection-title" th:attr="data-header=${_csrf.headerName},data-token=${_csrf.token}">
+    <div class="inspection-row">
+        <h2 id="inspection-title"><i data-lucide="calendar-clock" class="sc-icon"></i><span th:text="#{inspection.title}"></span></h2>
+        <button class="sc-btn-icon" id="inspection-close" type="button" th:aria-label="#{inspection.close}">&#215;</button>
+    </div>
+    <p th:text="#{inspection.hint}"></p>
+    <p id="inspection-status" role="status"></p>
+    <div id="inspection-overview">
+        <p id="inspection-disabled" hidden th:text="#{inspection.disabled}"></p>
+        <section th:if="${inspectionsEnabled}" id="inspection-create" hidden>
+            <h3 th:text="#{inspection.new}"></h3>
+            <form id="inspection-form" autocomplete="off">
+                <label><span th:text="#{inspection.scope}"></span>
+                    <select class="sc-input" id="inspection-scope">
+                        <option value="PLATFORM" th:text="#{ai.platform}"></option>
+                        <option value="PIPELINE" th:text="#{inspection.pipeline}"></option>
+                    </select>
+                </label>
+                <label hidden><span th:text="#{ai.pipelineId}"></span>
+                    <input class="sc-input" id="inspection-pipeline" inputmode="numeric" pattern="[1-9][0-9]*" disabled required>
+                </label>
+                <label><span th:text="#{inspection.frequency}"></span>
+                    <select class="sc-input" id="inspection-frequency">
+                        <option value="DAILY" th:text="#{inspection.DAILY}"></option>
+                        <option value="WEEKDAYS" th:text="#{inspection.WEEKDAYS}"></option>
+                        <option value="HOURLY" th:text="#{inspection.HOURLY}"></option>
+                    </select>
+                </label>
+                <label><span th:text="#{inspection.time}"></span>
+                    <input class="sc-input" id="inspection-time" type="time" value="09:00" required>
+                </label>
+                <label hidden><span th:text="#{inspection.minute}"></span>
+                    <input class="sc-input" id="inspection-minute" type="number" min="0" max="59" value="0" disabled required>
+                </label>
+                <label><span th:text="#{inspection.zone}"></span>
+                    <input class="sc-input" id="inspection-zone" value="Asia/Shanghai" maxlength="64" spellcheck="false" required>
+                </label>
+                <button id="inspection-preview" class="sc-btn-secondary" type="submit" th:text="#{inspection.preview}"></button>
+            </form>
+            <div id="inspection-review" hidden>
+                <strong id="inspection-plan"></strong>
+                <p th:text="#{inspection.next}"></p>
+                <ol id="inspection-next"></ol>
+                <button id="inspection-confirm" class="sc-btn-primary" type="button" th:text="#{inspection.confirm}"></button>
+            </div>
+        </section>
+        <section>
+            <div class="inspection-row">
+                <h3 th:text="#{inspection.schedules}"></h3>
+                <button type="button" class="sc-btn-secondary" id="inspection-refresh" th:text="#{inspection.refresh}"></button>
+            </div>
+            <div id="inspection-schedules"></div>
+        </section>
+    </div>
+    <section id="inspection-reports" hidden>
+        <div class="inspection-row">
+            <h3 th:text="#{inspection.history}"></h3>
+            <button type="button" class="sc-btn-secondary" id="inspection-back" th:text="#{inspection.back}"></button>
+        </div>
+        <strong id="inspection-selected"></strong>
+        <article id="inspection-detail" tabindex="-1" hidden></article>
+        <div id="inspection-history"></div>
+    </section>
+    <style>
+        #inspection-panel { margin:auto; width:min(820px,100vw - 24px); max-height:90dvh; padding:22px; overflow:auto;
+            overscroll-behavior:contain; background:var(--sc-card-strong); color:var(--sc-text); font-size:14px;
+            border:1px solid var(--sc-border); border-radius:14px; box-shadow:var(--sc-shadow-soft); overflow-wrap:anywhere;
+            font-variant-numeric:tabular-nums; }
+        #inspection-panel::backdrop { background:rgb(15 23 42 / 42%); }
+        #inspection-panel [hidden], #inspection-panel p:empty { display:none; }
+        .inspection-row, #inspection-title, .inspection-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+        .inspection-row { justify-content:space-between; }
+        #inspection-title { font-size:19px; }
+        #inspection-title svg { color:var(--sc-accent); }
+        #inspection-close { font-size:22px; }
+        #inspection-panel :is(h2,h3,label,strong) { font-weight:600; margin:0; }
+        #inspection-panel h3 { font-size:16px; }
+        #inspection-panel p { margin:6px 0 0; color:var(--sc-text-body); font-size:13px; }
+        #inspection-panel section { margin-top:16px; padding-top:16px; border-top:1px solid var(--sc-border); }
+        #inspection-form { display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); align-items:end; gap:12px; margin-top:12px; }
+        #inspection-form .sc-input { margin-top:6px; min-width:0; height:42px; padding:8px 10px; }
+        #inspection-panel button:disabled { opacity:.55; cursor:wait; }
+        #inspection-panel .sc-btn-secondary { min-height:36px; padding:9px 13px; font-size:13px; }
+        #inspection-form #inspection-preview { min-height:42px; }
+        #inspection-review, #inspection-detail { margin-top:14px; padding:14px; border-radius:10px; background:var(--sc-surface); }
+        #inspection-next, #inspection-detail dl { margin:10px 0; padding:0; display:grid; gap:8px;
+            grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr)); list-style:none; }
+        #inspection-next li, #inspection-detail dl div { padding:10px; border-radius:8px; background:var(--sc-card-strong); }
+        #inspection-detail dd { margin:4px 0 0; font-size:17px; font-weight:600; }
+        #inspection-detail dt { color:var(--sc-text-body); font-size:13px; }
+        #inspection-panel .inspection-warning { border-left:3px solid var(--sc-warning); padding-left:10px; }
+        #inspection-schedules article, #inspection-history button { padding:14px 0; border-bottom:1px solid var(--sc-border-soft); }
+        #inspection-panel .sc-pill { color:var(--sc-text-body); }
+        #inspection-selected { display:block; margin:12px 0; }
+        #inspection-history button { width:100%; font:inherit; background:none; border-width:0 0 1px; text-align:left; cursor:pointer; }
+        #inspection-history button:hover, #inspection-history button[aria-current] { color:var(--sc-accent); background:var(--sc-accent-soft); }
+        @media (max-width:540px) {
+            #inspection-panel { padding:14px; }
+            #inspection-form { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+            #inspection-form label:has(#inspection-zone), #inspection-preview { grid-column:1/-1; }
+            .inspection-actions { gap:6px; }
+            #inspection-panel .sc-btn-secondary { padding:9px 10px; }
+        }
+    </style>
+    <script defer th:src="@{/js/inspections.js}" src="/js/inspections.js"></script>
+</dialog>

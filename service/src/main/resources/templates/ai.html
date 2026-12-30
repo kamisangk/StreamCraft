@@ -10,6 +10,8 @@
             <div class="ai-row">
                 <h1 th:text="#{ai.title}"></h1>
                 <span th:unless="${draftsEnabled or deploymentsEnabled}" class="ai-tag" th:text="#{ai.readOnly}"></span>
+                <button id="inspection-open" type="button" aria-haspopup="dialog" aria-controls="inspection-panel"
+                        class="sc-btn-secondary" th:text="#{inspection.title}"></button>
                 <button id="deployment-open" type="button" aria-haspopup="dialog" aria-controls="deployment-panel"
                         class="sc-btn-secondary" th:text="#{deployment.title}"></button>
                 <a class="ai-link" th:href="@{/pipelines}" th:text="#{nav.pipelines}"></a>
@@ -86,5 +88,6 @@
 </style>
 <script th:src="@{/js/ai.js}"></script>
 <dialog th:replace="~{fragments/deployments :: panel(false)}"></dialog>
+<th:block th:replace="~{fragments/inspections :: panel}"></th:block>
 </body>
 </html>
