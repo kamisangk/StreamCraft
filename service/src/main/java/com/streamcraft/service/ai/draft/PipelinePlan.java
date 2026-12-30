@@ -58,7 +58,7 @@ public record PipelinePlan(Action action, BigDecimal threshold) {
         return match(Action.THRESHOLD, patch);
     }
 
-    static BigDecimal condition(String expression) {
+    public static BigDecimal condition(String expression) {
         if (expression == null || expression.length() > 64) throw new IllegalArgumentException();
         return match(Action.THRESHOLD, CONDITION.matcher(expression.strip())).threshold();
     }
