@@ -48,6 +48,10 @@ public class PipelineRuntimeStateSupport {
         return runtimeTargetService.findTarget().orElse(null);
     }
 
+    FlinkMetricsClient.JobObservation observeJob(String jobId) {
+        return flinkMetricsClient.observeJob(findRuntimeTarget(), jobId);
+    }
+
     FlinkRuntimeTarget requireRuntimeTarget() {
         return runtimeTargetService.requireTarget();
     }

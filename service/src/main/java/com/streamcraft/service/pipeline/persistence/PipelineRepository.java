@@ -4,12 +4,31 @@ import com.streamcraft.service.pipeline.model.Pipeline;
 import com.streamcraft.service.pipeline.model.PipelineRunStatus;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.transaction.annotation.Transactional;
 
 public interface PipelineRepository extends JpaRepository<Pipeline, Long> {
+
+    interface StoredJob {
+        Long getId();
+        String getLastJobId();
+        PipelineRunStatus getLastRunStatus();
+    }
+
+    interface StoredCount {
+        PipelineRunStatus getRunStatus();
+        long getTotal();
+    }
+
+    Optional<StoredJob> findStoredJobById(Long id);
+
+    List<StoredJob> findTop2ByNameIgnoreCase(String name);
+
+    @Query("select p.lastRunStatus as runStatus, count(p) as total from Pipeline p group by p.lastRunStatus")
+    List<StoredCount> countStoredStatuses();
 
     @Transactional
     @Modifying

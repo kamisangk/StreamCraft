@@ -1,6 +1,7 @@
 package com.streamcraft.service.pipeline.service;
 
 import com.streamcraft.service.config.UiMessageService;
+import com.streamcraft.service.pipeline.client.FlinkMetricsClient.JobObservation;
 import com.streamcraft.service.pipeline.model.Pipeline;
 import com.streamcraft.service.pipeline.model.PipelineMetrics;
 import com.streamcraft.service.pipeline.model.PipelineRunStatus;
@@ -32,6 +33,19 @@ public class PipelineRuntimeQueryService {
             PipelineRepository repository,
             PipelineRuntimeStateSupport runtimeStateSupport) {
         this(repository, runtimeStateSupport, UiMessageService.englishFallback());
+    }
+
+    public List<PipelineRepository.StoredCount> countStoredStatuses() {
+        return repository.countStoredStatuses();
+    }
+
+    public List<PipelineRepository.StoredJob> findStoredJobs(Long id, String name) {
+        return id != null ? repository.findStoredJobById(id).stream().toList()
+                : repository.findTop2ByNameIgnoreCase(name);
+    }
+
+    public JobObservation observeJob(String jobId) {
+        return runtimeStateSupport.observeJob(jobId);
     }
 
     public List<Pipeline> list() {

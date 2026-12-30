@@ -93,6 +93,72 @@ public class FlinkMetricsClient {
         }
     }
 
+    private static final int MAX_JOB_BYTES = 1024 * 1024;
+    private static final Set<String> JOB_STATES = Set.of("INITIALIZING", "CREATED", "RUNNING", "FAILING",
+            "FAILED", "CANCELLING", "CANCELED", "FINISHED", "RESTARTING", "SUSPENDED", "RECONCILING");
+
+    public record JobObservation(String reason, String rawState, PipelineRunStatus status,
+            Long durationMs, Long runningTasks, Long totalTasks) {
+        private static JobObservation missing(String reason) {
+            return new JobObservation(reason, "UNKNOWN", null, null, null, null);
+        }
+    }
+
+    /** One bounded job detail lookup. Never follow vertex IDs or infer tasks from the current definition. */
+    public JobObservation observeJob(FlinkRuntimeTarget target, String jobId) {
+        if (jobId == null || jobId.isBlank()) return JobObservation.missing("MISSING_JOB_ID");
+        if (!jobId.matches("[0-9a-fA-F]{32}")) return JobObservation.missing("INVALID_JOB_ID");
+        if (target == null || target.getJobManagerUrl() == null || target.getJobManagerUrl().isBlank()) {
+            return JobObservation.missing("NO_TARGET");
+        }
+        try {
+            URI uri = URI.create(jobUrl(target.getJobManagerUrl(), jobId));
+            FlinkConnection connection = request(target);
+            byte[] body = connection.execute(headers -> connection.client(restTemplate).execute(uri, HttpMethod.GET,
+                    request -> request.getHeaders().setAll(headers),
+                    response -> response.getBody().readNBytes(MAX_JOB_BYTES + 1)));
+            if (body == null || body.length > MAX_JOB_BYTES) return JobObservation.missing("INVALID_RESPONSE");
+            JsonNode job = objectMapper.reader().with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                    .readTree(body);
+            String state = job.path("state").asText();
+            if (!jobId.equalsIgnoreCase(job.path("jid").textValue()) || !JOB_STATES.contains(state)) {
+                return JobObservation.missing("INVALID_RESPONSE");
+            }
+            JsonNode vertices = job.path("vertices");
+            Long total = sumTasks(vertices, false);
+            Long running = sumTasks(vertices, true);
+            if (total != null && running != null && running > total) running = null;
+            return new JobObservation("OK", state, mapFlinkStateToRunStatus(state),
+                    nonNegative(job.path("duration")), running, total);
+        } catch (HttpClientErrorException ex) {
+            return JobObservation.missing(ex.getStatusCode().value() == 404 ? "JOB_NOT_FOUND" : "UNAVAILABLE");
+        } catch (java.io.IOException ex) {
+            return JobObservation.missing("INVALID_RESPONSE");
+        } catch (RuntimeException ex) {
+            for (Throwable cause = ex; cause != null; cause = cause.getCause()) {
+                if (cause instanceof java.net.http.HttpTimeoutException || cause instanceof java.net.SocketTimeoutException) {
+                    return JobObservation.missing("TIMEOUT");
+                }
+            }
+            return JobObservation.missing("UNAVAILABLE");
+        }
+    }
+
+    private static Long sumTasks(JsonNode vertices, boolean running) {
+        if (!vertices.isArray() || vertices.isEmpty()) return null;
+        long total = 0;
+        for (JsonNode vertex : vertices) {
+            Long value = nonNegative(running ? vertex.path("tasks").path("RUNNING") : vertex.path("parallelism"));
+            if (value == null || value > Integer.MAX_VALUE) return null;
+            total += value;
+        }
+        return total;
+    }
+
+    private static Long nonNegative(JsonNode value) {
+        return value.isIntegralNumber() && value.canConvertToLong() && value.longValue() >= 0 ? value.longValue() : null;
+    }
+
     public PipelineRunStatus getJobStatus(String flinkRestUrl, String jobId) {
         return getJobDetails(flinkRestUrl, jobId).status();
     }
