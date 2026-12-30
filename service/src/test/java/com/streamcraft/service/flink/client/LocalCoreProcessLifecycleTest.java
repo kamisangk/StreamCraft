@@ -17,6 +17,19 @@ class LocalCoreProcessLifecycleTest {
     private final LocalCoreProcessClient.DefaultProcessRunner runner = new LocalCoreProcessClient.DefaultProcessRunner();
 
     @Test
+    void submissionFailuresNeverEchoCoreOutputEvenWithoutFlinkAuthentication() {
+        var request = new CoreSubmitRequest("http://flink:8081", "core.jar",
+                "http://service/pipelines/1/definition?deploymentId=reference", false, 1, "test-token");
+        var client = new LocalCoreProcessClient("java", command ->
+                new LocalCoreProcessClient.ProcessExecutionResult(9, String.join(" ", command)));
+        assertThatThrownBy(() -> client.submit(request)).hasMessage("Core submission process exited with code 9.");
+        var timedOut = new LocalCoreProcessClient("java", command ->
+                new LocalCoreProcessClient.ProcessExecutionResult(9, "Timed out " + String.join(" ", command)));
+        assertThatThrownBy(() -> timedOut.submit(request))
+                .hasMessage("Core submission process exited with code 9 after a timeout.");
+    }
+
+    @Test
     void drainsLongLinesAndKeepsJobIdAndRecentDiagnostics() throws Exception {
         var result = runner.execute(command("verbose"), 15);
         assertThat(result.exitCode()).isZero();

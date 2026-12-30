@@ -39,6 +39,7 @@ public class PipelineExecutionService {
     private final UiMessageService messages;
     private final PipelineRunClaimService claimService;
     private final PipelineDeploymentProperties deploymentProperties;
+    private final PipelineExecutionSnapshots snapshots;
 
     @Autowired
     public PipelineExecutionService(
@@ -49,7 +50,8 @@ public class PipelineExecutionService {
             PipelineRuntimeProperties runtimeProperties,
             UiMessageService messages,
             PipelineRunClaimService claimService,
-            PipelineDeploymentProperties deploymentProperties) {
+            PipelineDeploymentProperties deploymentProperties,
+            PipelineExecutionSnapshots snapshots) {
         this.repository = repository;
         this.definitionService = definitionService;
         this.runtimeStateSupport = runtimeStateSupport;
@@ -58,41 +60,7 @@ public class PipelineExecutionService {
         this.messages = messages == null ? UiMessageService.englishFallback() : messages;
         this.claimService = claimService;
         this.deploymentProperties = deploymentProperties;
-    }
-
-    public PipelineExecutionService(
-            PipelineRepository repository,
-            PipelineDefinitionService definitionService,
-            PipelineRuntimeStateSupport runtimeStateSupport,
-            FlinkJobGateway flinkJobGateway,
-            PipelineRuntimeProperties runtimeProperties) {
-        this(
-                repository,
-                definitionService,
-                runtimeStateSupport,
-                flinkJobGateway,
-                runtimeProperties,
-                UiMessageService.englishFallback(),
-                null,
-                null);
-    }
-
-    public PipelineExecutionService(
-            PipelineRepository repository,
-            PipelineDefinitionService definitionService,
-            PipelineRuntimeStateSupport runtimeStateSupport,
-            FlinkJobGateway flinkJobGateway,
-            PipelineRuntimeProperties runtimeProperties,
-            UiMessageService messages) {
-        this(
-                repository,
-                definitionService,
-                runtimeStateSupport,
-                flinkJobGateway,
-                runtimeProperties,
-                messages,
-                null,
-                null);
+        this.snapshots = Objects.requireNonNull(snapshots);
     }
 
     public PipelinePreviewResponse preview(PipelinePreviewRequest request) {
@@ -110,36 +78,61 @@ public class PipelineExecutionService {
 
     public Pipeline run(Long id, RunPipelineRequest request) {
         Pipeline pipeline = getStored(id);
+        if (request != null && request.baseRevision() != null && request.baseRevision() != pipeline.getEditRevision()) {
+            throw new PipelineRevisionConflictException(messages);
+        }
         boolean requiresClaim = definitionService.validateForRun(pipeline.getDefinitionJson());
         FlinkRuntimeTarget runtimeTarget = runtimeStateSupport.requireRuntimeTarget();
-        if (!requiresClaim) {
-            return saveSubmission(pipeline, flinkJobGateway.submit(
-                    buildSubmitRequest(id, request, runtimeTarget, null, null)));
-        }
-
-        String deploymentNamespace = requireDeploymentNamespace();
+        String deploymentNamespace = requiresClaim ? requireDeploymentNamespace() : null;
         String jobId = generateJobId();
-        PipelineRunClaim claim = claimOrReconcile(id, jobId, UUID.randomUUID().toString(), runtimeTarget);
+        snapshots.reconcileTerminal(id);
+        if (pipeline.getLastRunStatus() == PipelineRunStatus.RUNNING && !snapshots.hasJobBinding(pipeline)) {
+            checkTarget(id, pipeline.getLastJobId(), runtimeTarget);
+            if (confirmedStatus(pipeline, runtimeTarget) == PipelineRunStatus.RUNNING) throw alreadyRunning();
+            releaseTerminalClaim(id, pipeline.getLastJobId());
+        }
+        // A legacy Kafka submission can predate lastJobId and the editable graph may now be non-Kafka.
+        if (!requiresClaim && claimService != null) {
+            claimService.find(id).filter(PipelineRunClaim::isActive).ifPresent(existing -> {
+                if (!isTerminal(existing, runtimeTarget)) throw alreadyRunning();
+                claimService.releaseAfterTerminal(existing, "FLINK_JOB_TERMINAL");
+            });
+        }
+        String reference = snapshots.prepare(pipeline, jobId, runtimeTarget);
+        PipelineRunClaim claim = null;
+        boolean submitting = false;
         boolean accepted = false;
         try {
-            SubmitFlinkJobResponse response = flinkJobGateway.submit(
-                    buildSubmitRequest(id, request, runtimeTarget, jobId, deploymentNamespace));
+            if (requiresClaim) {
+                claim = claimOrReconcile(id, jobId, UUID.randomUUID().toString(), runtimeTarget);
+            }
+            SubmitFlinkJobRequest submission = buildSubmitRequest(id, request, runtimeTarget, jobId,
+                    deploymentNamespace, reference);
+            checkTarget(id, jobId, runtimeStateSupport.requireRuntimeTarget());
+            submitting = true;
+            SubmitFlinkJobResponse response = flinkJobGateway.submit(submission);
             requireMatchingSubmission(response, jobId);
             accepted = true;
-            claimService.markSubmitted(claim);
-            return saveSubmission(pipeline, response);
+            if (claim != null) claimService.markSubmitted(claim);
+            return snapshots.submitted(pipeline, jobId, response.message());
         } catch (RuntimeException exception) {
-            compensateClaimFailure(claim, accepted, exception);
+            boolean uncertain = accepted || (submitting && isAmbiguousSubmissionFailure(exception));
+            compensateClaimFailure(claim, uncertain, exception);
+            if (!uncertain) {
+                try {
+                    snapshots.retire(id, jobId);
+                } catch (RuntimeException cleanupFailure) {
+                    exception.addSuppressed(cleanupFailure);
+                }
+            }
             throw exception;
         }
     }
 
-    private Pipeline saveSubmission(Pipeline pipeline, SubmitFlinkJobResponse response) {
-        pipeline.setLastRunStatus(PipelineRunStatus.RUNNING);
-        pipeline.setLastRunMessage(response.message());
-        pipeline.setLastJobId(response.jobId());
-        pipeline.setLastSubmittedAt(Instant.now());
-        return repository.save(pipeline);
+    private void checkTarget(Long pipelineId, String jobId, FlinkRuntimeTarget target) {
+        if (!snapshots.targetMatches(pipelineId, jobId, target)) {
+            throw new IllegalArgumentException(messages.get("pipeline.error.targetChanged"));
+        }
     }
 
     private PipelineRunClaim claimOrReconcile(
@@ -173,10 +166,12 @@ public class PipelineExecutionService {
                 && (claim.getClaimedAt() == null || claim.getClaimedAt().plus(SUBMISSION_GRACE).isAfter(Instant.now()))) {
             return false;
         }
+        checkTarget(claim.getPipelineId(), claim.getJobId(), runtimeTarget);
         Pipeline probe = new Pipeline();
+        probe.setId(claim.getPipelineId());
         probe.setLastJobId(claim.getJobId());
         probe.setLastRunStatus(PipelineRunStatus.RUNNING);
-        PipelineRunStatus status = runtimeStateSupport.resolveRuntimeStatus(probe, runtimeTarget);
+        PipelineRunStatus status = confirmedStatus(probe, runtimeTarget);
         return status == PipelineRunStatus.FAILED || status == PipelineRunStatus.STOPPED;
     }
 
@@ -187,12 +182,12 @@ public class PipelineExecutionService {
         }
     }
 
-    private void compensateClaimFailure(PipelineRunClaim claim, boolean accepted, RuntimeException exception) {
+    private void compensateClaimFailure(PipelineRunClaim claim, boolean uncertain, RuntimeException exception) {
         if (claim == null || claimService == null) {
             return;
         }
         try {
-            if (accepted || isAmbiguousSubmissionFailure(exception)) {
+            if (uncertain) {
                 claimService.recordUncertainSubmission(claim, exception.getMessage());
             } else {
                 claimService.releaseAfterSubmitFailure(claim, exception.getMessage());
@@ -212,7 +207,7 @@ public class PipelineExecutionService {
         }
         String normalized = message.toLowerCase(java.util.Locale.ROOT);
         return normalized.contains("timed out") || normalized.contains("timeout")
-                || normalized.contains("different jobid");
+                || normalized.contains("different jobid") || normalized.contains("did not return streamcraft_job_id");
     }
 
     private String requireDeploymentNamespace() {
@@ -238,6 +233,14 @@ public class PipelineExecutionService {
         return UUID.randomUUID().toString().replace("-", "");
     }
 
+    private PipelineRunStatus confirmedStatus(Pipeline pipeline, FlinkRuntimeTarget target) {
+        var observation = runtimeStateSupport.observeJob(target, pipeline.getLastJobId());
+        if (observation == null || !"OK".equals(observation.reason())) {
+            throw new IllegalArgumentException(messages.get("pipeline.error.jobUnconfirmed"));
+        }
+        return PipelineExecutionSnapshots.terminal(observation) ? observation.status() : PipelineRunStatus.RUNNING;
+    }
+
     public Pipeline stop(Long id) {
         Pipeline pipeline = getStored(id);
         if (!hasText(pipeline.getLastJobId())) {
@@ -247,17 +250,19 @@ public class PipelineExecutionService {
             return pipeline;
         }
         FlinkRuntimeTarget runtimeTarget = runtimeStateSupport.requireRuntimeTarget();
-        PipelineRunStatus status = runtimeStateSupport.resolveRuntimeStatus(pipeline, runtimeTarget);
+        checkTarget(id, pipeline.getLastJobId(), runtimeTarget);
+        PipelineRunStatus status = confirmedStatus(pipeline, runtimeTarget);
         if (status != PipelineRunStatus.RUNNING) {
             return terminalSnapshot(pipeline, status);
         }
 
+        checkTarget(id, pipeline.getLastJobId(), runtimeStateSupport.requireRuntimeTarget());
         StopFlinkJobResponse response;
         try {
             response = flinkJobGateway.stop(new StopFlinkJobRequest(
                     runtimeTarget.getJobManagerUrl(), pipeline.getLastJobId()));
         } catch (RuntimeException exception) {
-            status = runtimeStateSupport.resolveRuntimeStatus(pipeline, runtimeTarget);
+            status = confirmedStatus(pipeline, runtimeTarget);
             if (status == PipelineRunStatus.RUNNING) {
                 throw exception;
             }
@@ -265,7 +270,7 @@ public class PipelineExecutionService {
         }
 
         // Flink accepts cancellation asynchronously. A later stop or run can reconcile the claim.
-        status = runtimeStateSupport.resolveRuntimeStatus(pipeline, runtimeTarget);
+        status = confirmedStatus(pipeline, runtimeTarget);
         pipeline.setLastRunMessage(response.message());
         if (status == PipelineRunStatus.RUNNING) {
             return pipeline;
@@ -278,6 +283,7 @@ public class PipelineExecutionService {
                 ? messages.get("pipeline.error.flinkJobNotRunning")
                 : pipeline.getLastRunMessage();
         repository.updateRunStatus(pipeline.getId(), pipeline.getLastJobId(), status, message, Instant.now());
+        snapshots.retire(pipeline.getId(), pipeline.getLastJobId());
         releaseTerminalClaim(pipeline.getId(), pipeline.getLastJobId());
         return runtimeStateSupport.copyWithRunStatus(pipeline, status, message);
     }
@@ -304,12 +310,12 @@ public class PipelineExecutionService {
                 .orElseThrow(() -> new IllegalArgumentException(messages.get("pipeline.error.notFound")));
     }
 
-    private String buildDefinitionUrl(Long id) {
+    private String buildDefinitionUrl(Long id, String reference) {
         String baseUrl = runtimeProperties.serviceBaseUrl();
         String normalizedBaseUrl = baseUrl.endsWith("/")
                 ? baseUrl.substring(0, baseUrl.length() - 1)
                 : baseUrl;
-        return normalizedBaseUrl + "/api/pipelines/" + id + "/definition";
+        return normalizedBaseUrl + "/api/pipelines/" + id + "/definition?deploymentId=" + reference;
     }
 
     private SubmitFlinkJobRequest buildSubmitRequest(
@@ -317,10 +323,11 @@ public class PipelineExecutionService {
             RunPipelineRequest request,
             FlinkRuntimeTarget runtimeTarget,
             String jobId,
-            String deploymentNamespace) {
+            String deploymentNamespace,
+            String reference) {
         return new SubmitFlinkJobRequest(
                 runtimeTarget.getJobManagerUrl(),
-                buildDefinitionUrl(id),
+                buildDefinitionUrl(id, reference),
                 resolveTestMode(request),
                 resolveParallelism(request),
                 jobId,

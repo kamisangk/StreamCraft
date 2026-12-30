@@ -34,27 +34,30 @@ public class PipelineExecutionSnapshots {
     private final FlinkRuntimeTargetService targets;
     private final FlinkMetricsClient metrics;
     private final UiMessageService messages;
+    private final PipelineRunClaimService claims;
     private final boolean enabled;
 
     public PipelineExecutionSnapshots(PipelineRevisionService revisions, JdbcTemplate jdbc, EntityManager entities,
             FlinkRuntimeTargetService targets, FlinkMetricsClient metrics, UiMessageService messages,
-            @Value("${streamcraft.pipeline.snapshots.enabled:true}") boolean enabled) {
+            PipelineRunClaimService claims, @Value("${streamcraft.pipeline.snapshots.enabled:true}") boolean enabled) {
         this.revisions = revisions;
         this.jdbc = jdbc;
         this.entities = entities;
         this.targets = targets;
         this.metrics = metrics;
         this.messages = messages;
+        this.claims = claims;
         this.enabled = enabled;
     }
 
-    private record Execution(String jobId, long revision, String fingerprint, boolean submitted) {
+    private record Execution(Long pipelineId, String jobId, long revision, String fingerprint, boolean submitted) {
         boolean matches(FlinkRuntimeTarget target) {
             return target != null && fingerprint.equals(targetFingerprint(target));
         }
     }
 
-    private static final RowMapper<Execution> EXECUTION = (row, index) -> new Execution(row.getString("job_id"),
+    private static final RowMapper<Execution> EXECUTION = (row, index) -> new Execution(
+            row.getLong("pipeline_id"), row.getString("job_id"),
             row.getLong("revision"), row.getString("target_fingerprint"), row.getObject("submitted_at_ms") != null);
 
     @Transactional
@@ -135,7 +138,10 @@ public class PipelineExecutionSnapshots {
         FlinkRuntimeTarget target = targets.requireTarget();
         if (!current.matches(target)) throw targetChanged();
         var observation = metrics.observeJob(target, current.jobId());
-        if (terminal(observation)) retire(pipelineId, current.jobId());
+        if (!terminal(observation)) return;
+        claims.find(pipelineId).filter(claim -> claim.isActive() && current.jobId().equals(claim.getJobId()))
+                .ifPresent(claim -> claims.releaseAfterTerminal(claim, "FLINK_JOB_TERMINAL"));
+        retire(pipelineId, current.jobId());
     }
 
     static boolean terminal(FlinkMetricsClient.JobObservation observation) {
@@ -169,13 +175,18 @@ public class PipelineExecutionSnapshots {
     }
 
     public boolean targetMatches(Long pipelineId, String jobId, FlinkRuntimeTarget target) {
-        return forJob(pipelineId, jobId).map(execution -> execution.matches(target)).orElse(true);
+        return byJobId(jobId).map(execution -> execution.pipelineId().equals(pipelineId)
+                && execution.matches(target)).orElse(true);
     }
 
     private Optional<Execution> forJob(Long pipelineId, String jobId) {
-        if (pipelineId == null || jobId == null || jobId.isBlank()) return Optional.empty();
-        return jdbc.query("select * from pipeline_executions where pipeline_id = ? and job_id = ?",
-                EXECUTION, pipelineId, jobId).stream().findFirst();
+        return byJobId(jobId).filter(execution -> execution.pipelineId().equals(pipelineId));
+    }
+
+    private Optional<Execution> byJobId(String jobId) {
+        if (jobId == null || jobId.isBlank()) return Optional.empty();
+        return jdbc.query("select * from pipeline_executions where job_id = ?", EXECUTION, jobId)
+                .stream().findFirst();
     }
 
     private Optional<Execution> active(Long pipelineId) {

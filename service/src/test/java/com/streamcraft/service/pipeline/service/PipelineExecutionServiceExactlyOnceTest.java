@@ -56,6 +56,7 @@ class PipelineExecutionServiceExactlyOnceTest {
     private FlinkJobGateway flinkJobGateway;
     private PipelineRunClaimService claimService;
     private PipelineExecutionService service;
+    private PipelineExecutionSnapshots snapshots;
     private FlinkRuntimeTarget runtimeTarget;
 
     @BeforeEach
@@ -71,7 +72,15 @@ class PipelineExecutionServiceExactlyOnceTest {
 
         when(repository.findById(PIPELINE_ID)).thenReturn(Optional.of(storedPipeline()));
         when(runtimeStateSupport.requireRuntimeTarget()).thenReturn(runtimeTarget);
-        when(repository.save(any(Pipeline.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        snapshots = mock(PipelineExecutionSnapshots.class);
+        when(snapshots.prepare(any(), anyString(), any())).thenReturn("a144316e-0c03-4ab7-a8d4-9e07959c1dec");
+        when(snapshots.targetMatches(eq(PIPELINE_ID), anyString(), eq(runtimeTarget))).thenReturn(true);
+        when(snapshots.submitted(any(), anyString(), anyString())).thenAnswer(invocation -> {
+            Pipeline pipeline = invocation.getArgument(0);
+            pipeline.setLastJobId(invocation.getArgument(1));
+            pipeline.setLastRunStatus(PipelineRunStatus.RUNNING);
+            return pipeline;
+        });
 
         service = new PipelineExecutionService(
                 repository,
@@ -81,7 +90,7 @@ class PipelineExecutionServiceExactlyOnceTest {
                 new PipelineRuntimeProperties("http://service:8080", false, 1),
                 UiMessageService.englishFallback(),
                 claimService,
-                new PipelineDeploymentProperties("deployment-a"));
+                new PipelineDeploymentProperties("deployment-a"), snapshots);
     }
 
     @Test
@@ -99,6 +108,8 @@ class PipelineExecutionServiceExactlyOnceTest {
         verify(flinkJobGateway).submit(requestCaptor.capture());
         SubmitFlinkJobRequest request = requestCaptor.getValue();
         assertEquals("deployment-a", request.deploymentNamespace());
+        assertEquals("http://service:8080/api/pipelines/42/definition?deploymentId=a144316e-0c03-4ab7-a8d4-9e07959c1dec",
+                request.pipelineDefinitionUrl());
         assertEquals(request.jobId(), result.getLastJobId());
         assertEquals(PipelineRunStatus.RUNNING, result.getLastRunStatus());
         verify(claimService).markSubmitted(claim);
@@ -111,11 +122,16 @@ class PipelineExecutionServiceExactlyOnceTest {
         String definition = DEFINITION.replace("EXACTLY_ONCE", "AT_LEAST_ONCE");
         pipeline.setDefinitionJson(definition);
         when(repository.findById(PIPELINE_ID)).thenReturn(Optional.of(pipeline));
-        when(flinkJobGateway.submit(any())).thenReturn(new SubmitFlinkJobResponse("job-new", "accepted"));
+        when(flinkJobGateway.submit(any())).thenAnswer(invocation -> {
+            SubmitFlinkJobRequest request = invocation.getArgument(0);
+            return new SubmitFlinkJobResponse(request.jobId(), "accepted");
+        });
 
         Pipeline result = service.run(PIPELINE_ID, null);
 
-        assertEquals("job-new", result.getLastJobId());
+        var request = ArgumentCaptor.forClass(SubmitFlinkJobRequest.class);
+        verify(flinkJobGateway).submit(request.capture());
+        assertEquals(request.getValue().jobId(), result.getLastJobId());
         assertEquals(PipelineRunStatus.RUNNING, result.getLastRunStatus());
         verify(claimService, never()).claim(any(), anyString(), anyString());
         verify(mapper).readTree(definition);
@@ -136,8 +152,8 @@ class PipelineExecutionServiceExactlyOnceTest {
         PipelineRunClaim existing = claim(7L, 2L, PipelineRunClaimStatus.RUNNING);
         when(claimService.claim(eq(PIPELINE_ID), anyString(), anyString()))
                 .thenThrow(new PipelineRunClaimService.ClaimConflictException(existing));
-        when(runtimeStateSupport.resolveRuntimeStatus(any(Pipeline.class), eq(runtimeTarget)))
-                .thenReturn(PipelineRunStatus.RUNNING);
+        when(runtimeStateSupport.observeJob(runtimeTarget, "job-old"))
+                .thenReturn(observed(PipelineRunStatus.RUNNING));
 
         assertThrows(
                 IllegalArgumentException.class,
@@ -153,8 +169,8 @@ class PipelineExecutionServiceExactlyOnceTest {
         pending.setClaimedAt(Instant.now());
         when(claimService.claim(eq(PIPELINE_ID), anyString(), anyString()))
                 .thenThrow(new PipelineRunClaimService.ClaimConflictException(pending));
-        when(runtimeStateSupport.resolveRuntimeStatus(any(Pipeline.class), eq(runtimeTarget)))
-                .thenReturn(PipelineRunStatus.FAILED); // Flink returns 404 before registration.
+        when(runtimeStateSupport.observeJob(runtimeTarget, "job-old"))
+                .thenReturn(observed(PipelineRunStatus.FAILED)); // Flink returns 404 before registration.
 
         assertThrows(IllegalArgumentException.class, () -> service.run(PIPELINE_ID, null));
 
@@ -175,8 +191,8 @@ class PipelineExecutionServiceExactlyOnceTest {
             }
             return replacement;
         });
-        when(runtimeStateSupport.resolveRuntimeStatus(any(Pipeline.class), eq(runtimeTarget)))
-                .thenReturn(PipelineRunStatus.FAILED);
+        when(runtimeStateSupport.observeJob(runtimeTarget, "job-old"))
+                .thenReturn(observed(PipelineRunStatus.FAILED));
         when(flinkJobGateway.submit(any(SubmitFlinkJobRequest.class))).thenAnswer(invocation -> {
             SubmitFlinkJobRequest request = invocation.getArgument(0);
             return new SubmitFlinkJobResponse(request.jobId(), "accepted");
@@ -199,6 +215,7 @@ class PipelineExecutionServiceExactlyOnceTest {
         assertThrows(IllegalStateException.class, () -> service.run(PIPELINE_ID, null));
 
         verify(claimService).recordUncertainSubmission(pending, "waiting for Core");
+        verify(snapshots, never()).retire(any(), anyString());
         verify(claimService, never()).releaseAfterSubmitFailure(any(), anyString());
     }
 
@@ -214,6 +231,7 @@ class PipelineExecutionServiceExactlyOnceTest {
                 () -> service.run(PIPELINE_ID, new RunPipelineRequest(null, null)));
 
         verify(claimService).releaseAfterSubmitFailure(eq(claim), eq("broker rejected"));
+        verify(snapshots).retire(eq(PIPELINE_ID), anyString());
         verify(claimService, never()).recordUncertainSubmission(any(PipelineRunClaim.class), anyString());
         verify(repository, never()).save(any(Pipeline.class));
     }
@@ -224,8 +242,8 @@ class PipelineExecutionServiceExactlyOnceTest {
         existing.setClaimedAt(Instant.now().minusSeconds(600));
         when(claimService.claim(eq(PIPELINE_ID), anyString(), anyString()))
                 .thenThrow(new PipelineRunClaimService.ClaimConflictException(existing));
-        when(runtimeStateSupport.resolveRuntimeStatus(any(Pipeline.class), eq(runtimeTarget)))
-                .thenReturn(PipelineRunStatus.RUNNING);
+        when(runtimeStateSupport.observeJob(runtimeTarget, "job-old"))
+                .thenReturn(observed(PipelineRunStatus.RUNNING));
 
         assertThrows(
                 IllegalArgumentException.class,
@@ -243,8 +261,8 @@ class PipelineExecutionServiceExactlyOnceTest {
         pipeline.setLastRunStatus(PipelineRunStatus.RUNNING);
         PipelineRunClaim claim = claim(7L, 2L, PipelineRunClaimStatus.RUNNING);
         when(repository.findById(PIPELINE_ID)).thenReturn(Optional.of(pipeline));
-        when(runtimeStateSupport.resolveRuntimeStatus(pipeline, runtimeTarget))
-                .thenReturn(PipelineRunStatus.RUNNING, afterCancel);
+        when(runtimeStateSupport.observeJob(runtimeTarget, "job-old"))
+                .thenReturn(observed(PipelineRunStatus.RUNNING), observed(afterCancel));
         when(claimService.find(PIPELINE_ID)).thenReturn(Optional.of(claim));
         when(flinkJobGateway.stop(any())).thenReturn(new StopFlinkJobResponse("job-old", null, "accepted"));
 
@@ -272,7 +290,8 @@ class PipelineExecutionServiceExactlyOnceTest {
         var cancelled = new FlinkMetricsClient.JobDetails("http://flink/jobs/job-old", "job-old",
                 PipelineRunStatus.STOPPED, 0, mapper.createArrayNode());
         when(metrics.getJobDetails(runtimeTarget, "job-old")).thenReturn(cancelled);
-        PipelineRuntimeStateSupport support = new PipelineRuntimeStateSupport(null, null, metrics);
+        when(snapshots.targetMatches(pipeline, runtimeTarget)).thenReturn(true);
+        PipelineRuntimeStateSupport support = new PipelineRuntimeStateSupport(null, null, metrics, null, snapshots);
         assertEquals(PipelineRunStatus.STOPPED, support.resolveRuntimeStatus(pipeline, runtimeTarget));
     }
 
@@ -283,8 +302,8 @@ class PipelineExecutionServiceExactlyOnceTest {
         pipeline.setLastRunStatus(PipelineRunStatus.RUNNING);
         PipelineRunClaim claim = claim(7L, 2L, PipelineRunClaimStatus.RUNNING);
         when(repository.findById(PIPELINE_ID)).thenReturn(Optional.of(pipeline));
-        when(runtimeStateSupport.resolveRuntimeStatus(pipeline, runtimeTarget))
-                .thenReturn(PipelineRunStatus.RUNNING, PipelineRunStatus.FAILED);
+        when(runtimeStateSupport.observeJob(runtimeTarget, "job-old"))
+                .thenReturn(observed(PipelineRunStatus.RUNNING), observed(PipelineRunStatus.FAILED));
         when(runtimeStateSupport.copyWithRunStatus(eq(pipeline), eq(PipelineRunStatus.FAILED), anyString()))
                 .thenReturn(pipeline);
         when(claimService.find(PIPELINE_ID)).thenReturn(Optional.of(claim));
@@ -294,6 +313,11 @@ class PipelineExecutionServiceExactlyOnceTest {
         assertEquals(pipeline, service.stop(PIPELINE_ID));
 
         verify(claimService).releaseAfterTerminal(claim, "FLINK_JOB_TERMINAL");
+    }
+
+    private static FlinkMetricsClient.JobObservation observed(PipelineRunStatus status) {
+        String raw = status == PipelineRunStatus.STOPPED ? "CANCELED" : status.name();
+        return new FlinkMetricsClient.JobObservation("OK", raw, status, null, null, null);
     }
 
     private Pipeline storedPipeline() {

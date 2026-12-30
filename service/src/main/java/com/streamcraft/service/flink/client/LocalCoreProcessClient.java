@@ -106,9 +106,11 @@ public class LocalCoreProcessClient implements CoreSubmissionClient {
             FlinkTls tls = connection.tls();
             ProcessExecutionResult result = processRunner.execute(command, credentials, tls);
             if (result.exitCode() != 0) {
-                boolean sensitive = !credentials.isEmpty() || tls.enabled();
+                // Even without Flink authentication the process can print the protected definition URL and token.
+                String diagnostic = result.output() == null ? "" : result.output().toLowerCase(java.util.Locale.ROOT);
+                boolean uncertain = diagnostic.contains("timeout") || diagnostic.contains("timed out");
                 throw new IllegalStateException("Core submission process exited with code "
-                        + result.exitCode() + (sensitive ? "." : ". Output: " + result.output()));
+                        + result.exitCode() + (uncertain ? " after a timeout." : "."));
             }
 
             String jobId = extractJobId(result.output());
