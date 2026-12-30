@@ -22,6 +22,8 @@ NODES = [
 ]
 EDGE = dict(id='link', sourceNodeId='src', sourcePortId='records', targetNodeId='dst', targetPortId='records')
 DETAIL = dict(id=42, name='Studio test', definitionJson=json.dumps(dict(nodes=NODES, edges=[EDGE])))
+GRAPH = dict(jobId='job-3', revision=3, edges=[EDGE],
+             nodes=[{k: v for k, v in node.items() if k != 'config'} for node in NODES])
 
 # Only the Tailwind utilities needed for layout and hit testing without a CDN.
 CSS = '''<style>
@@ -59,6 +61,7 @@ class StudioTest(unittest.TestCase):
         self.addCleanup(self.page.close)
         self.errors = []
         self.saved = []
+        self.revision = 4
         self.reads = []
         self.page.on('pageerror', lambda error: self.errors.append(str(error)))
         self.page.on('console', lambda msg: self.errors.append(msg.text) if msg.type == 'error' else None)
@@ -85,15 +88,22 @@ class StudioTest(unittest.TestCase):
             if url.path == '/api/runtime-target':
                 return route.fulfill(json={'configured': False})
             if url.path == PIPELINE:
-                return route.fulfill(json=DETAIL)
+                return route.fulfill(json=DETAIL, headers={'X-Pipeline-Revision': str(self.revision)})
+            if url.path == PIPELINE + '/versions':
+                return route.fulfill(json=dict(editableRevision=self.revision, acceptedRevision=3,
+                                               runningRevision=3, runningVerified=True))
+            if url.path == PIPELINE + '/monitor-graph':
+                return route.fulfill(json=GRAPH)
             if url.path == PIPELINE + '/metrics':
                 total = 300 + self.reads.count(url.path)
                 metrics = [dict(nodeId='src', inputRecords=0, outputRecords=total),
                            dict(nodeId='dst', inputRecords=total, outputRecords=0)]
-                return route.fulfill(json=dict(collectionStatus='AVAILABLE', nodeMetrics=metrics))
+                return route.fulfill(json=dict(jobId='job-3', status='RUNNING', collectionStatus='AVAILABLE',
+                                               nodeMetrics=metrics))
         if request.method == 'POST' and url.path == '/api/pipelines':
             self.saved.append(request)
-            return route.fulfill(json=request.post_data_json)
+            self.revision += 1
+            return route.fulfill(json=request.post_data_json, headers={'X-Pipeline-Revision': str(self.revision)})
         self.errors.append(f'Unexpected {request.method} {request.url}')
         return route.fulfill(status=404)
 
@@ -116,7 +126,8 @@ class StudioTest(unittest.TestCase):
     def test_editor_saves_independent_copy(self):
         self.open_page('/studio/42', 'studio.html')
         self.check_graph()
-        self.assertCountEqual(self.reads, ['/api/runtime-target', PIPELINE])
+        expect(self.page.locator('#studio-versions')).to_contain_text('Editing v4')
+        self.assertCountEqual(self.reads, ['/api/runtime-target', PIPELINE, PIPELINE + '/versions'])
         page = self.page
         status = page.locator('#studio-status')
         expect(page.locator('#pipeline-name')).to_have_value('Studio test')
@@ -144,11 +155,13 @@ class StudioTest(unittest.TestCase):
         page.locator('#save-pipeline-button').click()
         expect(status).to_have_text('Saved')
         expect(page.locator('#studio-message')).to_contain_text('Studio test saved')
+        expect(page.locator('#studio-versions')).to_contain_text('Editing v5')
 
         self.assertEqual(len(self.saved), 1)
         request = self.saved[0]
         self.assertEqual(request.headers.get('x-csrf-token'), 'test')
         payload = request.post_data_json
+        self.assertEqual(payload['baseRevision'], 4)
         self.assertEqual((payload['id'], payload['name']), (42, 'Studio test'))
         definition = json.loads(payload['definitionJson'])
         self.assertEqual(definition['edges'], [EDGE])
@@ -159,6 +172,16 @@ class StudioTest(unittest.TestCase):
             self.assertEqual(nodes[node_id]['displayName'], 'Updated sink')
             self.assertEqual(nodes[node_id]['config']['topic'], value)
         self.check_graph(3)
+
+    def test_keyboard_save_uses_loaded_revision(self):
+        self.open_page('/studio/42', 'studio.html')
+        self.check_graph()
+        self.page.locator('#pipeline-name').fill('Keyboard edit')
+        self.page.keyboard.press('Control+s')
+        expect(self.page.locator('#studio-versions')).to_contain_text('Editing v5')
+        self.assertEqual(len(self.saved), 1)
+        self.assertEqual(self.saved[0].post_data_json['baseRevision'], 4)
+        self.assertEqual(self.saved[0].post_data_json['name'], 'Keyboard edit')
 
     def test_read_only_monitor_refreshes(self):
         page = self.page
@@ -173,6 +196,8 @@ class StudioTest(unittest.TestCase):
             self.check_graph()
 
         check_sample(301)
+        expect(page.locator('#studio-versions')).to_contain_text('Saved v4')
+        expect(page.locator('#studio-versions')).to_contain_text('Running v3')
         expect(page.locator('#monitor-last-refresh')).not_to_contain_text('--')
         self.sink.locator('.studio-node-body').click()
         expect(page.locator('.draggable-node.node-active')).to_have_count(0)
@@ -180,7 +205,7 @@ class StudioTest(unittest.TestCase):
         check_sample(302)
         page.clock.run_for(5000)
         check_sample(303)
-        self.assertEqual(self.reads, [PIPELINE] + [PIPELINE + '/metrics'] * 3)
+        self.assertCountEqual(self.reads, [PIPELINE + suffix for suffix in ('/monitor-graph', '/metrics', '/versions')] * 3)
         self.assertEqual(self.saved, [])
 
 

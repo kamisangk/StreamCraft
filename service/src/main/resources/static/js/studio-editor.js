@@ -59,6 +59,11 @@ const HEADER_STATUS_META = {
 const state = {
     currentPipelineId: STUDIO_BOOTSTRAP?.dataset.pipelineId || null,
     pageMode: STUDIO_BOOTSTRAP?.dataset.pageMode || PAGE_MODE_EDITOR,
+    baseRevision: null,
+    editSequence: 0,
+    editorSession: 0,
+    versions: null,
+    versionRequestId: 0,
     lastRunStatus: null,
     lastRunMessage: "",
     pipelineMeta: { name: "", description: "" },
@@ -74,6 +79,8 @@ const state = {
     preview: { outputs: [], error: "", running: false },
     contextMenu: { visible: false, nodeId: null, x: 0, y: 0 },
     monitorRefreshTimer: null,
+    monitorJobId: null,
+    monitorRevision: null,
     lastMonitorRefreshAt: null,
     monitorLastSampleAt: null,
     monitorRefreshInFlight: false,
@@ -92,6 +99,7 @@ function isMonitorMode() {
 }
 
 function markDirty() {
+    state.editSequence++;
     state.hasUnsavedChanges = true;
 }
 
@@ -204,7 +212,45 @@ function runResourcePayload() {
     return payload;
 }
 
+function isRevision(value) {
+    return Number.isSafeInteger(value) && value >= 0;
+}
+
+function verifiedRunningRevision() {
+    const versions = state.versions;
+    if (versions?.runningVerified !== true || !isRevision(versions.runningRevision)) return null;
+    if (isMonitorMode() && versions.runningRevision !== state.monitorRevision) return null;
+    return versions.runningRevision;
+}
+
+function renderVersions() {
+    const summary = byId("studio-versions");
+    if (!summary) return;
+    const versions = state.versions;
+    const running = verifiedRunningRevision();
+    const label = value => isRevision(value) ? "v" + value : "\u2014";
+    const parts = [];
+    if (isEditorMode() && isRevision(state.baseRevision)) {
+        parts.push(t("studio.version.editing", "Editing {0}", [label(state.baseRevision)]));
+    }
+    if (isRevision(versions?.editableRevision) && versions.editableRevision !== state.baseRevision) {
+        parts.push(t("studio.version.saved", "Saved {0}", [label(versions.editableRevision)]));
+    }
+    if (state.currentPipelineId) {
+        parts.push(t("studio.version.accepted", "Last accepted {0}", [label(versions?.acceptedRevision)]));
+        parts.push(t("studio.version.running", "Running {0}", [running === null
+            ? t("studio.version.unverified", "unverified") : label(running)]));
+    }
+    summary.textContent = parts.join(" \u00b7 ");
+}
+
+function studioBusy() {
+    return state.requestState.saving || state.requestState.running || state.requestState.stopping
+        || Boolean(state.currentPipelineId && !isRevision(state.baseRevision));
+}
+
 function renderHeader() {
+    renderVersions();
     const title = byId("studio-title");
     const status = byId("studio-status");
     const saveButton = byId("save-pipeline-button");
@@ -213,12 +259,14 @@ function renderHeader() {
     const runStatus = String(state.lastRunStatus || "").toUpperCase();
 
     if (title) {
-        title.textContent = state.pipelineMeta.name || (state.currentPipelineId ? t("studio.title.edit", "Edit pipeline") : t("studio.title.new", "New pipeline"));
+        title.textContent = isMonitorMode()
+            ? t("monitorDetail.title", "Pipeline monitor") + " #" + state.currentPipelineId
+            : state.pipelineMeta.name || (state.currentPipelineId ? t("studio.title.edit", "Edit pipeline") : t("studio.title.new", "New pipeline"));
     }
 
-    let statusKey = state.currentPipelineId ? "SAVED" : "NEW";
+    let statusKey = isMonitorMode() ? "UNKNOWN" : state.currentPipelineId ? "SAVED" : "NEW";
     if (runStatus === "RUNNING") {
-        statusKey = "RUNNING";
+        statusKey = verifiedRunningRevision() === null ? "UNKNOWN" : "RUNNING";
     } else if (runStatus === "FAILED") {
         statusKey = "FAILED";
     } else if (runStatus === "STOPPED") {
@@ -234,7 +282,7 @@ function renderHeader() {
         status.className = statusMeta.className;
     }
 
-    const isBusy = state.requestState.saving || state.requestState.running || state.requestState.stopping;
+    const isBusy = studioBusy();
     const isRunning = runStatus === "RUNNING";
     if (saveButton) {
         saveButton.disabled = isBusy;
@@ -433,19 +481,16 @@ function bootstrapStudioEditor() {
         bindMetaInputs();
         bindInspectorInputs();
         bindToolbarActions();
-        loadRuntimeTarget().then(loadExistingPipeline);
+        loadRuntimeTarget();
+        loadExistingPipeline();
+        window.addEventListener("focus", refreshEditorVersions);
         return;
     }
 
     if (isMonitorMode()) {
         bindMonitorActions();
-        loadExistingPipeline().then(loaded => {
-            if (!loaded) {
-                return;
-            }
-            refreshMonitorMetrics();
-            startMonitorRefresh();
-        });
+        refreshMonitorMetrics();
+        startMonitorRefresh();
     }
 }
 

@@ -21,7 +21,7 @@
                 <h1 id="studio-title" class="sc-section-head monitor-title text-base lg:text-lg truncate" th:text="#{monitorDetail.title}">Pipeline monitor</h1>
                 <span id="studio-status" class="sc-pill monitor-status" th:text="#{monitorDetail.status.loading}">Loading</span>
             </div>
-            <p class="sc-topbar-subtitle mt-1 truncate" th:text="#{monitorDetail.subtitle}">Readonly DAG canvas with live task state.</p>
+            <p id="studio-versions" class="sc-topbar-subtitle mt-1" aria-live="polite" th:text="#{monitorDetail.subtitle}">Readonly DAG canvas with live task state.</p>
         </div>
     </div>
     <div data-monitor-toolbar="actions" class="monitor-toolbar flex items-center gap-2 sm:gap-3 shrink-0">

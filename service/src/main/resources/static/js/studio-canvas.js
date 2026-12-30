@@ -46,6 +46,11 @@ function nodeTone(type) {
 }
 
 function outputPortsForNode(node) {
+    if (isMonitorMode() && PORT_CONTRACT.contractForOperator(node.operator).outputPortsDynamic) {
+        // Monitor projections omit operator configuration. Only connected route ports are known.
+        const connected = state.edges.filter(edge => edge.sourceNodeId === node.id).map(edge => edge.sourcePortId);
+        return [...new Set(connected)].map(id => ({ id, label: "" }));
+    }
     return PORT_CONTRACT.outputPortsForNode(node).map(portId => ({ id: portId, label: "" }));
 }
 
@@ -133,8 +138,8 @@ function renderNodeHtml(node) {
                         ${inputPortLabel}
                         <div class="node-port port-left"
                              data-port-direction="input"
-                             data-port-id="${port.id}"
-                             data-node-id="${node.id}"></div>
+                             data-port-id="${escapeHtml(port.id)}"
+                             data-node-id="${escapeHtml(node.id)}"></div>
                     </div>
                 `;
                 }).join("")}
@@ -143,8 +148,8 @@ function renderNodeHtml(node) {
         : inputPorts.map(port => `
             <div class="node-port port-left"
                  data-port-direction="input"
-                 data-port-id="${port.id}"
-                 data-node-id="${node.id}"></div>
+                 data-port-id="${escapeHtml(port.id)}"
+                 data-node-id="${escapeHtml(node.id)}"></div>
         `).join("");
     const outputPortsMarkup = node.operator === "FILTER" || node.operator === "ROUTE" || node.operator === "DATA_QUALITY"
         ? `
@@ -154,8 +159,8 @@ function renderNodeHtml(node) {
                         <span class="port-label port-label-right" title="${escapeHtml(port.label)}">${escapeHtml(port.label)}</span>
                         <div class="node-port port-right"
                              data-port-direction="output"
-                             data-port-id="${port.id}"
-                             data-node-id="${node.id}"></div>
+                             data-port-id="${escapeHtml(port.id)}"
+                             data-node-id="${escapeHtml(node.id)}"></div>
                     </div>
                 `).join("")}
             </div>
@@ -163,13 +168,13 @@ function renderNodeHtml(node) {
         : outputPorts.map(port => `
             <div class="node-port port-right"
                  data-port-direction="output"
-                 data-port-id="${port.id}"
-                 data-node-id="${node.id}"></div>
+                 data-port-id="${escapeHtml(port.id)}"
+                 data-node-id="${escapeHtml(node.id)}"></div>
         `).join("");
 
     return `
         <div class="draggable-node studio-node-card ${isSelected ? "node-active" : ""}"
-             data-node-id="${node.id}"
+             data-node-id="${escapeHtml(node.id)}"
              style="left:${left}px;top:${top}px;">
             ${inputPortsMarkup}
             ${outputPortsMarkup}
@@ -304,7 +309,7 @@ function resolvePortAnchor(nodeId, direction, portId) {
     }
 
     const port = document.querySelector(
-        `.draggable-node[data-node-id="${nodeId}"] [data-port-direction="${direction}"][data-port-id="${portId}"]`
+        `.draggable-node[data-node-id="${CSS.escape(nodeId)}"] [data-port-direction="${direction}"][data-port-id="${CSS.escape(portId)}"]`
     );
     if (!port) {
         return null;
@@ -366,7 +371,7 @@ function renderEdgePath(edge) {
     }
 
     const selectedClass = state.selectedEdgeId === edge.id ? "studio-edge-path-selected" : "";
-    return `<path data-edge-id="${edge.id}" d="${geometry.path}" fill="none" stroke="#3b82f6" stroke-width="2.5" class="studio-edge-path ${selectedClass} cursor-pointer" style="pointer-events: stroke;"></path>`;
+    return `<path data-edge-id="${escapeHtml(edge.id)}" d="${geometry.path}" fill="none" stroke="#3b82f6" stroke-width="2.5" class="studio-edge-path ${selectedClass} cursor-pointer" style="pointer-events: stroke;"></path>`;
 }
 
 function bindEdgeInteractions() {

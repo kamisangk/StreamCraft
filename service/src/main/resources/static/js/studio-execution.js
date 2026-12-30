@@ -130,31 +130,41 @@ async function previewPipeline() {
 
 async function parseError(response, fallbackMessage) {
     const payload = await response.json().catch(() => ({}));
+    if (response.status === 409) {
+        return payload.message || t("pipeline.error.revisionConflict", "The pipeline changed. Review the latest version before retrying.");
+    }
     return payload.message || fallbackMessage;
 }
 
-function applyPipelineSummary(payload) {
-    if (!payload) {
-        return;
-    }
+// Only the response carrying the editor document can set its write precondition.
+function responseRevision(response) {
+    const raw = response.headers.get("X-Pipeline-Revision");
+    const revision = Number(raw);
+    return raw && /^[0-9]+$/.test(raw) && isRevision(revision) ? revision : null;
+}
 
-    if (payload.id !== undefined && payload.id !== null) {
-        state.currentPipelineId = String(payload.id);
-        if (STUDIO_BOOTSTRAP) {
-            STUDIO_BOOTSTRAP.dataset.pipelineId = String(payload.id);
-        }
-        window.history.replaceState({}, "", `/studio/${payload.id}`);
+async function fetchPipelineVersions(pipelineId, signal) {
+    try {
+        const response = await fetch(`/api/pipelines/${pipelineId}/versions`, { signal });
+        return response.ok ? await response.json() : null;
+    } catch {
+        return null;
     }
+}
 
-    if (typeof payload.name === "string") {
-        state.pipelineMeta.name = payload.name;
-    }
-    if (typeof payload.description === "string") {
-        state.pipelineMeta.description = payload.description;
-    }
-    state.lastRunStatus = payload.lastRunStatus || state.lastRunStatus;
-    state.lastRunMessage = payload.lastRunMessage || state.lastRunMessage || "";
-    fillMetaForm();
+async function refreshEditorVersions() {
+    const pipelineId = state.currentPipelineId;
+    if (!isEditorMode() || !pipelineId) return;
+    const requestId = ++state.versionRequestId;
+    const versions = await fetchPipelineVersions(pipelineId);
+    if (requestId !== state.versionRequestId || pipelineId !== state.currentPipelineId) return;
+    state.versions = versions;
+    renderHeader();
+}
+
+function applyRunStatus(payload) {
+    state.lastRunStatus = payload.lastRunStatus || null;
+    state.lastRunMessage = payload.lastRunMessage || "";
 }
 
 function renderRuntimeTargetSummary() {
@@ -189,35 +199,65 @@ async function loadRuntimeTarget() {
     }
 }
 
+function editorRequestGuard() {
+    const session = state.editorSession;
+    const id = state.currentPipelineId;
+    return () => isEditorMode() && session === state.editorSession && id === state.currentPipelineId;
+}
+
+function checkBaseRevision() {
+    if (!isRevision(state.baseRevision)) {
+        showMessage("error", t("studio.version.missing", "Cannot verify the saved revision. Keep a copy of your changes before reloading."));
+        return false;
+    }
+    return true;
+}
+
 async function loadExistingPipeline() {
+    if (!isEditorMode()) return false;
+    state.editorSession++;
+    state.versionRequestId++;
+    state.versions = null;
+    state.baseRevision = null;
     if (!state.currentPipelineId) {
         renderStudio();
         return false;
     }
 
+    const current = editorRequestGuard();
+    const shell = document.querySelector('[data-studio-shell="editor"]');
+    if (shell) shell.inert = true;
+    renderHeader();
     try {
         const response = await fetch(`/api/pipelines/${state.currentPipelineId}`);
-        if (!response.ok) {
+        const detail = response.ok ? await response.json() : null;
+        if (!current()) return false;
+        if (!detail || String(detail.id) !== state.currentPipelineId) {
             throw new Error(t("studio.pipeline.load.error", "Loading pipeline details failed."));
         }
-
-        const detail = await response.json();
-        state.currentPipelineId = detail.id == null ? state.currentPipelineId : String(detail.id);
-        state.lastRunStatus = detail.lastRunStatus || null;
-        state.lastRunMessage = detail.lastRunMessage || "";
+        applyRunStatus(detail);
         state.pipelineMeta.name = detail.name || "";
         state.pipelineMeta.description = detail.description || "";
         fillMetaForm();
-        loadDefinitionIntoState(parseJsonValue(detail.definitionJson || "{}", {}));
-        return true;
+        loadDefinitionIntoState(JSON.parse(detail.definitionJson));
+        state.baseRevision = responseRevision(response);
+        renderHeader();
+        refreshEditorVersions();
+        return checkBaseRevision();
     } catch (error) {
+        if (!current()) return false;
         showMessage("error", error.message || t("studio.pipeline.load.error", "Loading pipeline details failed."));
         renderStudio();
         return false;
+    } finally {
+        if (current() && shell) shell.inert = false;
     }
 }
 
 async function savePipeline() {
+    if (!isEditorMode() || studioBusy()) return null;
+    const current = editorRequestGuard();
+    const editSequence = state.editSequence;
     const definition = buildDefinition();
     const validation = validateSaveDefinition(definition);
     if (!validation.ok) {
@@ -236,7 +276,7 @@ async function savePipeline() {
                 [STUDIO_BOOTSTRAP.dataset.csrfHeader]: STUDIO_BOOTSTRAP.dataset.csrfToken
             },
             body: JSON.stringify({
-                id: state.currentPipelineId ? Number(state.currentPipelineId) : null,
+                ...(state.currentPipelineId ? { id: Number(state.currentPipelineId), baseRevision: state.baseRevision } : {}),
                 name: state.pipelineMeta.name,
                 description: state.pipelineMeta.description,
                 definitionJson: JSON.stringify(definition)
@@ -248,12 +288,27 @@ async function savePipeline() {
         }
 
         const payload = await response.json();
-        applyPipelineSummary(payload);
-        clearDirty();
-        renderStudio();
-        showMessage("success", t("studio.save.success", "Pipeline {0} saved.", [payload.name || state.pipelineMeta.name]));
+        if (!current()) return null;
+        if (!state.currentPipelineId) {
+            state.currentPipelineId = String(payload.id);
+            STUDIO_BOOTSTRAP.dataset.pipelineId = state.currentPipelineId;
+            window.history.replaceState({}, "", `/studio/${payload.id}`);
+        }
+        state.baseRevision = responseRevision(response);
+        state.versions = null;
+        refreshEditorVersions();
+        applyRunStatus(payload);
+        if (!checkBaseRevision()) return null;
+        if (editSequence === state.editSequence) clearDirty();
+        if (state.hasUnsavedChanges) {
+            showMessage("info", t("studio.save.newEdits", "Newer changes are still unsaved. Save them before running."));
+        } else {
+            showMessage("success", t("studio.save.success", "Pipeline {0} saved.", [payload.name || state.pipelineMeta.name]));
+        }
         return payload;
     } catch (error) {
+        if (!current()) return null;
+        refreshEditorVersions();
         showMessage("error", error.message || t("studio.save.error.retry", "Saving the pipeline failed. Please try again later."));
         return null;
     } finally {
@@ -263,6 +318,8 @@ async function savePipeline() {
 }
 
 async function runPipeline() {
+    if (!isEditorMode() || studioBusy() || state.lastRunStatus === "RUNNING") return;
+    const session = state.editorSession;
     const definition = buildDefinition();
     const runCheck = canRunDefinition(definition);
     if (!runCheck.ok) {
@@ -272,10 +329,11 @@ async function runPipeline() {
 
     const needsSave = state.hasUnsavedChanges || !state.currentPipelineId;
     const saved = needsSave ? await savePipeline() : true;
-    if (!saved || !state.currentPipelineId) {
+    if (!saved || session !== state.editorSession || !state.currentPipelineId || state.hasUnsavedChanges) {
         return;
     }
 
+    const current = editorRequestGuard();
     state.requestState.running = true;
     renderHeader();
 
@@ -287,7 +345,8 @@ async function runPipeline() {
                 [STUDIO_BOOTSTRAP.dataset.csrfHeader]: STUDIO_BOOTSTRAP.dataset.csrfToken
             },
             body: JSON.stringify({
-                ...runResourcePayload()
+                ...runResourcePayload(),
+                baseRevision: state.baseRevision
             })
         });
 
@@ -296,19 +355,23 @@ async function runPipeline() {
         }
 
         const payload = await response.json();
-        applyPipelineSummary(payload);
-        clearDirty();
-        renderStudio();
-        showMessage("success", t("studio.run.success", "Pipeline {0} submitted.", [payload.name || state.pipelineMeta.name]));
+        if (!current()) return;
+        applyRunStatus(payload);
+        state.versions = null;
+        showMessage("success", t("studio.run.success", "Pipeline {0} submitted.", [state.pipelineMeta.name]));
     } catch (error) {
+        if (!current()) return;
         showMessage("error", error.message || t("studio.run.error.retry", "Running the pipeline failed. Please try again later."));
     } finally {
         state.requestState.running = false;
+        if (current()) refreshEditorVersions();
         renderHeader();
     }
 }
 
 async function stopPipeline() {
+    if (!isEditorMode() || studioBusy()) return;
+    const current = editorRequestGuard();
     if (!state.currentPipelineId) {
         showMessage("info", t("studio.stop.saveFirst", "Save the pipeline first."));
         return;
@@ -335,13 +398,16 @@ async function stopPipeline() {
         }
 
         const payload = await response.json();
-        applyPipelineSummary(payload);
-        renderStudio();
+        if (!current()) return;
+        applyRunStatus(payload);
+        state.versions = null;
         showMessage("success", t("studio.stop.success", "Stop request received for pipeline {0}.", [payload.name || state.pipelineMeta.name]));
     } catch (error) {
+        if (!current()) return;
         showMessage("error", error.message || t("studio.stop.error.retry", "Stopping the pipeline failed. Please try again later."));
     } finally {
         state.requestState.stopping = false;
+        if (current()) refreshEditorVersions();
         renderHeader();
     }
 }
@@ -351,6 +417,12 @@ function bindToolbarActions() {
         return;
     }
 
+    document.addEventListener("keydown", event => {
+        if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "s") {
+            event.preventDefault();
+            if (!event.repeat) savePipeline();
+        }
+    });
     byId("save-pipeline-button")?.addEventListener("click", savePipeline);
     byId("run-pipeline-button")?.addEventListener("click", runPipeline);
     byId("preview-pipeline-button")?.addEventListener("click", previewPipeline);

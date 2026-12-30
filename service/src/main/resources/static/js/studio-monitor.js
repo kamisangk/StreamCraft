@@ -255,8 +255,49 @@ function applyMonitorMetrics(metrics) {
     renderStudio();
 }
 
+function resetMonitorGraph() {
+    state.nodes = [];
+    state.edges = [];
+    state.monitorRevision = null;
+    state.monitorJobId = null;
+    state.monitorMetricsByNodeId.clear();
+    state.previousMonitorTotalsByNodeId.clear();
+    state.monitorLastSampleAt = null;
+    state.lastMonitorRefreshAt = null;
+    state.lastRunStatus = null;
+    updateMonitorLastRefresh(null);
+}
+
+function applyMonitorSample(graph, metrics, versions) {
+    state.versions = versions;
+    const matches = graph?.jobId && graph.jobId === metrics?.jobId && isRevision(graph.revision)
+        && Array.isArray(graph.nodes) && graph.nodes.length && Array.isArray(graph.edges)
+        && metrics.unavailableReason !== "UNVERIFIED_REVISION"
+        && (!isRevision(versions?.acceptedRevision) || versions.acceptedRevision === graph.revision);
+    if (!matches) {
+        resetMonitorGraph();
+        renderStudio();
+        showMessage("info", t("studio.monitor.graphUnavailable", "The job revision could not be verified. The graph is hidden until the next refresh."));
+        return;
+    }
+    if (graph.jobId !== state.monitorJobId || graph.revision !== state.monitorRevision) {
+        resetMonitorGraph();
+        state.monitorJobId = graph.jobId;
+        state.monitorRevision = graph.revision;
+        state.nodes = graph.nodes.map(node => ({
+            ...node,
+            type: toStudioNodeType(node.type),
+            ui: clampCanvasNodePosition(node, node.ui?.x ?? 120, node.ui?.y ?? 120)
+        }));
+        state.edges = graph.edges.map(normalizeEdge);
+    }
+    byId("studio-message")?.classList.add("hidden");
+    applyMonitorMetrics(metrics);
+}
+
 async function refreshMonitorMetrics() {
-    if (!state.currentPipelineId) {
+    const pipelineId = state.currentPipelineId;
+    if (!isMonitorMode() || !pipelineId) {
         return;
     }
 
@@ -272,47 +313,23 @@ async function refreshMonitorMetrics() {
         controller.abort();
     }, MONITOR_REFRESH_TIMEOUT_MS);
 
+    const current = () => requestId === state.monitorRefreshRequestId && pipelineId === state.currentPipelineId;
+    const read = async path => {
+        const response = await fetch(`/api/pipelines/${pipelineId}/${path}`, { signal: controller.signal });
+        return response.ok ? response.json() : null;
+    };
     try {
-        const response = await fetch(`/api/pipelines/${state.currentPipelineId}/metrics`, {
-            signal: controller.signal
-        });
-        if (!response.ok) {
-            throw new Error(t("studio.monitor.metrics.error", "Metrics fetch failed"));
-        }
-
-        const metrics = await response.json();
-        if (requestId !== state.monitorRefreshRequestId) {
-            return;
-        }
-        applyMonitorMetrics(metrics);
-    } catch (error) {
-        if (requestId !== state.monitorRefreshRequestId) {
-            return;
-        }
-
-        const failedMetricsByNodeId = new Map(state.monitorMetricsByNodeId);
-        state.nodes.forEach(node => {
-            const previous = failedMetricsByNodeId.get(node.id) || {};
-            failedMetricsByNodeId.set(node.id, {
-                ...previous,
-                inputRecords: parseMetricNumber(previous.inputRecords),
-                outputRecords: parseMetricNumber(previous.outputRecords),
-                inputRate: parseMetricNumber(previous.inputRate),
-                outputRate: parseMetricNumber(previous.outputRate),
-                collectionStatus: MONITOR_METRIC_STATUS.UNAVAILABLE,
-                unavailableReason: "METRICS_REQUEST_FAILED",
-                statusTone: "error",
-                statusText: t("studio.monitor.metrics.error", "Metrics fetch failed")
-            });
-        });
-
-        state.monitorMetricsByNodeId = failedMetricsByNodeId;
-        state.previousMonitorTotalsByNodeId = new Map();
-        state.monitorCollectionStatus = MONITOR_METRIC_STATUS.UNAVAILABLE;
-        state.monitorLastSampleAt = null;
-        updateMonitorLastRefresh(state.lastMonitorRefreshAt);
+        const [graph, metrics, versions] = await Promise.all([
+            read("monitor-graph"), read("metrics"), fetchPipelineVersions(pipelineId, controller.signal)
+        ]);
+        if (!current()) return;
+        applyMonitorSample(graph, metrics, versions);
+    } catch {
+        if (!current()) return;
+        state.versions = null;
+        resetMonitorGraph();
         renderStudio();
-        showMessage("error", t("studio.monitor.metrics.errorPreserved", "Metrics fetch failed. The current DAG view is preserved."));
+        showMessage("error", t("studio.monitor.metrics.error", "Metrics fetch failed"));
     } finally {
         window.clearTimeout(timeoutId);
         if (requestId === state.monitorRefreshRequestId) {
