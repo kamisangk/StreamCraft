@@ -45,11 +45,18 @@ class RuntimeTargetRestOnlyModelContractTest {
         assertThat(Arrays.stream(SubmitFlinkJobRequest.class.getRecordComponents())
                 .map(RecordComponent::getName))
                 .containsExactly("clusterBaseUrl", "pipelineDefinitionUrl", "testMode", "parallelism",
-                        "jobId", "deploymentNamespace");
+                        "jobId", "deploymentNamespace", "operatorIdentity", "restoreSavepoint");
 
         SubmitFlinkJobRequest request = new SubmitFlinkJobRequest("http://flink", "http://definition", false, 1);
         assertThat(request.jobId()).isNull();
         assertThat(request.deploymentNamespace()).isNull();
+        assertThat(request.operatorIdentity()).isNull();
+        assertThat(request.restoreSavepoint()).isNull();
+
+        SubmitFlinkJobRequest identified = new SubmitFlinkJobRequest(
+                "http://flink", "http://definition", false, 1, "job", "namespace");
+        assertThat(identified.operatorIdentity()).isNull();
+        assertThat(identified.restoreSavepoint()).isNull();
     }
 
     @Test
