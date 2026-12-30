@@ -229,6 +229,18 @@ JDBC URL 中的默认数据库，并填写 `username` 和 `password`。`batchSiz
 | `streamcraft.pipeline.runtime.service-base-url` | `http://localhost:8080` | Flink 作业回访 Service 的基础 URL |
 | `streamcraft.pipeline.runtime.parallelism` | `1` | 默认流水线并行度 |
 
+### 只读 AI 工作台
+
+工作台和模型默认均关闭。在 Service 环境中设置 `STREAMCRAFT_AI_ENABLED=true` 并重启 Service。以管理员身份登录后，打开 **AI 工作台**（`/ai`）。
+
+- 选择「整个平台」可按已存储的状态统计流水线数量。要查询实时状态，选择「工作流 ID」或「工作流全名」，输入对应值后点击「查询状态」。重名时请使用 ID。
+- 对照存储状态和带观测时间的 Flink 原始状态，查看任务数和运行时长。缺少 JobID 或查询失败时，实时状态显示为 `UNKNOWN`。指标缺失时会标注为「缺失」，实测值为零时显示 0。
+- 点击「打开 Studio」，再从 Studio 点击「AI 工作台」即可重新查询同一条流水线。选择结果在同一登录会话中最多保留 30 分钟。
+
+如需 AI 解读，还需设置 `STREAMCRAFT_AI_MODEL_ENABLED=true`、`STREAMCRAFT_AI_MODEL_BASE_URL`（兼容 OpenAI 的 HTTPS 基础地址，如 `https://model.example.org/v1`）和 `STREAMCRAFT_AI_MODEL_NAME`。通过服务端密钥管理机制注入 `STREAMCRAFT_AI_MODEL_API_KEY`。`STREAMCRAFT_AI_MODEL_TIMEOUT_MS` 默认为 `3000`，可设为 `100` 至 `10000` 毫秒。
+
+只有查到明确的 Flink 实时状态时，状态查询才会请求解读。提示词中仅包含状态、可用指标数和指标总数，不含用户问题和流水线定义。模型只能选择预设的本地化提示。Service 最多同时处理两个模型请求，不排队，SDK 不重试。每次请求的输出上限为 16 个 token，响应大小限制为 16 KiB。模型不可用时，工作台仍会显示观测结果。
+
 ### 切换 MySQL
 
 ```bash
@@ -260,6 +272,7 @@ streamcraft-<version>-bin/
 |---|---|
 | `/login` | 登录 |
 | `/main` | 概览 |
+| `/ai` | 只读 AI 工作台（启用后仅管理员可访问） |
 | `/pipelines` | 流水线列表 |
 | `/pipelines/{id}/monitor` | 流水线监控详情 |
 | `/studio` | 新建流水线 |
@@ -282,6 +295,9 @@ streamcraft-<version>-bin/
 | `GET` | `/api/pipelines/{id}/metrics` | 查询 Flink 指标 |
 | `GET` | `/api/pipelines/monitor` | 全局任务监控数据 |
 | `GET` | `/api/overview` | 概览统计 |
+| `POST` | `/api/ai/status-queries` | 查询平台或流水线状态（仅管理员，需 CSRF 令牌） |
+| `GET` | `/api/ai/sessions/{id}` | 恢复当前管理员的查询范围 |
+| `GET` | `/api/ai/health` | 查看模型配置状态或上次调用结果，不访问模型服务（仅管理员） |
 | `GET` | `/api/runtime-target` | 查询 Flink 目标 |
 | `POST` | `/api/runtime-target/standalone/test` | 测试 Flink 连接，仅校验当前输入 |
 | `PUT` | `/api/runtime-target/standalone` | 保存 Flink 目标 |

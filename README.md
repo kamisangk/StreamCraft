@@ -236,6 +236,18 @@ Common properties (`conf/application.properties`):
 | `streamcraft.pipeline.runtime.service-base-url` | `http://localhost:8080` | Base URL used by Flink jobs to call the service |
 | `streamcraft.pipeline.runtime.parallelism` | `1` | Default pipeline parallelism |
 
+### Read-only AI console
+
+The console and model are both off by default. Set `STREAMCRAFT_AI_ENABLED=true` in the Service environment and restart Service. Sign in as an administrator and open **AI console** (`/ai`).
+
+- **Platform** shows stored pipeline counts by status. For a live check, select **Pipeline ID** or **Exact pipeline name**, enter the value and click **Check status**. Use the ID if several pipelines share a name.
+- Compare the stored state with the timestamped Flink state, task counts and duration. A missing JobID or failed lookup leaves the live state `UNKNOWN`. The console distinguishes missing metrics from measured zeros.
+- Choose **Open Studio**, then **AI console** in Studio to check the same pipeline again. The selection lasts up to 30 minutes in the same login session.
+
+For optional explanations, also set `STREAMCRAFT_AI_MODEL_ENABLED=true`, `STREAMCRAFT_AI_MODEL_BASE_URL` (OpenAI-compatible HTTPS base URL, e.g. `https://model.example.org/v1`) and `STREAMCRAFT_AI_MODEL_NAME`. Supply `STREAMCRAFT_AI_MODEL_API_KEY` as a server-side secret. `STREAMCRAFT_AI_MODEL_TIMEOUT_MS` defaults to `3000` and accepts `100`–`10000` ms.
+
+Only status queries with a known live state can request an explanation. The model sees the state and how many metrics are available out of the total. Service excludes questions and pipeline definitions from the prompt. The model selects a predefined note in the UI language. Service allows two concurrent requests, no queue or SDK retries, a 16-token output budget and a 16 KiB response limit. If the model is unavailable, the console still shows the observations.
+
 ### Switching to MySQL
 
 ```bash
@@ -267,6 +279,7 @@ streamcraft-<version>-bin/
 |---|---|
 | `/login` | Login |
 | `/main` | Overview |
+| `/ai` | Read-only AI console (administrators, when enabled) |
 | `/pipelines` | Pipeline list |
 | `/pipelines/{id}/monitor` | Pipeline monitor detail |
 | `/studio` | Create pipeline |
@@ -289,6 +302,9 @@ streamcraft-<version>-bin/
 | `GET` | `/api/pipelines/{id}/metrics` | Read Flink metrics |
 | `GET` | `/api/pipelines/monitor` | Read global task monitor data |
 | `GET` | `/api/overview` | Read overview statistics |
+| `POST` | `/api/ai/status-queries` | Query platform or pipeline status (admin, CSRF required) |
+| `GET` | `/api/ai/sessions/{id}` | Restore the current administrator’s selection |
+| `GET` | `/api/ai/health` | Read model configuration status or the last result without contacting the provider (admin) |
 | `GET` | `/api/runtime-target` | Read the Flink target |
 | `POST` | `/api/runtime-target/standalone/test` | Test the Flink connection without saving |
 | `PUT` | `/api/runtime-target/standalone` | Save the Flink target |
