@@ -9,7 +9,9 @@
         <div class="ai-console">
             <div class="ai-row">
                 <h1 th:text="#{ai.title}"></h1>
-                <span th:unless="${draftsEnabled}" class="ai-tag" th:text="#{ai.readOnly}"></span>
+                <span th:unless="${draftsEnabled or deploymentsEnabled}" class="ai-tag" th:text="#{ai.readOnly}"></span>
+                <button id="deployment-open" type="button" aria-haspopup="dialog" aria-controls="deployment-panel"
+                        class="sc-btn-secondary" th:text="#{deployment.title}"></button>
                 <a class="ai-link" th:href="@{/pipelines}" th:text="#{nav.pipelines}"></a>
             </div>
             <th:block th:if="${draftsEnabled}">
@@ -83,5 +85,6 @@
     @media (max-width: 960px) { .ai-layout { grid-template-columns: 100%; } .ai-panel { padding: 16px; } }
 </style>
 <script th:src="@{/js/ai.js}"></script>
+<dialog th:replace="~{fragments/deployments :: panel(false)}"></dialog>
 </body>
 </html>

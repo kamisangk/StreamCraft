@@ -102,6 +102,7 @@ function markDirty(fromDraft = false) {
     state.editSequence++;
     if (fromDraft !== true) window.StreamCraftDraft?.invalidate();
     state.hasUnsavedChanges = true;
+    window.StreamCraftDeployments?.sync();
 }
 
 function clearDirty() {
@@ -251,6 +252,7 @@ function studioBusy() {
 }
 
 function renderHeader() {
+    window.StreamCraftDeployments?.sync();
     renderVersions();
     const title = byId("studio-title");
     const status = byId("studio-status");

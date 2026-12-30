@@ -924,6 +924,8 @@
             <button th:if="${assistantAllowed and draftsEnabled}" type="button" id="draft-open"
                     class="sc-btn-secondary px-3 py-2 text-xs" aria-controls="draft-panel" aria-expanded="false"
                     th:text="#{ai.draft.title}"></button>
+            <button th:if="${assistantAllowed}" type="button" id="deployment-open" class="sc-btn-secondary px-3 py-2 text-xs"
+                    aria-haspopup="dialog" aria-controls="deployment-panel" th:text="#{deployment.title}"></button>
             <a th:if="${assistantAllowed}" id="ai-return" th:href="@{/ai}" class="sc-btn-secondary px-3 py-2 text-xs"
                target="_blank" rel="noopener" th:text="#{ai.title}"></a>
             <button id="theme-toggle" type="button" class="sc-btn-icon" th:aria-label="#{topbar.themeToggle}" aria-label="Toggle theme">
@@ -3515,6 +3517,9 @@
 <script th:if="${assistantAllowed}" th:src="@{/js/ai.js}"></script>
 <th:block th:if="${assistantAllowed and draftsEnabled}">
     <section th:replace="~{fragments/ai-draft :: panel(true)}"></section>
+</th:block>
+<th:block th:if="${assistantAllowed}">
+    <dialog th:replace="~{fragments/deployments :: panel(true)}"></dialog>
 </th:block>
 </body>
 </html>

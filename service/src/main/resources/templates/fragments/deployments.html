@@ -1,0 +1,68 @@
+<dialog xmlns:th="http://www.thymeleaf.org" th:fragment="panel(editor)" id="deployment-panel"
+        aria-labelledby="deployment-title" th:attr="data-header=${_csrf.headerName},data-token=${_csrf.token}">
+    <div class="deployment-row">
+        <h2 id="deployment-title" th:text="#{deployment.title}"></h2>
+        <button class="sc-btn-icon" id="deployment-close" type="button" th:aria-label="#{deployment.close}">&#215;</button>
+    </div>
+    <p th:if="${deploymentsEnabled}" th:text="#{deployment.hint}"></p>
+    <form id="deployment-form" autocomplete="off" class="deployment-row">
+        <label><span th:text="#{ai.pipelineId}"></span>
+            <input id="deployment-id" class="sc-input" inputmode="numeric" pattern="[0-9]+" required th:readonly="${editor}">
+        </label>
+        <label th:if="${deploymentsEnabled}"><span th:text="#{studio.runtime.parallelism}"></span>
+            <input id="deployment-parallelism" class="sc-input" type="number" required min="1" max="128" value="1">
+        </label>
+        <button id="deployment-history" type="submit" class="sc-btn-secondary" formnovalidate th:text="#{deployment.history}"></button>
+        <button th:if="${deploymentsEnabled}" id="deployment-prepare" type="button" class="sc-btn-primary" th:text="#{deployment.prepare}"></button>
+    </form>
+    <p id="deployment-status" role="status"></p>
+    <section th:if="${deploymentsEnabled}" id="deployment-review" hidden>
+        <h3 th:text="#{deployment.plan}"></h3>
+        <dl id="deployment-summary"></dl>
+        <p class="deployment-notice" th:text="#{deployment.risk}"></p>
+        <div class="deployment-row">
+            <p id="deployment-expiry"></p>
+            <button class="sc-btn-primary" type="button" id="deployment-confirm" th:text="#{deployment.confirm}"></button>
+        </div>
+    </section>
+    <section id="deployment-attempts" hidden>
+        <h3 th:text="#{deployment.history}"></h3>
+        <p role="status" id="deployment-progress"></p>
+        <div id="deployment-list"></div>
+    </section>
+    <style>
+        #deployment-panel { margin:auto; width:min(680px,100vw - 24px); max-height:90dvh; padding:22px; overflow:auto;
+            overscroll-behavior:contain; background:var(--sc-card-strong); color:var(--sc-text); font-size:14px;
+            border:1px solid var(--sc-border); border-radius:14px; box-shadow:var(--sc-shadow-soft); overflow-wrap:anywhere; }
+        #deployment-panel::backdrop { background:rgb(15 23 42 / 42%); }
+        #deployment-panel [hidden] { display:none; }
+        .deployment-row { display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; }
+        #deployment-panel :is(h2,h3,label,summary) { font-weight:600; }
+        #deployment-title { font-size:18px; }
+        #deployment-close { font-size:22px; }
+        #deployment-panel p { color:var(--sc-text-body); font-size:13px; margin:8px 0; }
+        #deployment-panel p:empty { display:none; }
+        #deployment-form { margin-top:16px; align-items:flex-end; justify-content:flex-start; }
+        #deployment-form label { flex:1 1 110px; min-width:0; }
+        #deployment-form input { margin-top:6px; }
+        #deployment-panel button:disabled { opacity:.55; cursor:not-allowed; }
+        #deployment-panel section { margin-top:16px; padding-top:16px; border-top:1px solid var(--sc-border); }
+        #deployment-panel dl { display:grid; grid-template-columns:minmax(80px,26%) 1fr; gap:8px 12px; padding:14px;
+            background:var(--sc-surface); border-radius:10px; margin:12px 0; font-size:13px; }
+        #deployment-panel dt, #deployment-panel time { color:var(--sc-text-body); }
+        #deployment-panel dd { margin:0; white-space:pre-line; }
+        #deployment-panel .deployment-notice { padding-left:10px; border-left:3px solid var(--sc-warning); }
+        #deployment-panel details { margin-top:12px; border:1px solid var(--sc-border); border-radius:10px; padding:12px; }
+        #deployment-panel summary { cursor:pointer; color:var(--sc-accent); }
+        #deployment-panel ol { margin:14px 0 0 6px; padding-left:14px; border-left:1px solid var(--sc-border); list-style:none; }
+        #deployment-panel li { position:relative; margin-top:10px; font-size:13px; }
+        #deployment-panel li::before { content:''; position:absolute; left:-18px; top:6px; border:4px solid var(--sc-accent); border-radius:50%; }
+        #deployment-panel time { display:block; font-size:12px; font-variant-numeric:tabular-nums; }
+        @media (max-width:540px) {
+            #deployment-panel { padding:14px; }
+            #deployment-form { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+            #deployment-form button { padding:8px; }
+        }
+    </style>
+    <script defer th:src="@{/js/deployments.js}" src="/js/deployments.js"></script>
+</dialog>
