@@ -7,7 +7,7 @@ import java.util.List;
 import java.util.NoSuchElementException;
 import java.util.Optional;
 import java.util.UUID;
-import org.springframework.dao.DuplicateKeyException;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
@@ -40,16 +40,21 @@ class InspectionStore {
                     values (?, ?, ?, 1, true, ?)
                     """, id, owner, encode(plan), first.toEpochMilli());
             return new InspectionSchedule(id, plan, 1, true, first);
-        } catch (DuplicateKeyException replay) {
-            InspectionSchedule previous = owned(owner, id);
+        } catch (DataAccessException replay) {
+            // SQLite maps a duplicate key to UncategorizedSQLException. Verify the winner on every dialect.
+            InspectionSchedule previous = find(owner, id).orElseThrow(() -> replay);
             if (!previous.plan().equals(plan)) throw new IllegalStateException("Preview already used");
             return previous;
         }
     }
 
     InspectionSchedule owned(String owner, String id) {
+        return find(owner, id).orElseThrow();
+    }
+
+    private Optional<InspectionSchedule> find(String owner, String id) {
         return jdbc.query("select * from inspection_schedules where username = ? and schedule_id = ?", schedules, owner, id)
-                .stream().filter(row -> row.owner().equals(owner)).map(Owned::schedule).findFirst().orElseThrow();
+                .stream().filter(row -> row.owner().equals(owner)).map(Owned::schedule).findFirst();
     }
 
     List<InspectionSchedule> list(String owner) {

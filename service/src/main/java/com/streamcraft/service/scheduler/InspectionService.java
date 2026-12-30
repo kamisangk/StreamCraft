@@ -10,7 +10,7 @@ import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.dao.DuplicateKeyException;
+import org.springframework.dao.DataAccessException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 
@@ -88,8 +88,8 @@ public class InspectionService {
         Optional<InspectionRun> claim;
         try {
             claim = store.claimManual(owner, schedule, requestId, Instant.now());
-        } catch (DuplicateKeyException concurrentReplay) {
-            claim = Optional.empty();
+        } catch (DataAccessException concurrentReplay) {
+            return matching(store.manual(id, requestId).orElseThrow(() -> concurrentReplay), revision);
         }
         if (claim.isEmpty()) {
             return matching(store.manual(id, requestId).orElseThrow(() -> new IllegalStateException("Inspection busy")),
