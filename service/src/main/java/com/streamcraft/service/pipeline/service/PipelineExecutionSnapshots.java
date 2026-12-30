@@ -3,6 +3,7 @@ package com.streamcraft.service.pipeline.service;
 import com.streamcraft.service.config.UiMessageService;
 import com.streamcraft.service.pipeline.client.FlinkMetricsClient;
 import com.streamcraft.service.pipeline.model.Pipeline;
+import com.streamcraft.service.pipeline.model.PipelineRunClaim;
 import com.streamcraft.service.pipeline.model.PipelineRunStatus;
 import com.streamcraft.service.runtime.model.FlinkRuntimeTarget;
 import com.streamcraft.service.runtime.service.FlinkRuntimeTargetService;
@@ -21,6 +22,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /** The Core read window is short. The job fence and the provenance of metrics outlive it. */
@@ -71,7 +73,7 @@ public class PipelineExecutionSnapshots {
     }
 
     /** Caller has already locked and pinned this head and checked the last deployment under that lock. */
-    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    @Transactional(propagation = Propagation.MANDATORY)
     public String reserveManaged(Pipeline pipeline, String jobId, FlinkRuntimeTarget target) {
         if (!enabled) throw unavailable();
         Long id = pipeline.getId();
@@ -181,10 +183,21 @@ public class PipelineExecutionSnapshots {
     }
 
     boolean managedJob(Long id, String jobId) {
-        return !jdbc.queryForList("""
-                select d.deployment_id from deployments d join pipeline_executions e on e.deployment_id = d.deployment_id
+        return managedOwner(id, jobId).isPresent();
+    }
+
+    public void assertClaimOwner(PipelineRunClaim claim) {
+        managedOwner(claim.getPipelineId(), claim.getJobId()).ifPresent(owner -> {
+            if (!owner.equals(claim.getOwnerToken())) throw unavailable();
+        });
+    }
+
+    private Optional<String> managedOwner(Long id, String jobId) {
+        if (jobId == null) return Optional.empty();
+        return jdbc.queryForList("""
+                select d.owner_token from deployments d join pipeline_executions e on e.deployment_id = d.deployment_id
                 where e.pipeline_id = ? and e.job_id = ?
-                """, String.class, id, jobId).isEmpty();
+                """, String.class, id, jobId).stream().findFirst();
     }
 
     /** For async cancellation or natural completion. A missing job is not evidence of termination. */
@@ -197,7 +210,10 @@ public class PipelineExecutionSnapshots {
         var observation = metrics.observeJob(target, current.jobId());
         if (!terminal(observation)) return;
         claims.find(pipelineId).filter(claim -> claim.isActive() && current.jobId().equals(claim.getJobId()))
-                .ifPresent(claim -> claims.releaseAfterTerminal(claim, "FLINK_JOB_TERMINAL"));
+                .ifPresent(claim -> {
+                    assertClaimOwner(claim);
+                    claims.releaseAfterTerminal(claim, "FLINK_JOB_TERMINAL");
+                });
         retire(pipelineId, current.jobId());
     }
 

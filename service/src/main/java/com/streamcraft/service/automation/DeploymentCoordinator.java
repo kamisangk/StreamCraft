@@ -122,6 +122,7 @@ public class DeploymentCoordinator {
         String id = snapshots.reserveManaged(pipeline, job, target);
         claims.find(plan.pipelineId()).filter(PipelineRunClaim::isActive).ifPresent(claim -> {
             if (!claim.getJobId().equals(plan.priorJobId())) throw new IllegalArgumentException();
+            snapshots.assertClaimOwner(claim);
             claims.releaseAfterTerminal(claim, "FLINK_JOB_TERMINAL");
         });
         if (plan.namespace() != null) claims.claim(plan.pipelineId(), job, token);

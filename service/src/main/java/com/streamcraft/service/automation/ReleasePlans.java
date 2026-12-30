@@ -72,6 +72,12 @@ class ReleasePlans {
     }
 
     private String priorState(Pipeline pipeline, FlinkRuntimeTarget target) {
+        // Before acknowledgement the stored job may still be the previous, terminal execution.
+        try {
+            snapshots.assertNoPendingDeployment(pipeline.getId());
+        } catch (IllegalArgumentException pending) {
+            throw new Rejected(409, "JOB_UNCONFIRMED");
+        }
         if (pipeline.getLastJobId() == null && pipeline.getLastRunStatus() == null && pipeline.getLastSubmittedAt() == null) {
             if (snapshots.requiresDeploymentId(pipeline.getId())) throw new Rejected(409, "JOB_UNCONFIRMED");
             return "NONE";

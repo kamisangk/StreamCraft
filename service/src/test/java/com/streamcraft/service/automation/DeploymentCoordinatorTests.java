@@ -227,6 +227,8 @@ class DeploymentCoordinatorTests {
         when(metrics.observeJob(any(), eq(first.jobId()))).thenReturn(MISSING, observed("FAILED"), observed("RUNNING"));
         assertThatThrownBy(() -> coordinator.confirm(next, uuid())).isInstanceOf(IllegalArgumentException.class);
         var second = coordinator.confirm(next, uuid());
+        assertThatThrownBy(this::review).isInstanceOfSatisfying(ReleasePlans.Rejected.class,
+                rejection -> assertThat(rejection.code).isEqualTo("JOB_UNCONFIRMED"));
         worker.process(row(second));
         assertThat(view(second).reason()).isEqualTo("PREFLIGHT_FAILED");
         verify(gateway).submit(any());
@@ -263,16 +265,7 @@ class DeploymentCoordinatorTests {
 
     @Test
     void kafkaLostReplyAndStaleWorkersCannotReleaseOrOverwriteCurrentClaim() {
-        String kafka = GRAPH.replace("HTTP_SINK", "KAFKA_SINK")
-                .replace("\"url\":\"http://localhost/out\",\"method\":\"POST\"", """
-                        "bootstrapServers":"broker.invalid:9092","topic":"test","format":"JSON",
-                        "authType":"NONE","deliveryGuarantee":"EXACTLY_ONCE"
-                        """);
-        crud.save(new SavePipelineRequest(id, pipeline.getName(), null, kafka, 1L));
-        var plan = new ReleasePlan(uuid(), uuid(), OWNER, id, 2L, PipelineExecutionSnapshots.targetFingerprint(target),
-                null, "NONE", null, 1, "test-namespace", System.currentTimeMillis() + 60000,
-                new ReleasePlan.Review("loopback", "http", "EXACTLY_ONCE", "test"));
-        var accepted = coordinator.confirm(plan, key);
+        var accepted = kafkaDeployment();
         var before = row(accepted);
         var initial = claims.find(id).orElseThrow();
         assertThat(initial.getOwnerToken()).isEqualTo(before.token());
@@ -295,6 +288,92 @@ class DeploymentCoordinatorTests {
         assertThat(claims.find(id).orElseThrow().getOwnerToken()).isEqualTo("other-owner");
         assertThat(claims.find(id).orElseThrow().isActive()).isTrue();
         verify(gateway).submit(any());
+    }
+
+    @Test
+    void changedKafkaOwnerFailsBeforeSubmissionAndLeavesTheSuccessorUntouched() {
+        var accepted = kafkaDeployment();
+        changeClaimOwner();
+        worker.process(row(accepted));
+        assertThat(view(accepted).phase()).isEqualTo("FAILED");
+        assertThat(ledger.due()).doesNotContain(row(accepted));
+        assertThat(snapshots.requiresDeploymentId(id)).isFalse();
+        assertThat(claims.find(id).orElseThrow().getOwnerToken()).isEqualTo("successor");
+        assertThat(claims.find(id).orElseThrow().isActive()).isTrue();
+        verify(gateway, never()).submit(any());
+    }
+
+    @Test
+    void changedKafkaOwnerWhileSendingKeepsTheFenceAndDisallowsReleaseByStaleWorker() {
+        var accepted = kafkaDeployment();
+        doAnswer(call -> {
+            changeClaimOwner();
+            return new SubmitFlinkJobResponse(accepted.jobId(), "acknowledged");
+        }).when(gateway).submit(any());
+        worker.process(row(accepted));
+        assertThat(view(accepted).phase()).isEqualTo("NEEDS_REVIEW");
+        assertThat(snapshots.requiresDeploymentId(id)).isTrue();
+        when(metrics.observeJob(any(), eq(accepted.jobId()))).thenReturn(observed("FAILED"));
+        coordinator.recheck(OWNER, accepted.deploymentId());
+        worker.process(row(accepted));
+        assertThat(view(accepted).phase()).isEqualTo("NEEDS_REVIEW");
+        assertThat(claims.find(id).orElseThrow().getOwnerToken()).isEqualTo("successor");
+        assertThat(claims.find(id).orElseThrow().isActive()).isTrue();
+        verify(gateway).submit(any());
+    }
+
+    @Test
+    void staleAuthorizationCannotCommitAfterACompetingManualSubmission() {
+        var plan = review();
+        doAnswer(call -> {
+            assertThatThrownBy(() -> coordinator.confirm(plan, key)).isInstanceOf(IllegalArgumentException.class);
+            SubmitFlinkJobRequest request = call.getArgument(0);
+            return new SubmitFlinkJobResponse(request.jobId(), "accepted");
+        }).when(gateway).submit(any());
+        manual.run(id, null);
+        assertThatThrownBy(() -> coordinator.confirm(plan, key)).isInstanceOf(IllegalArgumentException.class);
+        assertThat(coordinator.history(OWNER, id)).isEmpty();
+        verify(gateway).submit(any());
+    }
+
+    @Test
+    void credentialRotationAfterSubmitBlocksVerificationAndRetiredJobNeedsFreshTerminalProof() {
+        var accepted = coordinator.confirm(review(), key);
+        worker.process(row(accepted));
+        String original = target.getConnectionRevision();
+        target.setConnectionRevision(uuid());
+        targets.saveAndFlush(target);
+        worker.process(row(accepted));
+        assertThat(view(accepted).reason()).isEqualTo("TARGET_CHANGED");
+        verify(metrics, never()).observeJob(any(), anyString());
+        target.setConnectionRevision(original);
+        targets.saveAndFlush(target);
+        var stopped = new JobObservation("OK", "CANCELED", PipelineRunStatus.STOPPED, null, null, null);
+        when(metrics.observeJob(any(), eq(accepted.jobId()))).thenReturn(observed("RUNNING"), stopped, MISSING, stopped);
+        worker.process(row(accepted));
+        assertThat(view(accepted).phase()).isEqualTo("RUNNING");
+        assertThat(manual.stop(id).getLastRunStatus()).isEqualTo(PipelineRunStatus.STOPPED);
+        assertThat(snapshots.requiresDeploymentId(id)).isFalse();
+        assertThatThrownBy(() -> manual.run(id, null)).isInstanceOf(IllegalArgumentException.class);
+        assertThat(manual.run(id, null).getLastJobId()).isNotEqualTo(accepted.jobId());
+        verify(gateway, times(2)).submit(any());
+    }
+
+    private void changeClaimOwner() {
+        jdbc.update("update pipeline_run_claims set owner_token = 'successor', version = version + 1 where pipeline_id = ?", id);
+    }
+
+    private Deployment kafkaDeployment() {
+        String kafka = GRAPH.replace("HTTP_SINK", "KAFKA_SINK")
+                .replace("\"url\":\"http://localhost/out\",\"method\":\"POST\"", """
+                        "bootstrapServers":"broker.invalid:9092","topic":"test","format":"JSON",
+                        "authType":"NONE","deliveryGuarantee":"EXACTLY_ONCE"
+                        """);
+        crud.save(new SavePipelineRequest(id, pipeline.getName(), null, kafka, 1L));
+        var plan = new ReleasePlan(uuid(), uuid(), OWNER, id, 2L, PipelineExecutionSnapshots.targetFingerprint(target),
+                null, "NONE", null, 1, "test-namespace", System.currentTimeMillis() + 60000,
+                new ReleasePlan.Review("loopback", "http", "EXACTLY_ONCE", "test"));
+        return coordinator.confirm(plan, key);
     }
 
     private DeploymentWorker worker() {

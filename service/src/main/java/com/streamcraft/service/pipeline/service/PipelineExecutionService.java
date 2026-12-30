@@ -183,6 +183,7 @@ public class PipelineExecutionService {
             return false;
         }
         snapshots.assertNoPendingDeployment(claim.getPipelineId());
+        snapshots.assertClaimOwner(claim);
         checkTarget(claim.getPipelineId(), claim.getJobId(), runtimeTarget);
         Pipeline probe = new Pipeline();
         probe.setId(claim.getPipelineId());
@@ -317,6 +318,7 @@ public class PipelineExecutionService {
         if (claim == null) {
             return;
         }
+        snapshots.assertClaimOwner(claim);
         try {
             claimService.releaseAfterTerminal(claim, "FLINK_JOB_TERMINAL");
         } catch (PipelineRunClaimService.ClaimConflictException ignored) {

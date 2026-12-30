@@ -6,6 +6,7 @@ import com.streamcraft.service.pipeline.client.FlinkMetricsClient;
 import com.streamcraft.service.pipeline.client.FlinkMetricsClient.JobObservation;
 import com.streamcraft.service.pipeline.client.SubmitFlinkJobResponse;
 import com.streamcraft.service.pipeline.model.PipelineRunClaim;
+import com.streamcraft.service.pipeline.model.PipelineRunClaimStatus;
 import com.streamcraft.service.pipeline.model.PipelineRunStatus;
 import com.streamcraft.service.pipeline.persistence.PipelineRepository;
 import com.streamcraft.service.pipeline.service.PipelineExecutionService;
@@ -82,11 +83,25 @@ class DeploymentWorker {
     }
 
     void process(Attempt row) {
-        switch (row.phase()) {
-            case PREFLIGHT -> submit(row);
-            case SUBMITTING -> uncertain(row, "INTERRUPTED");
-            case VERIFYING, RECONCILING -> observe(row);
-            default -> { }
+        try {
+            switch (row.phase()) {
+                case PREFLIGHT -> submit(row);
+                case SUBMITTING -> uncertain(row, "INTERRUPTED");
+                case VERIFYING, RECONCILING -> observe(row);
+                default -> { }
+            }
+        } catch (ClaimLost lost) {
+            // Roll back the attempted transition first. Never mutate a successor's claim or send another job.
+            Attempt current = lost.attempt;
+            transactions.executeWithoutResult(status -> {
+                if (current.phase() == Phase.PREFLIGHT) {
+                    if (ledger.move(current, Phase.FAILED, "PREFLIGHT_FAILED", "UNKNOWN", 0, null)) {
+                        snapshots.retire(current.plan().pipelineId(), current.jobId());
+                    }
+                } else {
+                    ledger.move(current, Phase.NEEDS_REVIEW, "UNCONFIRMED", "UNKNOWN", current.polls(), null);
+                }
+            });
         }
     }
 
@@ -184,16 +199,15 @@ class DeploymentWorker {
             if (!matches(row.plan(), targets.findTarget().orElse(null))) throw new IllegalArgumentException();
             PipelineRunStatus result = running ? PipelineRunStatus.RUNNING
                     : "FAILED".equals(state) ? PipelineRunStatus.FAILED : PipelineRunStatus.STOPPED;
-            publish(row, result);
+            var claim = publish(row, result);
             if (!running) {
-                var claim = ownedClaim(row);
                 if (claim != null) claims.releaseAfterTerminal(claim, "FLINK_JOB_TERMINAL");
                 snapshots.retire(row.plan().pipelineId(), row.jobId());
             }
         });
     }
 
-    private void publish(Attempt row, PipelineRunStatus result) {
+    private PipelineRunClaim publish(Attempt row, PipelineRunStatus result) {
         var claim = ownedClaim(row);
         if (row.submitted()) {
             snapshots.observed(row.plan().pipelineId(), row.jobId(), result);
@@ -201,6 +215,7 @@ class DeploymentWorker {
             snapshots.publish(row.plan().pipelineId(), row.plan().priorJobId(), row.jobId(), result, null);
             if (claim != null) claims.markSubmitted(claim);
         }
+        return claim;
     }
 
     private void pending(Attempt row, Phase phase, String reason, String state) {
@@ -213,9 +228,18 @@ class DeploymentWorker {
 
     private PipelineRunClaim ownedClaim(Attempt row) {
         if (row.plan().namespace() == null) return null;
-        return claims.find(row.plan().pipelineId()).filter(PipelineRunClaim::isActive)
+        PipelineRunClaimStatus expected = row.submitted() ? PipelineRunClaimStatus.RUNNING : PipelineRunClaimStatus.SUBMITTING;
+        return claims.find(row.plan().pipelineId()).filter(claim -> claim.getStatus() == expected)
                 .filter(claim -> row.token().equals(claim.getOwnerToken()) && row.jobId().equals(claim.getJobId()))
-                .orElseThrow();
+                .orElseThrow(() -> new ClaimLost(row));
+    }
+
+    private static class ClaimLost extends RuntimeException {
+        final Attempt attempt;
+
+        ClaimLost(Attempt attempt) {
+            this.attempt = attempt;
+        }
     }
 
     private boolean matches(ReleasePlan plan, FlinkRuntimeTarget target) {
