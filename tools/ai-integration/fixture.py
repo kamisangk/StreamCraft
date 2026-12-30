@@ -16,6 +16,8 @@ def completion(prompt):
         return 'METRIC_GAP' if int(available) < int(total) else 'SNAPSHOT'
     # Service projects the vocabulary and validates the returned action and exact decimal.
     terms = prompt.partition('Terms: ')[2].split()
+    if terms == ['increase', 'the', 'limit', 'to', '999999999']:
+        return '{'  # Reserved negative case for the integration probe.
     numbers = [term for term in terms if re.fullmatch(r'[0-9]+(?:[.][0-9]+)?', term)]
     if len(numbers) != 1:
         return '{}'
