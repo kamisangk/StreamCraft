@@ -4,6 +4,8 @@
 
 ## 复现基线和探针
 
+当前 Service 已引入 `langchain4j-open-ai:1.25.1`，探针复用该版本，版本冲突时退出。当前的两棵依赖树应相同。要复现 P0 引入依赖前后的差异，请使用尚未引入 LangChain4j 的历史源码，脚本只在临时副本中追加依赖。
+
 从仓库根目录运行 Bash，准备 Git、Python 3、GNU tar、coreutils、JDK 17 和 Maven 3.9.11。将 `JAVA_HOME` 指向完整 JDK，将 Maven 加入 PATH。下面只克隆 Git 历史和标签，再从当前工作区复制构建输入，包括未提交和未跟踪的源码。保留 `.mvn` 让 Git 版本扩展生效。
 
 ~~~bash

@@ -15,8 +15,15 @@ unset P0_API_KEY P0_MODEL P0_BASE_URL
 mvn -B -ntp "$@" -f service/pom.xml dependency:tree -DoutputFile="$PWD/baseline.tree"
 python3 - <<'PY'
 from pathlib import Path
+import xml.etree.ElementTree as ET
 pom = Path('service/pom.xml').read_text()
 marker = '</dependencies>'
+deps = ET.fromstring(pom).findall('{*}dependencies/{*}dependency')
+existing = [(d.findtext('{*}artifactId'), d.findtext('{*}version')) for d in deps
+            if d.findtext('{*}groupId') == 'dev.langchain4j']
+if existing == [('langchain4j-open-ai', '1.25.1')]:
+    print('Reusing Service dependency, both trees describe the current build')
+    raise SystemExit(0)
 if pom.count(marker) != 1 or 'dev.langchain4j' in pom:
     raise SystemExit('Review Service dependencies before running this probe')
 Path('service/pom.xml').write_text(pom.replace(marker, '''    <dependency>
