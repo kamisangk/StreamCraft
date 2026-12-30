@@ -1,5 +1,7 @@
 package com.streamcraft.service.ai.model;
 
+import com.streamcraft.service.ai.draft.DraftIntent;
+import com.streamcraft.service.ai.draft.PipelinePlan;
 import java.util.Locale;
 
 public interface ModelGateway {
@@ -9,6 +11,10 @@ public interface ModelGateway {
     record Result(String code, String explanation) {}
 
     Result explain(Facts facts, Locale locale);
+
+    record Proposal(String code, PipelinePlan plan) {}
+
+    Proposal plan(DraftIntent intent, Locale locale);
 
     /** Local configuration or last model outcome. Never probes the endpoint. */
     String health();

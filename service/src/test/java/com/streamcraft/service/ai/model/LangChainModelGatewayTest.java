@@ -1,5 +1,11 @@
 package com.streamcraft.service.ai.model;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.streamcraft.service.ai.draft.DraftCompiler;
+import com.streamcraft.service.pipeline.service.PipelineDefinitionNormalizer;
+import com.streamcraft.service.pipeline.service.PipelineDefinitionService;
+import com.streamcraft.service.pipeline.service.PipelineDefinitionValidator;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -21,6 +27,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 
 @ExtendWith(OutputCaptureExtension.class)
 class LangChainModelGatewayTest {
@@ -136,6 +143,44 @@ class LangChainModelGatewayTest {
         gateway = new LangChainModelGateway(env.withProperty("streamcraft.ai.model.timeout-ms", "750"));
         assertThat(gateway.explain(FACTS, Locale.ENGLISH)).isEqualTo(new ModelGateway.Result("TIMEOUT", null));
         assertThat(requests).hasSize(1);
+    }
+
+    @Test
+    void draftsUseOnlyProjectedTermsAndRequireAnExactTypedResponse(CapturedOutput output) throws Exception {
+        gateway = new LangChainModelGateway(env);
+        var json = new ObjectMapper();
+        var compiler = new DraftCompiler(new PipelineDefinitionService(null, json,
+                new PipelineDefinitionValidator(json), new PipelineDefinitionNormalizer(json)), gateway);
+        String create = "订单流来自 Kafka JSON，金额至少 100 的进 MySQL，剩下的发回 Kafka";
+        String edit = "把这个过滤器的金额门槛调到 200";
+        body = planReply(json, "{ 'action':'CREATE', 'threshold':'100' }");
+        var graph = compiler.compile(create, null, null, Locale.CHINESE).definition();
+        assertThat(compiler.compile("Read orders from Kafka JSON and send records with amount at least 100 "
+                + "to MySQL and the rest back to Kafka", null, null, Locale.US).definition()).isEqualTo(graph);
+        ((ObjectNode) graph.at("/nodes/2/config")).put("password", "private-marker");
+        body = planReply(json, "{ 'action':'THRESHOLD', 'threshold':'200' }");
+        assertThat(compiler.compile(edit, "filter-1", graph, Locale.CHINESE).expression()).isEqualTo("amount >= 200");
+        assertThat(compiler.compile("Adjust this filter threshold to 200", null, graph, Locale.US).expression())
+                .isEqualTo("amount >= 200");
+        assertThatIllegalArgumentException().isThrownBy(() -> compiler.compile(edit + " password=marker", null, graph, Locale.US));
+        assertThat(requests).hasSize(4).allSatisfy(request -> assertThat(request)
+                .doesNotContain("private-marker", "filter-1", "source-1", "tools", "condition", "password"));
+        for (String unsafe : new String[]{"{}", "{'action':'CREATE','threshold':'200'}",
+                "{'action':'THRESHOLD','threshold':'201'}", "{'action':'THRESHOLD','threshold':200}",
+                "{'action':'THRESHOLD','threshold':'200','config':'marker'}",
+                "{'action':'THRESHOLD','threshold':'200','threshold':'200'}",
+                "{'action':'THRESHOLD','threshold':'200'}{}"}) {
+            body = planReply(json, unsafe);
+            assertThatIllegalArgumentException().isThrownBy(() -> compiler.compile(edit, null, graph, Locale.US));
+            assertThat(gateway.health()).isEqualTo("INVALID_RESPONSE");
+        }
+        assertThat(output.getAll()).doesNotContain("private-marker", "订单流来自", "THRESHOLD");
+    }
+
+    private static String planReply(ObjectMapper json, String text) throws Exception {
+        var envelope = json.readTree(reply(""));
+        ((ObjectNode) envelope.at("/choices/0/message")).put("content", text.replace((char) 39, (char) 34));
+        return envelope.toString();
     }
 
     private static String reply(String text) {

@@ -1,5 +1,6 @@
 package com.streamcraft.service.ai.model;
 
+import com.streamcraft.service.ai.draft.DraftIntent;
 import dev.langchain4j.model.openai.OpenAiChatModel;
 import jakarta.annotation.PreDestroy;
 import org.springframework.core.env.Environment;
@@ -9,6 +10,7 @@ import java.net.URI;
 import java.time.Duration;
 import java.util.Locale;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
@@ -54,7 +56,7 @@ final class LangChainModelGateway implements ModelGateway {
                 Duration timeout = Duration.ofMillis(budget);
                 configured = OpenAiChatModel.builder().baseUrl(base.toString()).apiKey(key).modelName(name)
                         .httpClientBuilder(new BoundedModelTransport(timeout)).timeout(timeout)
-                        .maxTokens(16).maxRetries(0).logRequests(false).logResponses(false).build();
+                        .maxTokens(48).maxRetries(0).logRequests(false).logResponses(false).build();
             }
         } catch (RuntimeException ignored) {
             // Invalid optional configuration must not block startup or reach the logs.
@@ -78,19 +80,35 @@ final class LangChainModelGateway implements ModelGateway {
                 || facts.availableMetrics() < 0 || facts.totalMetrics() < facts.availableMetrics()) {
             return new Result("INVALID_FACTS", null);
         }
+        return request("Choose one monitoring caveat. Reply only with UNKNOWN_STATE "
+                + "if state is UNKNOWN, METRIC_GAP if some metrics are missing, or SNAPSHOT for a point-in-time "
+                + "observation. State=" + facts.rawState() + ", metrics available="
+                + facts.availableMetrics() + "/" + facts.totalMetrics(), choice -> render(choice, facts, locale));
+    }
+
+    @Override
+    public Proposal plan(DraftIntent intent, Locale locale) {
+        if (model == null) return new Proposal(health, null);
+        String prompt = "Interpret these business terms in order. Return only one JSON object with exactly two "
+                + "string properties. action is CREATE for Kafka JSON orders where amount at least the threshold "
+                + "goes to MySQL and remaining records to Kafka, or THRESHOLD for changing a filter threshold. "
+                + "threshold is the plain decimal string. If unclear or any other operation return {}. Terms: "
+                + intent.terms();
+        var result = request(prompt, choice -> intent.accepts(choice) ? "OK" : null);
+        return new Proposal(result.code(), "OK".equals(result.code()) ? intent.plan() : null);
+    }
+
+    private Result request(String prompt, Function<String, String> validate) {
         Future<String> request;
         try {
-            request = workers.submit(() -> model.chat("Choose one monitoring caveat. Reply only with UNKNOWN_STATE "
-                    + "if state is UNKNOWN, METRIC_GAP if some metrics are missing, or SNAPSHOT for a point-in-time "
-                    + "observation. State=" + facts.rawState() + ", metrics available="
-                    + facts.availableMetrics() + "/" + facts.totalMetrics()));
+            request = workers.submit(() -> model.chat(prompt));
         } catch (RejectedExecutionException busy) {
             return new Result("BUSY", null);
         }
         try {
             // Includes SDK processing and the response body, even when only headers arrive on time.
             String choice = request.get(timeoutMs, TimeUnit.MILLISECONDS);
-            String explanation = render(choice, facts, locale);
+            String explanation = validate.apply(choice);
             return recordResult(explanation == null ? "INVALID_RESPONSE" : "OK", explanation);
         } catch (TimeoutException timeout) {
             request.cancel(true);
