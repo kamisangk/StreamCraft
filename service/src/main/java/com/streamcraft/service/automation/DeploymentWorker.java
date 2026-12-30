@@ -1,0 +1,224 @@
+package com.streamcraft.service.automation;
+
+import com.streamcraft.service.automation.DeploymentLedger.Attempt;
+import com.streamcraft.service.automation.DeploymentLedger.Phase;
+import com.streamcraft.service.pipeline.client.FlinkMetricsClient;
+import com.streamcraft.service.pipeline.client.FlinkMetricsClient.JobObservation;
+import com.streamcraft.service.pipeline.client.SubmitFlinkJobResponse;
+import com.streamcraft.service.pipeline.model.PipelineRunClaim;
+import com.streamcraft.service.pipeline.model.PipelineRunStatus;
+import com.streamcraft.service.pipeline.persistence.PipelineRepository;
+import com.streamcraft.service.pipeline.service.PipelineExecutionService;
+import com.streamcraft.service.pipeline.service.PipelineExecutionSnapshots;
+import com.streamcraft.service.pipeline.service.PipelineRunClaimService;
+import com.streamcraft.service.runtime.model.FlinkRuntimeTarget;
+import com.streamcraft.service.runtime.service.FlinkRuntimeTargetService;
+import jakarta.annotation.PreDestroy;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/** Single-instance worker. Only a committed PREFLIGHT -> SUBMITTING transition grants one call to Core. */
+@Component
+class DeploymentWorker {
+    private static final Logger LOG = LoggerFactory.getLogger(DeploymentWorker.class);
+    private static final int POLL_LIMIT = 12;
+    private final long startedAt = System.currentTimeMillis();
+    private final DeploymentLedger ledger;
+    private final DeploymentCoordinator coordinator;
+    private final PipelineRepository pipelines;
+    private final PipelineExecutionService execution;
+    private final PipelineExecutionSnapshots snapshots;
+    private final PipelineRunClaimService claims;
+    private final FlinkRuntimeTargetService targets;
+    private final FlinkMetricsClient metrics;
+    private final TransactionTemplate transactions;
+    private final AtomicBoolean busy = new AtomicBoolean();
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+
+    DeploymentWorker(DeploymentLedger ledger, DeploymentCoordinator coordinator, PipelineRepository pipelines,
+                     PipelineExecutionService execution, PipelineExecutionSnapshots snapshots, PipelineRunClaimService claims,
+                     FlinkRuntimeTargetService targets, FlinkMetricsClient metrics, TransactionTemplate transactions) {
+        this.ledger = ledger;
+        this.coordinator = coordinator;
+        this.pipelines = pipelines;
+        this.execution = execution;
+        this.snapshots = snapshots;
+        this.claims = claims;
+        this.targets = targets;
+        this.metrics = metrics;
+        this.transactions = transactions;
+    }
+
+    @Scheduled(fixedDelay = 1000)
+    public void tick() {
+        if (!busy.compareAndSet(false, true)) return;
+        worker.execute(() -> {
+            try {
+                for (Attempt row : ledger.due()) {
+                    if (worker.isShutdown()) return;
+                    try {
+                        process(row);
+                    } catch (RuntimeException ignored) {
+                        LOG.warn("Deployment {} could not commit a transition", row.id());
+                    }
+                }
+            } catch (RuntimeException ignored) {
+                LOG.warn("Deployment ledger unavailable");
+            } finally {
+                busy.set(false);
+            }
+        });
+    }
+
+    @PreDestroy
+    void shutdown() {
+        worker.shutdownNow();
+    }
+
+    void process(Attempt row) {
+        switch (row.phase()) {
+            case PREFLIGHT -> submit(row);
+            case SUBMITTING -> uncertain(row, "INTERRUPTED");
+            case VERIFYING, RECONCILING -> observe(row);
+            default -> { }
+        }
+    }
+
+    private void submit(Attempt row) {
+        if (row.issuedAt() < startedAt) {
+            reject(row, "INTERRUPTED");
+            return;
+        }
+        var plan = row.plan();
+        FlinkRuntimeTarget target;
+        try {
+            coordinator.authorize(plan);
+            target = targets.requireTarget();
+            if (!matches(plan, target)) {
+                reject(row, "TARGET_CHANGED");
+                return;
+            }
+            coordinator.checkPrior(plan, pipelines.findById(plan.pipelineId()).orElseThrow(), target);
+            snapshots.resolve(plan.pipelineId(), row.id());
+            coordinator.authorize(plan);
+        } catch (SecurityException revoked) {
+            reject(row, "ACCESS_REVOKED");
+            return;
+        } catch (RuntimeException rejected) {
+            reject(row, "PREFLIGHT_FAILED");
+            return;
+        }
+        Attempt submitting = transactions.execute(status -> {
+            if (!ledger.move(row, Phase.SUBMITTING, "SUBMITTING", "UNKNOWN", 0, System.currentTimeMillis())) return null;
+            ownedClaim(row);
+            return ledger.find(plan.owner(), row.id()).orElseThrow();
+        });
+        if (submitting == null) return;
+        SubmitFlinkJobResponse result;
+        try {
+            result = execution.submitManaged(plan.pipelineId(), row.id(), row.jobId(), plan.parallelism(), plan.namespace(), target);
+        } catch (RuntimeException noReply) {
+            // No exception text or process output can prove that Flink did not accept the job.
+            uncertain(submitting, "UNCONFIRMED");
+            return;
+        }
+        if (result == null || !row.jobId().equalsIgnoreCase(result.jobId())) {
+            uncertain(submitting, "JOB_ID_MISMATCH");
+            return;
+        }
+        transactions.executeWithoutResult(status -> {
+            if (ledger.move(submitting, Phase.VERIFYING, "ACKNOWLEDGED", "UNKNOWN", 0, System.currentTimeMillis())) {
+                publish(submitting, null);
+            }
+        });
+    }
+
+    private void reject(Attempt row, String reason) {
+        transactions.executeWithoutResult(status -> {
+            if (!ledger.move(row, Phase.FAILED, reason, "UNKNOWN", 0, null)) return;
+            var claim = ownedClaim(row);
+            if (claim != null) claims.releaseAfterSubmitFailure(claim, reason);
+            snapshots.retire(row.plan().pipelineId(), row.jobId());
+        });
+    }
+
+    private void uncertain(Attempt row, String reason) {
+        transactions.executeWithoutResult(status -> {
+            if (!ledger.move(row, Phase.RECONCILING, reason, "UNKNOWN", 0, System.currentTimeMillis())) return;
+            var claim = ownedClaim(row);
+            if (claim != null) claims.recordUncertainSubmission(claim, reason);
+        });
+    }
+
+    private void observe(Attempt row) {
+        JobObservation job;
+        try {
+            FlinkRuntimeTarget target = targets.findTarget().orElse(null);
+            if (!matches(row.plan(), target)) {
+                pending(row, Phase.RECONCILING, "TARGET_CHANGED", "UNKNOWN");
+                return;
+            }
+            job = metrics.observeJob(target, row.jobId());
+        } catch (RuntimeException unavailable) {
+            job = null;
+        }
+        if (job == null || !"OK".equals(job.reason())) {
+            pending(row, Phase.RECONCILING, job == null ? "UNAVAILABLE" : job.reason(), "UNKNOWN");
+            return;
+        }
+        boolean running = "RUNNING".equals(job.rawState());
+        if (!running && !PipelineExecutionSnapshots.terminal(job)) {
+            pending(row, Phase.VERIFYING, "OBSERVED", job.rawState());
+            return;
+        }
+        String state = job.rawState();
+        transactions.executeWithoutResult(status -> {
+            if (!ledger.move(row, running ? Phase.RUNNING : Phase.FAILED, running ? "OBSERVED" : "STARTUP_FAILED",
+                    state, row.polls() + 1, null)) return;
+            if (!matches(row.plan(), targets.findTarget().orElse(null))) throw new IllegalArgumentException();
+            PipelineRunStatus result = running ? PipelineRunStatus.RUNNING
+                    : "FAILED".equals(state) ? PipelineRunStatus.FAILED : PipelineRunStatus.STOPPED;
+            publish(row, result);
+            if (!running) {
+                var claim = ownedClaim(row);
+                if (claim != null) claims.releaseAfterTerminal(claim, "FLINK_JOB_TERMINAL");
+                snapshots.retire(row.plan().pipelineId(), row.jobId());
+            }
+        });
+    }
+
+    private void publish(Attempt row, PipelineRunStatus result) {
+        var claim = ownedClaim(row);
+        if (row.submitted()) {
+            snapshots.observed(row.plan().pipelineId(), row.jobId(), result);
+        } else {
+            snapshots.publish(row.plan().pipelineId(), row.plan().priorJobId(), row.jobId(), result, null);
+            if (claim != null) claims.markSubmitted(claim);
+        }
+    }
+
+    private void pending(Attempt row, Phase phase, String reason, String state) {
+        int polls = row.polls() + 1;
+        boolean exhausted = polls >= POLL_LIMIT;
+        Long next = exhausted ? null : System.currentTimeMillis() + (1000L << Math.min(3, polls - 1));
+        transactions.executeWithoutResult(status -> ledger.move(row, exhausted ? Phase.NEEDS_REVIEW : phase,
+                reason, state, polls, next));
+    }
+
+    private PipelineRunClaim ownedClaim(Attempt row) {
+        if (row.plan().namespace() == null) return null;
+        return claims.find(row.plan().pipelineId()).filter(PipelineRunClaim::isActive)
+                .filter(claim -> row.token().equals(claim.getOwnerToken()) && row.jobId().equals(claim.getJobId()))
+                .orElseThrow();
+    }
+
+    private boolean matches(ReleasePlan plan, FlinkRuntimeTarget target) {
+        return target != null && plan.targetFingerprint().equals(PipelineExecutionSnapshots.targetFingerprint(target));
+    }
+}
