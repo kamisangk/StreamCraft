@@ -27,7 +27,7 @@ public class Pipeline {
     private String description;
 
     @Lob
-    @Column(nullable = false)
+    @Column(nullable = false, length = org.hibernate.Length.LONG32)
     private String definitionJson;
 
     @Column(nullable = false)
