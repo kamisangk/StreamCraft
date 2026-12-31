@@ -76,6 +76,17 @@
                 </div>
                 <div class="pl-counter-bar" aria-hidden="true"><span></span></div>
             </article>
+            <article class="pl-counter pl-rise" style="--d:240ms" data-tone="unknown">
+                <header class="pl-counter-head">
+                    <span class="pl-tag">CNT-04</span>
+                    <i data-lucide="help-circle" class="sc-icon sc-icon-sm" aria-hidden="true"></i>
+                </header>
+                <div class="pl-counter-body">
+                    <span id="summary-unknown" class="pl-counter-num">0</span>
+                    <span class="pl-counter-label" th:text="#{studio.status.unknown}">未知</span>
+                </div>
+                <div class="pl-counter-bar" aria-hidden="true"><span></span></div>
+            </article>
         </section>
 
         <section class="pl-filter pl-rise" style="--d:280ms">
@@ -92,6 +103,10 @@
                     <option value="RUNNING" th:text="#{pipelines.status.running}">运行中</option>
                     <option value="STOPPED" th:text="#{pipelines.status.stopped}">已停止</option>
                     <option value="FAILED" th:text="#{pipelines.status.failed}">失败</option>
+                    <option value="UNKNOWN" th:text="#{studio.status.unknown}">未知</option>
+                    <option value="NOT_RUN" th:text="#{studio.live.draft}">未运行</option>
+                    <option value="VERIFYING" th:text="#{studio.live.verifying}">待核实</option>
+                    <option value="TRANSITION" th:text="#{studio.live.transition}">过渡中</option>
                 </select>
             </div>
         </section>
@@ -363,7 +378,7 @@
 
     .pl-counters {
         display: grid;
-        grid-template-columns: repeat(3, minmax(0, 1fr));
+        grid-template-columns: repeat(4, minmax(0, 1fr));
         gap: 14px;
     }
 
@@ -666,6 +681,7 @@
     }
 
     .pl-chip[data-tone="saved"] { color: var(--sc-muted); }
+    .pl-observation { display: block; max-width: 23em; white-space: normal; }
     .pl-chip[data-tone="running"] { color: var(--sc-success); border-color: color-mix(in srgb, var(--sc-success) 40%, transparent); background: color-mix(in srgb, var(--sc-success) 8%, transparent); }
     .pl-chip[data-tone="stopped"] { color: var(--sc-warning); border-color: color-mix(in srgb, var(--sc-warning) 40%, transparent); background: color-mix(in srgb, var(--sc-warning) 8%, transparent); }
     .pl-chip[data-tone="failed"] { color: var(--sc-danger); border-color: color-mix(in srgb, var(--sc-danger) 40%, transparent); background: color-mix(in srgb, var(--sc-danger) 8%, transparent); }
@@ -734,7 +750,7 @@
     }
 
     .pl-message[data-kind="success"] { border-left-color: var(--sc-success); color: var(--sc-success); }
-    .pl-message[data-kind="error"] { border-left-color: var(--sc-danger); color: var(--sc-danger); }
+    .pl-message[data-kind^="error"] { border-left-color: var(--sc-danger); color: var(--sc-danger); }
 
     /* ---------- empty ---------- */
 
@@ -808,9 +824,6 @@
             grid-template-columns: repeat(2, minmax(0, 1fr));
         }
 
-        .pl-counter:nth-child(3) {
-            grid-column: 1 / -1;
-        }
     }
 
     @media (max-width: 767px) {
@@ -852,6 +865,7 @@
     }
 </style>
 
+<script th:src="@{/js/studio-runtime.js}" src="/js/studio-runtime.js"></script>
 <script th:inline="javascript">
     const t = window.StreamCraftI18n?.t || ((key, fallback, params) => {
         if (!params || typeof fallback !== "string") {
@@ -862,12 +876,6 @@
     const currentLocale = window.StreamCraftI18n?.locale || "zh-CN";
     const csrfHeader = /*[[${_csrf.headerName}]]*/ "X-CSRF-TOKEN";
     const csrfToken = /*[[${_csrf.token}]]*/ "";
-    const runtimeStatusLabels = {
-        RUNNING: t("pipelines.status.running", "Running"),
-        STOPPED: t("pipelines.status.stopped", "Stopped"),
-        FAILED: t("pipelines.status.failed", "Failed"),
-        UNKNOWN: t("pipelines.status.unknown", "Not run")
-    };
     const runtimeStatusTones = {
         RUNNING: "running",
         STOPPED: "stopped",
@@ -904,15 +912,12 @@
         return new Date(value).toLocaleString(currentLocale, { hour12: false });
     }
 
-    function normalizeRunStatus(item) {
-        const runStatus = String(item?.lastRunStatus || "STOPPED").toUpperCase();
-        return runtimeStatusLabels[runStatus] ? runStatus : "UNKNOWN";
-    }
-
     function updateSummary(pipelines) {
         const total = pipelines.length;
-        const running = pipelines.filter(item => normalizeRunStatus(item) === "RUNNING").length;
-        const stopped = total - running;
+        const running = pipelines.filter(item => runtimeCategory(item) === "RUNNING").length;
+        const stopped = pipelines.filter(item => runtimeCategory(item) === "STOPPED").length;
+        const unknown = pipelines.filter(item => runtimeCategory(item) === "UNKNOWN").length;
+        document.getElementById("summary-unknown").textContent = String(unknown);
 
         document.getElementById("summary-total").textContent = String(total);
         document.getElementById("summary-running").textContent = String(running);
@@ -927,6 +932,7 @@
         setBar('[data-tone="total"]', total);
         setBar('[data-tone="running"]', running);
         setBar('[data-tone="stopped"]', stopped);
+        setBar('[data-tone="unknown"]', unknown);
 
         document.getElementById("pl-total-count").textContent = String(total);
     }
@@ -936,13 +942,13 @@
         const status = document.getElementById("pipeline-status-filter").value;
         return allPipelines.filter(item => {
             const matchesKeyword = !keyword || (item.name || "").toLowerCase().includes(keyword);
-            const matchesStatus = status === "ALL" || normalizeRunStatus(item) === status;
+            const matchesStatus = status === "ALL" || runtimeCategory(item) === status;
             return matchesKeyword && matchesStatus;
         });
     }
 
     function isRunningPipeline(item) {
-        return normalizeRunStatus(item) === "RUNNING";
+        return runtimeCategory(item) === "RUNNING";
     }
 
     function actionTone(item, tone) {
@@ -956,12 +962,13 @@
     function buildActionButtons(item) {
         const isBusy = busyPipelineIds.has(item.id);
         const isRunning = isRunningPipeline(item);
-        const deleteDisabled = isBusy || isRunning;
+        const deleteDisabled = isBusy || item.canDelete !== true;
+        const disabled = isBusy || (isRunning ? item.canStop : item.canRun) !== true;
         const runIcon = isRunning ? "square" : "play";
-        const runButton = `<button type="button" class="pl-act${isRunning ? " stop-button" : " run-button"}"${actionTone(item, isRunning ? "stop" : "")}" data-pipeline-id="${item.id}"${isBusy ? " disabled" : ""}><i data-lucide="${runIcon}" class="sc-icon sc-icon-sm pointer-events-none" aria-hidden="true"></i><span class="pointer-events-none">${isRunning ? t("pipelines.action.stop", "Stop") : t("pipelines.action.run", "Run")}</span></button>`;
-        const deleteButton = `<button type="button" class="pl-act delete-button"${actionTone(item, "danger")}" data-pipeline-id="${item.id}"${deleteDisabled ? " disabled" : ""}${isRunning ? ` title="${escapeHtml(t("pipelines.delete.disabledRunning", "Stop the pipeline before deleting"))}"` : ""}><i data-lucide="trash-2" class="sc-icon sc-icon-sm pointer-events-none" aria-hidden="true"></i><span class="pointer-events-none">${t("pipelines.action.delete", "Delete")}</span></button>`;
-        const monitorLink = isRunning
-                ? `<a href="/pipelines/${item.id}/monitor" class="pl-act"${actionTone(item, "success")}"><i data-lucide="activity" class="sc-icon sc-icon-sm pointer-events-none" aria-hidden="true"></i><span class="pointer-events-none">${t("pipelines.action.monitor", "Monitor")}</span></a>`
+        const runButton = `<button type="button" class="pl-act${isRunning ? " stop-button" : " run-button"}"${actionTone(item, isRunning ? "stop" : "")} data-pipeline-id="${item.id}"${disabled ? " disabled" : ""}><i data-lucide="${runIcon}" class="sc-icon sc-icon-sm pointer-events-none" aria-hidden="true"></i><span class="pointer-events-none">${isRunning ? t("pipelines.action.stop", "Stop") : t("pipelines.action.run", "Run")}</span></button>`;
+        const deleteButton = `<button type="button" class="pl-act delete-button"${actionTone(item, "danger")} data-pipeline-id="${item.id}"${deleteDisabled ? " disabled" : ""}${isRunning ? ` title="${escapeHtml(t("pipelines.delete.disabledRunning", "Stop the pipeline before deleting"))}"` : ""}><i data-lucide="trash-2" class="sc-icon sc-icon-sm pointer-events-none" aria-hidden="true"></i><span class="pointer-events-none">${t("pipelines.action.delete", "Delete")}</span></button>`;
+        const monitorLink = runtimeCategory(item) !== "NOT_RUN"
+                ? `<a href="/pipelines/${item.id}/monitor" class="pl-act"${actionTone(item, "success")}><i data-lucide="activity" class="sc-icon sc-icon-sm pointer-events-none" aria-hidden="true"></i><span class="pointer-events-none">${t("pipelines.action.monitor", "Monitor")}</span></a>`
                 : "";
         return `${runButton}${deleteButton}${monitorLink}`;
     }
@@ -995,8 +1002,8 @@
         }
 
         const rows = pipelines.map((item, index) => {
-            const runStatusKey = normalizeRunStatus(item);
-            const runStatusLabel = runtimeStatusLabels[runStatusKey] || runStatusKey;
+            const runStatusKey = runtimeCategory(item);
+            const runStatusLabel = runtimeLabel(item);
             const runStatusTone = runtimeStatusTones[runStatusKey] || "unknown";
             const rowIndex = `P-${String(index + 1).padStart(2, "0")}`;
 
@@ -1010,7 +1017,7 @@
                         </div>
                     </td>
                     <td>${statusChip(t("pipelines.saved", "Saved"), "saved")}</td>
-                    <td>${statusChip(runStatusLabel, runStatusTone)}</td>
+                    <td>${statusChip(runStatusLabel, runStatusTone)}<small class="pl-observation">${escapeHtml(runtimeObservation(item))}</small></td>
                     <td><span class="pl-cell-time">${escapeHtml(formatTime(item.updatedAt))}</span></td>
                     <td>
                         <div class="pl-actions">
@@ -1031,7 +1038,7 @@
                         <th>${t("pipelines.table.pipeline", "Pipeline")}</th>
                         <th>${t("pipelines.table.status", "Status")}</th>
                         <th>${t("pipelines.table.runStatus", "Run status")}</th>
-                        <th>${t("pipelines.table.updated", "Last updated")}</th>
+                        <th>${t("studio.live.edited", "Last edit")}</th>
                         <th>${t("pipelines.table.actions", "Actions")}</th>
                     </tr>
                 </thead>
@@ -1066,10 +1073,10 @@
                 throw new Error(await parseError(response, fallbackErrorMessage));
             }
             showMessage("success", successMessage);
-            await loadPipelines();
         } catch (error) {
             showMessage("error", error instanceof Error ? error.message : fallbackErrorMessage);
         } finally {
+            await loadPipelines();
             busyPipelineIds.delete(busyId);
             renderTable();
         }
@@ -1111,17 +1118,38 @@
         );
     }
 
+    let listRequest;
+    let refreshTimer;
     async function loadPipelines() {
-        const response = await fetch("/api/pipelines");
-        if (!response.ok) {
-            document.getElementById("pipeline-table").setAttribute("aria-busy", "false");
-            showMessage("error", t("pipelines.load.error", "Loading the pipeline list failed. Please refresh later."));
-            return;
+        clearTimeout(refreshTimer);
+        listRequest?.abort();
+        const controller = new AbortController();
+        listRequest = controller;
+        const timeout = setTimeout(() => controller.abort(), 8000);
+        try {
+            const response = await fetch("/api/pipelines", { signal: controller.signal });
+            const items = response.ok && await response.json();
+            if (!Array.isArray(items)) throw new Error();
+            if (controller !== listRequest) return;
+            allPipelines = items;
+            if (document.getElementById("message-box").dataset.kind === "error-load") hideMessage();
+        } catch {
+            if (controller !== listRequest) return;
+            allPipelines = allPipelines.map(item => ({ ...item, runtimeState: "UNKNOWN", observedAt: null,
+                runtimeReason: "JOB_STATUS_QUERY_FAILED", canDelete: false, canRun: false, canStop: false }));
+            showMessage("error-load", t("pipelines.load.error", "Loading the pipeline list failed. Please refresh later."));
+        } finally {
+            clearTimeout(timeout);
+            if (controller === listRequest) {
+                listRequest = null;
+                renderTable();
+                refreshTimer = setTimeout(() => { if (!document.hidden) loadPipelines(); }, 5000);
+            }
         }
-        allPipelines = await response.json();
-        renderTable();
     }
 
+    window.addEventListener("focus", () => loadPipelines());
+    document.addEventListener("visibilitychange", () => { if (!document.hidden && !listRequest) loadPipelines(); });
     document.getElementById("pipeline-search").addEventListener("input", renderTable);
     document.getElementById("pipeline-status-filter").addEventListener("change", renderTable);
     document.addEventListener("click", event => {

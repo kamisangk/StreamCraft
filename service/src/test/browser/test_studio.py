@@ -123,6 +123,27 @@ class StudioTest(unittest.TestCase):
         expect(edge).to_be_visible()
         self.assertGreater(edge.evaluate('path => path.getTotalLength()'), 0)
 
+    def test_list_observations_and_focus(self):
+        items = [dict(id=i, name='Test', lastRunStatus='RUNNING', runtimeState=value)
+                 for i, value in enumerate(['UNKNOWN', 'UNKNOWN', 'UNKNOWN', None, 'CANCELED'], 1)]
+        self.page.route(ORIGIN + '/api/pipelines', lambda route: route.fulfill(json=items))
+        self.open_page('/pipelines', 'pipeline-list.html')
+        page = self.page
+        expect(page.locator('#summary-total')).to_have_text('5')
+        expect(page.locator('#summary-running')).to_have_text('0')
+        expect(page.locator('#summary-stopped')).to_have_text('1')
+        expect(page.locator('#summary-unknown')).to_have_text('4')
+        page.select_option('#pipeline-status-filter', 'UNKNOWN')
+        expect(page.locator('tbody tr')).to_have_count(4)
+        expect(page.locator('tbody button:enabled')).to_have_count(0)
+        expect(page.locator('tbody a[href$="/monitor"]')).to_have_count(4)
+        items[0].update(runtimeState='RUNNING', canStop=True)
+        page.evaluate("window.dispatchEvent(new Event('focus'))")
+        expect(page.locator('#summary-running')).to_have_text('1')
+        page.select_option('#pipeline-status-filter', 'RUNNING')
+        expect(page.locator('.stop-button')).to_be_enabled()
+        expect(page.locator('.delete-button')).to_be_disabled()
+
     def test_editor_saves_independent_copy(self):
         self.open_page('/studio/42', 'studio.html')
         self.check_graph()
