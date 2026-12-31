@@ -6,6 +6,9 @@ import java.util.List;
 public class PipelineMetrics {
 
     private String jobId;
+    private Long revision;
+    private Instant sampledAt;
+    private String runtimeState;
     private PipelineRunStatus status;
     private Instant startTime;
     private Long duration;
@@ -23,6 +26,30 @@ public class PipelineMetrics {
 
     public void setJobId(String jobId) {
         this.jobId = jobId;
+    }
+
+    public Long getRevision() {
+        return revision;
+    }
+
+    public void setRevision(Long revision) {
+        this.revision = revision;
+    }
+
+    public Instant getSampledAt() {
+        return sampledAt;
+    }
+
+    public void setSampledAt(Instant sampledAt) {
+        this.sampledAt = sampledAt;
+    }
+
+    public String getRuntimeState() {
+        return runtimeState;
+    }
+
+    public void setRuntimeState(String runtimeState) {
+        this.runtimeState = runtimeState;
     }
 
     public PipelineRunStatus getStatus() {

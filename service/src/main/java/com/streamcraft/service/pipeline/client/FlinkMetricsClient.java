@@ -1,6 +1,7 @@
 package com.streamcraft.service.pipeline.client;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.streamcraft.service.flink.client.FlinkConnection;
@@ -44,15 +45,22 @@ public class FlinkMetricsClient {
     public FlinkMetricsClient(RestTemplate restTemplate, FlinkConnections connections) {
         this.connections = connections;
         this.restTemplate = restTemplate;
-        this.objectMapper = new ObjectMapper();
+        this.objectMapper = new ObjectMapper().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS,
+                DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY);
     }
 
     public record JobDetails(String jobUrl, String jobId, PipelineRunStatus status, long startTime, JsonNode vertices,
-            @JsonIgnore FlinkRuntimeTarget target) {
+            @JsonIgnore FlinkRuntimeTarget target, String rawState, Instant sampledAt, Long durationMs) {
         public JobDetails {
             if (target != null && !jobUrl.equals(FlinkMetricsClient.jobUrl(target.getJobManagerUrl(), jobId))) {
                 throw new IllegalArgumentException("Job URL does not match the Flink target.");
             }
+        }
+
+        public JobDetails(String jobUrl, String jobId, PipelineRunStatus status, long startTime, JsonNode vertices,
+                FlinkRuntimeTarget target) {
+            this(jobUrl, jobId, status, startTime, vertices, target,
+                    status == null ? null : status.name(), Instant.now(), null);
         }
 
         public JobDetails(String jobUrl, String jobId, PipelineRunStatus status, long startTime, JsonNode vertices) {
@@ -84,16 +92,39 @@ public class FlinkMetricsClient {
         String jobUrl = jobUrl(flinkRestUrl, jobId);
         try {
             JsonNode job = get(URI.create(jobUrl), request(target));
-            if (job.has("jid") && !jobId.equalsIgnoreCase(job.path("jid").textValue())) {
-                throw new IllegalStateException("Unexpected Flink job identity.");
-            }
-            return new JobDetails(jobUrl, jobId, mapFlinkStateToRunStatus(job.path("state").asText()),
-                    job.path("start-time").asLong(), job.path("vertices"), target);
-        } catch (HttpClientErrorException exception) {
+            String state = validatedState(job, jobId);
+            if (state == null) throw new InvalidJobResponseException();
+            Long start = nonNegative(job.path("start-time"));
+            return new JobDetails(jobUrl, jobId, mapFlinkStateToRunStatus(state), start == null ? 0 : start,
+                    job.path("vertices"), target, state, Instant.now(), duration(job));
+        } catch (java.io.IOException exception) {
+            throw new InvalidJobResponseException();
+        } catch (HttpClientErrorException | InvalidJobResponseException exception) {
             throw exception;
         } catch (Exception exception) {
             throw new RuntimeException("Failed to fetch Flink job status.");
         }
+    }
+
+    public static final class InvalidJobResponseException extends RuntimeException {
+        private InvalidJobResponseException() {
+            super("Invalid Flink job response.");
+        }
+    }
+
+    private static String validatedState(JsonNode job, String jobId) {
+        if (job == null || jobId == null || jobId.isBlank()
+                || !jobId.equalsIgnoreCase(job.path("jid").textValue())) return null;
+        String state = job.path("state").textValue();
+        return state != null && JOB_STATES.contains(state) ? state : null;
+    }
+
+    private static Long duration(JsonNode job) {
+        Long duration = nonNegative(job.path("duration"));
+        if (duration != null) return duration;
+        Long start = nonNegative(job.path("start-time"));
+        Long end = nonNegative(job.path("end-time"));
+        return start != null && start > 0 && end != null && end >= start ? end - start : null;
     }
 
     private static final int MAX_JOB_BYTES = 1024 * 1024;
@@ -121,10 +152,9 @@ public class FlinkMetricsClient {
                     request -> request.getHeaders().setAll(headers),
                     response -> response.getBody().readNBytes(MAX_JOB_BYTES + 1)));
             if (body == null || body.length > MAX_JOB_BYTES) return JobObservation.missing("INVALID_RESPONSE");
-            JsonNode job = objectMapper.reader().with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
-                    .readTree(body);
-            String state = job.path("state").asText();
-            if (!jobId.equalsIgnoreCase(job.path("jid").textValue()) || !JOB_STATES.contains(state)) {
+            JsonNode job = objectMapper.readTree(body);
+            String state = validatedState(job, jobId);
+            if (state == null) {
                 return JobObservation.missing("INVALID_RESPONSE");
             }
             JsonNode vertices = job.path("vertices");
@@ -132,7 +162,7 @@ public class FlinkMetricsClient {
             Long running = sumTasks(vertices, true);
             if (total != null && running != null && running > total) running = null;
             return new JobObservation("OK", state, mapFlinkStateToRunStatus(state),
-                    nonNegative(job.path("duration")), running, total);
+                    duration(job), running, total);
         } catch (HttpClientErrorException ex) {
             return JobObservation.missing(ex.getStatusCode().value() == 404 ? "JOB_NOT_FOUND" : "UNAVAILABLE");
         } catch (java.io.IOException ex) {
@@ -174,11 +204,17 @@ public class FlinkMetricsClient {
         PipelineMetrics metrics = new PipelineMetrics();
         metrics.setJobId(job.jobId());
         metrics.setStatus(job.status());
+        metrics.setRuntimeState(job.rawState());
+        metrics.setSampledAt(job.sampledAt());
+        metrics.setDuration(job.durationMs());
         try {
             long startTime = job.startTime();
             if (startTime > 0) {
                 metrics.setStartTime(Instant.ofEpochMilli(startTime));
-                metrics.setDuration(System.currentTimeMillis() - startTime);
+                if (job.durationMs() == null && "RUNNING".equals(job.rawState())
+                        && job.sampledAt().toEpochMilli() >= startTime) {
+                    metrics.setDuration(job.sampledAt().toEpochMilli() - startTime);
+                }
             }
 
             Map<String, NodeCounters> counters = new HashMap<>();
@@ -235,7 +271,7 @@ public class FlinkMetricsClient {
     private JsonNode get(URI uri, FlinkConnection request) throws java.io.IOException {
         String body = request.execute(headers -> request.client(restTemplate).exchange(uri, HttpMethod.GET,
                 new HttpEntity<>(FlinkConnection.httpHeaders(headers)), String.class).getBody());
-        return objectMapper.readTree(body);
+        return body == null ? null : objectMapper.readTree(body);
     }
 
     private void readVertex(String url, String name, Map<String, NodeCounters> counters, FlinkConnection request) {

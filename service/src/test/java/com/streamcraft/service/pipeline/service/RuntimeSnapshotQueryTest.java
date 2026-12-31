@@ -56,8 +56,8 @@ class RuntimeSnapshotQueryTest {
     void statusAndMetricsUseOneJobResponsePerRefresh() {
         RestTemplate rest = mock(RestTemplate.class);
         when(rest.exchange(JOB, HttpMethod.GET, HttpEntity.EMPTY, String.class))
-                .thenReturn(ResponseEntity.ok("{\"state\":\"RUNNING\",\"start-time\":1234,\"vertices\":[]}"))
-                .thenReturn(ResponseEntity.ok("{\"state\":\"FINISHED\"}"));
+                .thenReturn(ResponseEntity.ok("{\"jid\":\"job\",\"state\":\"RUNNING\",\"start-time\":1234,\"vertices\":[]}"))
+                .thenReturn(ResponseEntity.ok("{\"jid\":\"job\",\"state\":\"FINISHED\"}"));
         var support = support(rest);
         var stored = runningPipeline();
         var target = target();

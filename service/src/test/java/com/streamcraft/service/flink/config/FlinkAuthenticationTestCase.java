@@ -58,7 +58,7 @@ class FlinkAuthenticationTestCase {
             boolean ok = expected.entrySet().stream().allMatch(e -> e.getValue().equals(headers.getFirst(e.getKey())));
             String body = switch (path) {
                 case "/proxy/overview" -> "{\"flink-version\":\"2.2.0\"}";
-                case "/proxy/jobs/abc" -> "{\"state\":\"RUNNING\",\"vertices\":[{\"id\":\"v\",\"name\":\"metrics-n\"}]}";
+                case "/proxy/jobs/abc" -> "{\"jid\":\"abc\",\"state\":\"RUNNING\",\"vertices\":[{\"id\":\"v\",\"name\":\"metrics-n\"}]}";
                 case "/proxy/jobs/abc/vertices/v/metrics" -> "[{\"id\":\"streamcraft.node.n.input_records\"}]";
                 default -> "[{\"id\":\"streamcraft.node.n.input_records\",\"value\":\"42\"}]";
             };

@@ -25,20 +25,62 @@ class FlinkVertexMetricsTest {
     private final MockRestServiceServer server = MockRestServiceServer.createServer(rest);
     private final FlinkMetricsClient client = new FlinkMetricsClient(rest);
 
+    @ParameterizedTest
+    @ValueSource(strings = {"{\"state\":\"RUNNING\"}", "{\"jid\":\"job\"}",
+            "{\"jid\":\"job\",\"state\":\"FUTURE\"}", "{\"jid\":\"job\",\"state\":null}",
+            "{\"jid\":\"foreign\",\"jid\":\"job\",\"state\":\"RUNNING\"}",
+            "{\"jid\":\"job\",\"state\":\"RUNNING\"} {}"})
+    void rejectsIncompleteOrUnknownJobEvidence(String body) {
+        expect(JOB, body);
+        assertThatThrownBy(() -> client.getJobDetails(BASE, "job")).isInstanceOf(FlinkMetricsClient.InvalidJobResponseException.class);
+        server.verify();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"INITIALIZING", "RESTARTING", "CANCELLING", "FAILING", "SUSPENDED"})
+    void preservesTransitionAndObservationTime(String state) {
+        expect(JOB, """
+                {"jid":"job","state":"%s"}
+                """.formatted(state));
+        var job = client.getJobDetails(BASE, "job");
+        var metrics = client.getJobMetrics(job, List.of(), Map.of());
+        assertThat(job.rawState()).isEqualTo(state);
+        assertThat(metrics.getRuntimeState()).isEqualTo(state);
+        assertThat(metrics.getSampledAt()).isNotNull().isEqualTo(job.sampledAt());
+        server.verify();
+    }
+
+    @Test
+    void terminalDurationUsesOnlyFlinkEvidence() {
+        expect(JOB, """
+                {"jid":"job","state":"CANCELED","start-time":1,"end-time":2,"duration":3091}
+                """);
+        expect(JOB, """
+                {"jid":"job","state":"FINISHED","start-time":1,"end-time":3,"duration":-1}
+                """);
+        expect(JOB, """
+                {"jid":"job","state":"FAILED","start-time":1,"end-time":-1}
+                """);
+        assertThat(client.getJobMetrics(BASE, "job", List.of(), Map.of()).getDuration()).isEqualTo(3091L);
+        assertThat(client.getJobMetrics(BASE, "job", List.of(), Map.of()).getDuration()).isEqualTo(2L);
+        assertThat(client.getJobMetrics(BASE, "job", List.of(), Map.of()).getDuration()).isNull();
+        server.verify();
+    }
+
     @Test
     void mismatchedFlinkIdentityCannotSupplyVertexMetrics() {
         expect(JOB, """
                 {"jid":"foreign", "state":"RUNNING", "vertices":[]}
                 """);
         assertThatThrownBy(() -> client.getJobMetrics(BASE, "job", List.of("node"), Map.of()))
-                .isInstanceOf(RuntimeException.class);
+                .isInstanceOf(FlinkMetricsClient.InvalidJobResponseException.class);
         server.verify();
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"FINISHED", "CANCELED"})
     void mapsSuccessfulTerminalStatesToStopped(String state) {
-        expect(JOB, "{\"state\":\"" + state + "\"}");
+        expect(JOB, "{\"jid\":\"job\",\"state\":\"" + state + "\"}");
         assertThat(client.getJobStatus(BASE, "job")).isEqualTo(PipelineRunStatus.STOPPED);
         server.verify();
     }
@@ -46,7 +88,7 @@ class FlinkVertexMetricsTest {
     @Test
     void combinesPortsAndSubtasksOncePerVertexWithoutMatchingSimilarIds() {
         expect(JOB, """
-                {"vertices":[
+                {"jid":"job","state":"RUNNING","vertices":[
                   {"id":"a","name":"input-metrics-node-1-records -> output-metrics-node-1-matched"},
                   {"id":"b","name":"output-metrics-node-1-rejected -> input-metrics-node-10-records"}]}
                 """);
@@ -82,7 +124,7 @@ class FlinkVertexMetricsTest {
     @Test
     void keepsSuccessfulCountersWhenAnotherVertexFails() {
         expect(JOB, """
-                {"vertices":[{"id":"a","name":"input-metrics-f-records"},
+                {"jid":"job","state":"RUNNING","vertices":[{"id":"a","name":"input-metrics-f-records"},
                              {"id":"b","name":"output-metrics-f-matched"}]}
                 """);
         String a = JOB + "/vertices/a/metrics";
