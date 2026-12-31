@@ -94,7 +94,7 @@ class SettingsTemplateContractTest {
         assertThat(key).contains("type=\"password\"", "autocomplete=\"new-password\"").doesNotContain("value=");
         for (String bundle : new String[]{"messages.properties", "messages_en_US.properties", "messages_zh_CN.properties"}) {
             String messages = loadTemplate(bundle);
-            var keys = java.util.regex.Pattern.compile("#\{(settings[.]ai[.][a-zA-Z]+)}").matcher(template);
+            var keys = java.util.regex.Pattern.compile("#[{](settings[.]ai[.][a-zA-Z]+)}").matcher(template);
             while (keys.find()) {
                 assertThat(messages).as(bundle).contains(keys.group(1) + "=");
             }
