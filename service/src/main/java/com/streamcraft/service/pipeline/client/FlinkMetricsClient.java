@@ -223,9 +223,14 @@ public class FlinkMetricsClient {
             }
             FlinkConnection request = request(job.target());
             String verticesUrl = job.jobUrl() + "/vertices/";
-            for (JsonNode vertex : job.vertices()) {
-                readVertex(verticesUrl + vertex.path("id").asText() + "/metrics", vertex.path("name").asText(), counters, request);
-            }
+            var vertices = new ArrayList<JsonNode>();
+            job.vertices().forEach(vertices::add);
+            // Readers only build updates. Apply them on this thread so late replies cannot mutate a snapshot.
+            List<Runnable> updates = VERTICES.collect(vertices,
+                    vertex -> readVertex(verticesUrl + vertex.path("id").asText() + "/metrics",
+                            vertex.path("name").asText(), counters, request),
+                    vertex -> failedVertex(owners(vertex.path("name").asText(), counters)));
+            updates.forEach(Runnable::run);
             List<NodeMetrics> nodeMetricsList = new ArrayList<>();
             for (String nodeId : nodeIds) {
                 nodeMetricsList.add(counters.get(nodeId).result(nodeId, nodeNames.get(nodeId)));
@@ -247,7 +252,7 @@ public class FlinkMetricsClient {
                         .anyMatch(nodeMetrics -> nodeMetrics.getCollectionStatus() == RuntimeDataAvailability.UNAVAILABLE);
                 boolean hasPartialData = nodeMetricsList.stream()
                         .anyMatch(nodeMetrics -> nodeMetrics.getCollectionStatus() == RuntimeDataAvailability.PARTIAL);
-                if (hasQueryFailure) {
+                if (hasQueryFailure && !hasPartialData) {
                     metrics.setCollectionStatus(RuntimeDataAvailability.UNAVAILABLE);
                     metrics.setUnavailableReason("NODE_METRICS_UNAVAILABLE");
                 } else if (hasPartialData) {
@@ -274,7 +279,9 @@ public class FlinkMetricsClient {
         return body == null ? null : objectMapper.readTree(body);
     }
 
-    private void readVertex(String url, String name, Map<String, NodeCounters> counters, FlinkConnection request) {
+    private static final RuntimeBatch VERTICES = new RuntimeBatch("flink-vertex", 16, 4, 1400);
+
+    private Set<NodeCounters> owners(String name, Map<String, NodeCounters> counters) {
         // Collector names carry port suffixes. Only the metric ID gives the exact node ID.
         Set<NodeCounters> owners = new HashSet<>();
         Matcher collector = COLLECTOR.matcher(name);
@@ -285,14 +292,19 @@ public class FlinkMetricsClient {
             }
             NodeCounters owner = counters.get(key);
             if (owner != null) {
-                owner.found = true;
                 owners.add(owner);
             }
         }
-        if (owners.isEmpty()) {
-            return;
-        }
+        return owners;
+    }
 
+    private Runnable failedVertex(Set<NodeCounters> owners) {
+        return () -> owners.forEach(owner -> owner.failed = true);
+    }
+
+    private Runnable readVertex(String url, String name, Map<String, NodeCounters> counters, FlinkConnection request) {
+        Set<NodeCounters> owners = owners(name, counters);
+        if (owners.isEmpty()) return () -> {};
         Map<NodeCounters, List<String>> byNode = new HashMap<>();
         Set<String> requested = new LinkedHashSet<>();
         Map<String, JsonNode> values = new HashMap<>();
@@ -305,13 +317,13 @@ public class FlinkMetricsClient {
                 }
                 NodeCounters owner = counters.get(counter.group(1));
                 if (owner != null && requested.add(id)) {
-                    owner.found = true;
                     owners.add(owner);
                     byNode.computeIfAbsent(owner, ignored -> new ArrayList<>()).add(id);
                 }
             }
+            if (Thread.currentThread().isInterrupted()) return failedVertex(owners);
             if (requested.isEmpty()) {
-                return;
+                return () -> owners.forEach(owner -> owner.found = true);
             }
             var uri = UriComponentsBuilder.fromHttpUrl(url)
                     .queryParam("get", String.join(",", requested)).build().encode().toUri();
@@ -319,10 +331,12 @@ public class FlinkMetricsClient {
                 values.put(metric.path("id").asText(), metric.path("value"));
             }
         } catch (Exception exception) {
-            owners.forEach(owner -> owner.failed = true);
-            return;
+            return failedVertex(owners);
         }
-        byNode.forEach((owner, ids) -> owner.addVertex(ids, values));
+        return () -> {
+            owners.forEach(owner -> owner.found = true);
+            byNode.forEach((owner, ids) -> owner.addVertex(ids, values));
+        };
     }
 
     private static final class NodeCounters {
@@ -338,6 +352,7 @@ public class FlinkMetricsClient {
                 for (String id : ids) {
                     JsonNode value = values.get(id);
                     long count = Long.parseLong(value == null ? null : value.asText());
+                    if (count < 0) throw new NumberFormatException();
                     if (id.endsWith(".input_records")) {
                         nextInput = Math.addExact(nextInput == null ? 0L : nextInput, count);
                     } else {

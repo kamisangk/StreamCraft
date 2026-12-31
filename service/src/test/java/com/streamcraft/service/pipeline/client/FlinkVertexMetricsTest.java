@@ -22,7 +22,7 @@ class FlinkVertexMetricsTest {
     private static final String BASE = "http://flink:8081";
     private static final String JOB = BASE + "/jobs/job";
     private final RestTemplate rest = new RestTemplate();
-    private final MockRestServiceServer server = MockRestServiceServer.createServer(rest);
+    private final MockRestServiceServer server = MockRestServiceServer.bindTo(rest).ignoreExpectOrder(true).build();
     private final FlinkMetricsClient client = new FlinkMetricsClient(rest);
 
     @ParameterizedTest

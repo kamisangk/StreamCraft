@@ -1,6 +1,7 @@
 package com.streamcraft.service.pipeline.service;
 
 import com.streamcraft.service.config.UiMessageService;
+import com.streamcraft.service.pipeline.client.RuntimeBatch;
 import com.streamcraft.service.pipeline.client.FlinkMetricsClient.JobObservation;
 import com.streamcraft.service.pipeline.model.Pipeline;
 import com.streamcraft.service.pipeline.model.PipelineMetrics;
@@ -9,7 +10,6 @@ import com.streamcraft.service.pipeline.persistence.PipelineRepository;
 import com.streamcraft.service.pipeline.web.PipelineMonitorGraphResponse;
 import com.streamcraft.service.pipeline.web.PipelineVersionsResponse;
 import com.streamcraft.service.runtime.model.FlinkRuntimeTarget;
-import java.util.ArrayList;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -76,25 +76,30 @@ public class PipelineRuntimeQueryService {
                 .toList();
     }
 
-    public List<PipelineRuntimeSnapshot> listRuntimeSnapshots(FlinkRuntimeTarget runtimeTarget) {
-        List<Pipeline> storedPipelines = repository.findAllByOrderByUpdatedAtDesc();
+    private static final RuntimeBatch JOBS = new RuntimeBatch("monitor-job", 12, 6, 3500);
+    private static final RuntimeBatch STATUSES = new RuntimeBatch("monitor-status", 8, 4, 3200);
 
-        List<PipelineRuntimeSnapshot> snapshots = new ArrayList<>();
-        for (Pipeline pipeline : storedPipelines) {
-            snapshots.add(runtimeStateSupport.buildRuntimeSnapshot(pipeline, runtimeTarget));
-        }
-        return snapshots;
+    public List<PipelineRuntimeSnapshot> listRuntimeSnapshots(FlinkRuntimeTarget runtimeTarget) {
+        return JOBS.collect(repository.findAllByOrderByUpdatedAtDesc(),
+                pipeline -> runtimeStateSupport.buildRuntimeSnapshot(pipeline, runtimeTarget),
+                pipeline -> new PipelineRuntimeSnapshot(withoutDefinition(pipeline), null, timeout(pipeline)));
     }
 
     public List<PipelineRuntimeStatusSnapshot> listRuntimeStatusSnapshots() {
-        List<Pipeline> storedPipelines = repository.findAllByOrderByUpdatedAtDesc();
         FlinkRuntimeTarget runtimeTarget = runtimeStateSupport.findRuntimeTarget();
+        return STATUSES.collect(repository.findAllByOrderByUpdatedAtDesc(),
+                pipeline -> runtimeStateSupport.buildRuntimeStatusSnapshot(pipeline, runtimeTarget),
+                pipeline -> new PipelineRuntimeStatusSnapshot(pipeline, timeout(pipeline)));
+    }
 
-        List<PipelineRuntimeStatusSnapshot> snapshots = new ArrayList<>();
-        for (Pipeline pipeline : storedPipelines) {
-            snapshots.add(runtimeStateSupport.buildRuntimeStatusSnapshot(pipeline, runtimeTarget));
-        }
-        return snapshots;
+    private Pipeline withoutDefinition(Pipeline pipeline) {
+        Pipeline copy = runtimeStateSupport.copyPipeline(pipeline);
+        copy.setDefinitionJson(null);
+        return copy;
+    }
+
+    private PipelineRuntimeStatusResolution timeout(Pipeline pipeline) {
+        return PipelineRuntimeStatusResolution.storedFallback(pipeline.getLastRunStatus(), "TIMEOUT");
     }
 
     public Pipeline get(Long id) {
