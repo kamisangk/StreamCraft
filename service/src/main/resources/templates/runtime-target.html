@@ -233,6 +233,7 @@
                     </fieldset>
                 </fieldset>
 
+                <p class="rt-note" id="target-change-impact" hidden th:text="#{runtimeTarget.changeImpact}">Changing the endpoint, credentials or TLS invalidates pending approvals and live monitoring of jobs bound to the previous connection.</p>
                 <div id="message-box" class="rt-message hidden" role="status" aria-live="polite">
                     <i id="message-box-success-icon" data-lucide="check-circle-2" class="hidden sc-icon sc-icon-sm rt-message-icon" data-tone="success" aria-hidden="true"></i>
                     <i id="message-box-error-icon" data-lucide="triangle-alert" class="hidden sc-icon sc-icon-sm rt-message-icon" data-tone="error" aria-hidden="true"></i>
@@ -1152,6 +1153,7 @@
 
     function fillRuntimeTargetForm(target) {
         runtimeTargetState.saved = target;
+        byId('target-change-impact').hidden = !target.configured;
         jobManagerUrl.value = target.jobManagerUrl || '';
         resetTlsFields();
         authType.value = target.authType || 'NONE';

@@ -11,6 +11,7 @@ import com.streamcraft.service.runtime.persistence.FlinkRuntimeTargetRepository;
 import com.streamcraft.service.runtime.web.SaveStandaloneRuntimeTargetRequest;
 import com.streamcraft.shared.flink.FlinkEndpoint;
 import java.time.Instant;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -56,7 +57,7 @@ public class FlinkRuntimeTargetService {
                 .orElseThrow(() -> new IllegalArgumentException(messages.get("runtimeTarget.error.notConfigured")));
     }
 
-    public FlinkRuntimeTarget saveStandalone(SaveStandaloneRuntimeTargetRequest request) {
+    public synchronized FlinkRuntimeTarget saveStandalone(SaveStandaloneRuntimeTargetRequest request) {
         return validate(request, true);
     }
 
@@ -87,6 +88,14 @@ public class FlinkRuntimeTargetService {
         }
         applyValidationSnapshot(target, validation, validation.statusMessage());
         if (!save) return target;
+        if (unchanged(previous, target, request)) {
+            // Preserve the exact encrypted binding. Re-encrypting reused secrets would rotate it.
+            target.setConnectionRevision(previous.getConnectionRevision());
+            target.setAuthentication(previous.getAuthType(), previous.getAuthUsername(), previous.getHeaderNames(),
+                    previous.getEncryptedHeaders());
+            target.setTls(previous.isCustomCa(), previous.isMtls(), previous.getEncryptedTls());
+            return repository.updateValidation(target) == 1 ? target : requireTarget();
+        }
         if (credentials.clientSecret() != null) {
             target.setAuthentication(FlinkAuthType.OAUTH2, null, null, store.encryptSecret(target, credentials.clientSecret()));
         } else if (!credentials.headers().isEmpty()) {
@@ -100,6 +109,29 @@ public class FlinkRuntimeTargetService {
         FlinkRuntimeTarget saved = repository.save(target);
         if (connections != null) connections.reset();
         return saved;
+    }
+
+    // Authentication preparation has already validated blank-field reuse against this endpoint.
+    // An explicitly supplied secret or TLS file always denotes a new connection generation.
+    private boolean unchanged(FlinkRuntimeTarget previous, FlinkRuntimeTarget target,
+                              SaveStandaloneRuntimeTargetRequest request) {
+        return previous != null && previous.getType() == target.getType()
+                && target.getJobManagerUrl().equals(previous.getJobManagerUrl())
+                && previous.getAuthType() == target.getAuthType()
+                && Objects.equals(previous.getAuthUsername(), target.getAuthUsername())
+                && Objects.equals(previous.getHeaderNames(), target.getHeaderNames())
+                && Objects.equals(previous.getTokenUrl(), target.getTokenUrl())
+                && Objects.equals(previous.getClientId(), target.getClientId())
+                && Objects.equals(previous.getOauthScope(), target.getOauthScope())
+                && previous.isCustomCa() == target.isCustomCa() && previous.isMtls() == target.isMtls()
+                && empty(request.password()) && empty(request.token()) && empty(request.clientSecret())
+                && empty(request.trustStore()) && empty(request.trustStorePassword())
+                && empty(request.keyStore()) && empty(request.keyStorePassword())
+                && (request.headers() == null || request.headers().stream().allMatch(h -> h != null && empty(h.value())));
+    }
+
+    private static boolean empty(String input) {
+        return input == null || input.isEmpty();
     }
 
     private StandaloneValidationResponse check(FlinkRuntimeTarget target, FlinkAuthentication.Credentials prepared) {
