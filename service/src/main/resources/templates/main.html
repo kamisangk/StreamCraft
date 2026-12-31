@@ -1459,7 +1459,8 @@
 
     const monitorStatusMeta = {
         UNKNOWN: { tone: 'degraded', labelKey: 'main.status.unknown', fallback: 'Unknown', color: 'var(--sc-warning)' },
-        VERIFYING: { tone: 'degraded', labelKey: 'main.status.verifying', fallback: 'In transition', color: 'var(--sc-accent)' },
+        VERIFYING: { tone: 'degraded', labelKey: 'main.status.verifying', fallback: 'Verifying', color: 'var(--sc-warning)' },
+        TRANSITION: { tone: 'degraded', labelKey: 'main.status.transition', fallback: 'In transition', color: 'var(--sc-accent)' },
         NOT_RUN: { tone: 'stopped', labelKey: 'main.status.notRun', fallback: 'Not submitted', color: 'var(--sc-muted)' },
         FAILED: { tone: 'failed', labelKey: 'main.status.failed', fallback: 'Failed', color: 'var(--sc-danger)' },
         DEGRADED: { tone: 'degraded', labelKey: 'main.status.degraded', fallback: 'Degraded', color: 'var(--sc-warning)' },
@@ -1576,7 +1577,8 @@
         if (gaps) reasons.push(t('main.health.gap', 'Metrics incomplete') + ' ' + gaps);
         monitorHealthLabel.textContent = reasons.join(' · ') || (hasScore ? t('main.health.good', 'Overall healthy')
             : !safeSummary.totalTasks ? t('main.status.noTasks', 'No tasks yet')
-            : safeSummary.verifyingTasks ? t('main.status.verifying', 'In transition') : t('main.health.idle', 'No running jobs'));
+            : safeSummary.verifyingTasks ? t('main.status.verifying', 'Verifying')
+            : safeSummary.transitioningTasks ? t('main.status.transition', 'In transition') : t('main.health.idle', 'No running jobs'));
 
         const hasConnectedRuntimeTargets = Number.isFinite(safeSummary.connectedRuntimeTargets);
         const hasTotalRuntimeTargets = Number.isFinite(safeSummary.totalRuntimeTargets);
@@ -1761,14 +1763,18 @@
             const safeCard = card && typeof card === 'object' ? card : {};
             const statusKey = (safeCard.monitorStatus || 'UNKNOWN').toUpperCase();
             const meta = monitorStatusMeta[statusKey] ?? monitorStatusMeta.UNKNOWN;
-            const collectionStatus = safeCard.complete ? 'AVAILABLE' : metricsCollectionStatus(safeCard);
+            const rawCollection = metricsCollectionStatus(safeCard);
+            const collectionStatus = safeCard.complete ? 'AVAILABLE'
+                : safeCard.complete === false && rawCollection === 'AVAILABLE' ? 'PARTIAL' : rawCollection;
             const collectionTone = metricsStatusTone(collectionStatus);
             const inputRecords = coveredCount(safeCard.sourceOutputRecords, safeCard.measuredSources, safeCard.sourceCount);
             const outputRecords = coveredCount(safeCard.sinkInputRecords, safeCard.measuredSinks, safeCard.sinkCount);
             const duration = formatDuration(safeCard.durationMillis);
             const collectionStatusCopy = escapeHtml(metricsStatusCopy(safeCard, collectionStatus));
-            const reason = safeCard.runtimeReason;
-            const reasonText = reason && reason !== 'OK' ? t('main.reason.' + reason,
+            const reason = safeCard.runtimeReason && safeCard.runtimeReason !== 'OK'
+                ? safeCard.runtimeReason : ['SNAPSHOT_UNREADABLE', 'UNVERIFIED_REVISION', 'TIMEOUT'].includes(safeCard.metricsReason)
+                    ? safeCard.metricsReason : null;
+            const reasonText = reason ? t('main.reason.' + reason,
                 t('main.reason.UNAVAILABLE', 'Observation unavailable')) : '';
             const updatedAt = formatMonitorTimestamp(safeCard.updatedAt);
             const safePipelineId = Number.isFinite(safeCard.pipelineId) ? safeCard.pipelineId : null;

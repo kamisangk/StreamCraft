@@ -22,7 +22,7 @@ public record PipelineRuntimeView(
         return state() == State.RUNNING;
     }
 
-    public enum State { RUNNING, FAILED, STOPPED, UNKNOWN, NOT_RUN, VERIFYING }
+    public enum State { RUNNING, FAILED, STOPPED, UNKNOWN, NOT_RUN, VERIFYING, TRANSITION }
 
     public State state() {
         return switch (snapshot.statusResolution().runtimeState()) {
@@ -30,8 +30,9 @@ public record PipelineRuntimeView(
             case "FAILED" -> State.FAILED;
             case "CANCELED", "FINISHED", "STOPPED" -> State.STOPPED;
             case "NOT_RUN" -> State.NOT_RUN;
-            case "UNKNOWN" -> State.UNKNOWN;
-            default -> State.VERIFYING;
+            case "VERIFYING" -> State.VERIFYING;
+            case "CREATED", "INITIALIZING", "CANCELLING", "CANCELING", "RESTARTING", "RECONCILING", "FAILING", "SUSPENDED" -> State.TRANSITION;
+            default -> State.UNKNOWN;
         };
     }
 

@@ -21,10 +21,13 @@ public record BoundaryMetrics(Long sourceOutputRecords, Long sinkInputRecords,
         try {
             var nodes = JSON.readTree(definition).path("nodes");
             if (!nodes.isArray()) return UNKNOWN;
+            var countOnly = new BoundaryMetrics(null, null, 0, null, 0, null, nodes.size(), false);
             var measured = new HashMap<String, NodeMetrics>();
-            if (metrics != null && metrics.getNodeMetrics() != null) {
+            if (metrics != null && metrics.getNodeMetrics() != null
+                    && (metrics.getCollectionStatus() == RuntimeDataAvailability.AVAILABLE
+                    || metrics.getCollectionStatus() == RuntimeDataAvailability.PARTIAL)) {
                 for (var value : metrics.getNodeMetrics()) {
-                    if (measured.put(value.getNodeId(), value) != null) return UNKNOWN;
+                    if (value == null || measured.put(value.getNodeId(), value) != null) return countOnly;
                 }
             }
             var ids = new HashSet<String>();
@@ -33,7 +36,7 @@ public record BoundaryMetrics(Long sourceOutputRecords, Long sinkInputRecords,
             boolean complete = true;
             for (var node : nodes) {
                 String id = node.path("id").asText("");
-                if (id.isBlank() || !ids.add(id)) return UNKNOWN;
+                if (id.isBlank() || !ids.add(id)) return countOnly;
                 NodeMetrics metric = measured.get(id);
                 boolean valid = metric != null && (metric.getCollectionStatus() == RuntimeDataAvailability.AVAILABLE
                         || metric.getCollectionStatus() == RuntimeDataAvailability.PARTIAL
@@ -44,7 +47,7 @@ public record BoundaryMetrics(Long sourceOutputRecords, Long sinkInputRecords,
                     case "SOURCE" -> sources.add(output);
                     case "SINK" -> sinks.add(input);
                     case "TRANSFORM" -> complete &= input != null && input >= 0 && output != null && output >= 0;
-                    default -> { return UNKNOWN; }
+                    default -> { return countOnly; }
                 }
             }
             return new BoundaryMetrics(sources.total(), sinks.total(), sources.measured, sources.expected,
@@ -59,14 +62,20 @@ public record BoundaryMetrics(Long sourceOutputRecords, Long sinkInputRecords,
         var sources = new Direction();
         var sinks = new Direction();
         int nodes = 0;
+        boolean rolesKnown = true;
         boolean complete = true;
         for (var value : values) {
             if (value.nodeCount == null) return UNKNOWN;
             nodes += value.nodeCount;
+            if (value.sourceCount == null || value.sinkCount == null) {
+                rolesKnown = false;
+                continue;
+            }
             complete &= value.complete;
             sources.include(value.sourceOutputRecords, value.measuredSources, value.sourceCount);
             sinks.include(value.sinkInputRecords, value.measuredSinks, value.sinkCount);
         }
+        if (!rolesKnown) return new BoundaryMetrics(null, null, 0, null, 0, null, nodes, false);
         return new BoundaryMetrics(sources.total(), sinks.total(), sources.measured, sources.expected,
                 sinks.measured, sinks.expected, nodes, complete && sources.total() != null && sinks.total() != null);
     }

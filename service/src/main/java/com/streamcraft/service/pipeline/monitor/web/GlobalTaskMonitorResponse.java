@@ -26,7 +26,8 @@ public record GlobalTaskMonitorResponse(
             Integer healthScore,
             int unknownTasks,
             int notRunTasks,
-            int verifyingTasks) {
+            int verifyingTasks,
+            int transitioningTasks) {
     }
 
     public record StatusBucket(
@@ -57,6 +58,7 @@ public record GlobalTaskMonitorResponse(
             PipelineRunStatus storedStatus,
             Instant observedAt,
             Instant sampledAt,
+            String metricsReason,
             @JsonUnwrapped BoundaryMetrics boundary) {
 
         public Integer nodeCount() { return boundary.nodeCount(); }
@@ -93,7 +95,7 @@ public record GlobalTaskMonitorResponse(
                     false,
                     null,
                     null,
-                    "UNKNOWN", null, null, null, null, new BoundaryMetrics(null, null, 0, null, 0, null, nodeCount, false));
+                    "UNKNOWN", null, null, null, null, null, new BoundaryMetrics(null, null, 0, null, 0, null, nodeCount, false));
         }
     }
 

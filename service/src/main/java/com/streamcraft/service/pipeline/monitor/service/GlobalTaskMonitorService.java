@@ -65,7 +65,8 @@ public class GlobalTaskMonitorService {
                 cards.size(), statistics.count(State.RUNNING), statistics.count(State.FAILED),
                 statistics.count(State.STOPPED), connectedRuntimeTargets, totalRuntimeTargets,
                 totalSlots, usedSlots, availableSlots, statistics.healthScore(),
-                statistics.count(State.UNKNOWN), statistics.count(State.NOT_RUN), statistics.count(State.VERIFYING));
+                statistics.count(State.UNKNOWN), statistics.count(State.NOT_RUN), statistics.count(State.VERIFYING),
+                statistics.count(State.TRANSITION));
         var distribution = Arrays.stream(State.values())
                 .map(state -> new GlobalTaskMonitorResponse.StatusBucket(state.name(), statistics.count(state)))
                 .toList();
@@ -80,7 +81,7 @@ public class GlobalTaskMonitorService {
         return switch (card.monitorStatus()) {
             case "FAILED" -> 0;
             case "UNKNOWN" -> 1;
-            case "VERIFYING" -> 2;
+            case "VERIFYING", "TRANSITION" -> 2;
             case "RUNNING" -> card.boundary().complete() ? 4 : 3;
             default -> 5;
         };
@@ -113,7 +114,7 @@ public class GlobalTaskMonitorService {
                 runtimeView.runtimeStatusUnavailableReason(),
                 resolution.runtimeState(), resolution.unavailableReason(), resolution.storedStatus(),
                 resolution.observedAt(), snapshot.metrics() == null ? null : snapshot.metrics().getSampledAt(),
-                snapshot.boundary());
+                snapshot.metricsUnavailableReason(), snapshot.boundary());
     }
 
     private int safeInt(Integer value) {

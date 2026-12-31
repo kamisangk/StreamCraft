@@ -34,6 +34,18 @@ class BoundaryMetricsTests {
         assertThat(BoundaryMetrics.aggregate(List.of()).sinkInputRecords()).isNull();
     }
 
+    @Test
+    void preservesKnownGraphSizeAndRejectsStaleCountersWithoutLosingMeasuredZeros() {
+        var unknown = BoundaryMetrics.read(GRAPH.replace("SOURCE", "unknown"), null);
+        assertThat(BoundaryMetrics.aggregate(List.of(unknown)).nodeCount()).isEqualTo(4);
+        String graph = GRAPH.replace("TRANSFORM", "SOURCE");
+        var metrics = new PipelineMetrics();
+        metrics.setNodeMetrics(List.of(new NodeMetrics("s", "", null, 4L), new NodeMetrics("f", "", null, 0L)));
+        assertThat(BoundaryMetrics.read(graph, metrics).sourceOutputRecords()).isEqualTo(4L);
+        metrics.setCollectionStatus(com.streamcraft.service.pipeline.model.RuntimeDataAvailability.UNAVAILABLE);
+        assertThat(BoundaryMetrics.read(graph, metrics).sourceOutputRecords()).isNull();
+    }
+
     private BoundaryMetrics read(Long source, Long left, Long right) {
         var metrics = new PipelineMetrics();
         String reason = "NODE_METRICS_PARTIALLY_EXPOSED";

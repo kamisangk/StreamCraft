@@ -47,7 +47,8 @@ public class OverviewService {
                 statistics.count(State.RUNNING), statistics.count(State.STOPPED),
                 statistics.count(State.FAILED) + statistics.count(State.UNKNOWN) + statistics.missing(),
                 statistics.latestSubmittedAt(), statistics.count(State.UNKNOWN), statistics.count(State.FAILED),
-                statistics.count(State.NOT_RUN), statistics.count(State.VERIFYING));
+                statistics.count(State.NOT_RUN), statistics.count(State.VERIFYING),
+                statistics.count(State.TRANSITION));
 
         return new OverviewResponse(
                 summary,

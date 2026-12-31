@@ -57,6 +57,18 @@ class RuntimeStatisticsTests {
         assertThat(overview.getOverview().runtimeSnapshot().boundary()).isEqualTo(response.runtimeSnapshot().boundary());
     }
 
+    @Test
+    void transitionAndVerificationStayDistinctFromRunningAndFromUnknownStates() {
+        var rows = List.of(snapshot("INITIALIZING", null), snapshot("VERIFYING", null), snapshot("FUTURE", null));
+        when(query.listRuntimeSnapshots(null)).thenReturn(rows);
+        var summary = monitor.getMonitor().summary();
+        assertThat(summary.transitioningTasks()).isOne();
+        assertThat(summary.verifyingTasks()).isOne();
+        assertThat(summary.unknownTasks()).isOne();
+        assertThat(summary.runningTasks()).isZero();
+        assertThat(overview.getOverview().summary().transitioningPipelines()).isOne();
+    }
+
     private PipelineRuntimeSnapshot snapshot(String state, PipelineMetrics metrics) {
         var pipeline = new Pipeline();
         pipeline.setLastRunStatus(PipelineRunStatus.RUNNING);

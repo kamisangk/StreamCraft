@@ -23,7 +23,8 @@ public record OverviewResponse(
             int unknownPipelines,
             int failedPipelines,
             int notRunPipelines,
-            int verifyingPipelines) {
+            int verifyingPipelines,
+            int transitioningPipelines) {
     }
 
     public record RuntimeSnapshot(
@@ -66,6 +67,7 @@ public record OverviewResponse(
             PipelineRunStatus storedStatus,
             Instant observedAt,
             Instant sampledAt,
+            String metricsReason,
             @JsonUnwrapped BoundaryMetrics boundary) {
 
         public PipelineRow(
@@ -95,7 +97,7 @@ public record OverviewResponse(
                     false,
                     null,
                     null,
-                    "UNKNOWN", null, null, null, null, null);
+                    "UNKNOWN", null, null, null, null, null, null);
         }
     }
 }

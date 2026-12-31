@@ -40,7 +40,8 @@ final class OverviewPipelineRowMapper {
                 runtimeView.runtimeStatusSource(),
                 runtimeView.runtimeStatusUnavailableReason(),
                 resolution.runtimeState(), resolution.unavailableReason(), resolution.storedStatus(),
-                resolution.observedAt(), metrics == null ? null : metrics.getSampledAt(), runtimeView.snapshot().boundary());
+                resolution.observedAt(), metrics == null ? null : metrics.getSampledAt(),
+                runtimeView.snapshot().metricsUnavailableReason(), runtimeView.snapshot().boundary());
     }
 
     private String metricsUnavailableReason(PipelineRuntimeView runtimeView) {
