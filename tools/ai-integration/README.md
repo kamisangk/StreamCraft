@@ -68,3 +68,21 @@ source "$D/mysql.env"
 4. 单实例巡检可单独开放。核对未来三次触发时间、重复请求、暂停及模型不可用时的事实报告。
 
 出现异常时先暂停相关计划，关闭受影响的新操作入口并重启 Service。保留工作台用于核查历史及原 JobID。关闭开关不会取消 Flink 作业。结果不明时不要重复提交，遇到 `NEEDS_REVIEW` 或 `RECOVERY_REQUIRED` 应人工核查。回滚需重新审核并发布为新版本，已写出的数据不会撤销。确认所有在途操作已妥善处理且 Service 和 Core 兼容后，才能回退程序。保留迁移数据、运行锁、快照、原目标、凭据及保存点。
+
+## P7 独立演示流
+
+仅在没有其他运行作业的本机专用测试实例执行。使用上面的实验环境变量和 lab.py 启动该实例后，可在前台启动持续输入。脚本创建随机前缀的两个 Kafka 主题和一张 MySQL 测试表，保存并手动提交一个并行度为 1 的演示任务。每批 3 个编号订单，金额 75 的订单投到 Kafka，150 和 225 投到 MySQL。每批读取真实输出做核对，默认在核对完成后等待 5 秒再发下一批。
+
+~~~bash
+source temp/test/env
+source "$D/mysql.env"
+/usr/bin/python3 -B tools/ai-integration/stream_demo.py start "$D/lab"
+~~~
+
+查看脚本打印的任务编号和监控页面。按 Ctrl+C 只结束数据生产和核对，Flink 作业继续运行。服务重启或提交结果不确定时不要重新提交。先对照实验目录的 stream-demo.json 检查目标、JobID 和资源前缀。保留演示时不要清理资源。
+
+清理时先结束生产进程，在该实例的任务管理中停止相应任务并确认终态。保持 Flink 可用，执行下列命令仅清理该次运行回执所列的两个主题和表。历史任务会保留。若创建中断且回执缺少 JobID，需先核查部署记录和实际资源，禁止盲目清理。
+
+~~~bash
+/usr/bin/python3 -B tools/ai-integration/stream_demo.py cleanup "$D/lab"
+~~~

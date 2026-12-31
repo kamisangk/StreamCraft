@@ -74,6 +74,21 @@ def boot(stack, work, dist, core, storage):
     return api
 
 
+def order_graph(name, broker, port, database, credentials):
+    incoming, outgoing = name + '_in', name + '_out'
+    return dict(nodes=[
+        dict(id='s', name='orders', type='SOURCE', operator='KAFKA_SOURCE', config=dict(authType='NONE',
+             bootstrapServers=broker, topics=[incoming], groupId=name, consumeMode='earliest', format='JSON')),
+        dict(id='f', name='gate', type='TRANSFORM', operator='FILTER', config=dict(condition='amount >= 100', onError='REJECT')),
+        dict(id='m', name='matched', type='SINK', operator='MYSQL_SINK', config=dict(**credentials, table=name,
+             url=f'jdbc:mysql://127.0.0.1:{port}/{database}?allowPublicKeyRetrieval=true&useSSL=false',
+             fields=['id', 'amount'], writeMode='INSERT', batchSize=1)),
+        dict(id='k', name='rejected', type='SINK', operator='KAFKA_SINK', config=dict(authType='NONE',
+             bootstrapServers=broker, topic=outgoing, format='JSON', deliveryGuarantee='AT_LEAST_ONCE'))],
+        edges=[dict(id=a+b, sourceNodeId=a, sourcePortId=p, targetNodeId=b, targetPortId='records')
+               for a, p, b in [('s', 'records', 'f'), ('f', 'matched', 'm'), ('f', 'rejected', 'k')]])
+
+
 def fixture(stack):
     env = os.environ
     broker = env['P5_KAFKA']
@@ -97,17 +112,7 @@ def fixture(stack):
     cursor = database_conn.cursor()
     cursor.execute(f'CREATE TABLE {name} (id INT, amount INT)')
     stack.callback(cursor.execute, f'DROP TABLE {name}')
-    graph = dict(nodes=[
-        dict(id='s', name='orders', type='SOURCE', operator='KAFKA_SOURCE', config=dict(authType='NONE',
-             bootstrapServers=broker, topics=[incoming], groupId=name, consumeMode='earliest', format='JSON')),
-        dict(id='f', name='gate', type='TRANSFORM', operator='FILTER', config=dict(condition='amount >= 100', onError='REJECT')),
-        dict(id='m', name='matched', type='SINK', operator='MYSQL_SINK', config=dict(**credentials, table=name,
-             url=f'jdbc:mysql://127.0.0.1:{port}/{database}?allowPublicKeyRetrieval=true&useSSL=false',
-             fields=['id', 'amount'], writeMode='INSERT', batchSize=1)),
-        dict(id='k', name='rejected', type='SINK', operator='KAFKA_SINK', config=dict(authType='NONE',
-             bootstrapServers=broker, topic=outgoing, format='JSON', deliveryGuarantee='AT_LEAST_ONCE'))],
-        edges=[dict(id=a+b, sourceNodeId=a, sourcePortId=p, targetNodeId=b, targetPortId='records')
-               for a, p, b in [('s', 'records', 'f'), ('f', 'matched', 'm'), ('f', 'rejected', 'k')]])
+    graph = order_graph(name, broker, port, database, credentials)
     rows, rejects, received = [], [], []
 
     def publish(start, threshold):
