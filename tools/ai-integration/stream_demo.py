@@ -54,16 +54,18 @@ def run(args):
     with pymysql.connect(host='127.0.0.1', port=port, user=credentials['username'], password=credentials['password'],
                          database=db, autocommit=True) as connection:
         cursor = connection.cursor()
-        if args.action == 'cleanup':
+        if args.action != 'start':
             record = json.loads(marker.read_text())
             require(record['scope'] == scope, 'Review the original lab before cleanup')
             name, job = record['resource'], record['job']
             require(re.fullmatch('p7_[a-f0-9]{32}', name) and re.fullmatch('[a-f0-9]{32}', job), 'Invalid receipt')
             status = get(flink + '/jobs/' + job)
-            require(status['jid'] == job and status['state'] in ('CANCELED', 'FINISHED', 'FAILED'),
-                    'Stop the demo in the console and wait for the terminal state first')
+            require(status['jid'] == job, 'Job identity changed')
             require(api('pipelines/' + str(record['pipeline']))['lastJobId'] == job,
                     'Pipeline has a different execution')
+        if args.action == 'cleanup':
+            require(status['state'] in ('CANCELED', 'FINISHED', 'FAILED'),
+                    'Stop the demo in the console and wait for the terminal state first')
             topics = admin.list_topics(timeout=10).topics
             for topic in [name + '_in', name + '_out']:
                 if topic in topics:
@@ -71,28 +73,33 @@ def run(args):
             cursor.execute('DROP TABLE IF EXISTS ' + name)
             marker.unlink()
             return
-        require(not marker.exists(), 'A demo receipt already exists')
-        require(not get(flink + '/overview')['jobs-running'], 'Use an idle, dedicated lab')
-        name = 'p7_' + uuid4().hex
-        incoming, outgoing = name + '_in', name + '_out'
-        record = dict(scope=scope, resource=name)
-        marker.write_text(json.dumps(record))
-        for result in admin.create_topics([NewTopic(topic, 1, 1) for topic in (incoming, outgoing)]).values():
-            result.result(20)
-        cursor.execute(f'CREATE TABLE {name} (id INT PRIMARY KEY, amount INT)')
-        graph = PROBE['order_graph'](name, broker, port, db, credentials)
-        for node, (x, y) in zip(graph['nodes'], [(40, 200), (360, 200), (680, 36), (680, 374)]):
-            node['ui'] = {'x': x, 'y': y}
-        pid = api('pipelines', dict(name='P7 · Kafka 订单实时分流 ' + name[-6:],
-                                     definitionJson=json.dumps(graph)))['id']
-        path = 'pipelines/' + str(pid)
-        record['pipeline'] = pid
-        marker.write_text(json.dumps(record))
-        saved = api(path + '/versions')
-        job = api(path + '/run', dict(parallelism=1, testMode=False, baseRevision=saved['editableRevision']))['lastJobId']
-        record['job'] = job
-        marker.write_text(json.dumps(record))
-        print('Submitted demo', pid, job, name, flush=True)
+        if args.action == 'resume':
+            require(status['state'] == 'RUNNING', 'Only resume input for a running demo')
+            path = 'pipelines/' + str(record['pipeline'])
+            incoming, outgoing = name + '_in', name + '_out'
+        else:
+            require(not marker.exists(), 'A demo receipt already exists')
+            require(not get(flink + '/overview')['jobs-running'], 'Use an idle, dedicated lab')
+            name = 'p7_' + uuid4().hex
+            incoming, outgoing = name + '_in', name + '_out'
+            record = dict(scope=scope, resource=name)
+            marker.write_text(json.dumps(record))
+            for result in admin.create_topics([NewTopic(topic, 1, 1) for topic in (incoming, outgoing)]).values():
+                result.result(20)
+            cursor.execute(f'CREATE TABLE {name} (id INT PRIMARY KEY, amount INT)')
+            graph = PROBE['order_graph'](name, broker, port, db, credentials)
+            for node, (x, y) in zip(graph['nodes'], [(40, 200), (360, 200), (680, 36), (680, 374)]):
+                node['ui'] = {'x': x, 'y': y}
+            pid = api('pipelines', dict(name='P7 · Kafka 订单实时分流 ' + name[-6:],
+                                         definitionJson=json.dumps(graph)))['id']
+            path = 'pipelines/' + str(pid)
+            record['pipeline'] = pid
+            marker.write_text(json.dumps(record))
+            saved = api(path + '/versions')
+            job = api(path + '/run', dict(parallelism=1, testMode=False, baseRevision=saved['editableRevision']))['lastJobId']
+            record['job'] = job
+            marker.write_text(json.dumps(record))
+            print('Submitted demo', pid, job, name, flush=True)
 
         def verified():
             version = api(path + '/versions')
@@ -101,10 +108,16 @@ def run(args):
         PROBE['wait'](verified)
         producer = Producer(kafka)
         consumer = Consumer({**kafka, 'group.id': name + '_check', 'enable.auto.commit': False})
-        consumer.assign([TopicPartition(outgoing, 0, 0)])
         try:
+            # Never replay a submission or an ambiguous batch after a Service restart.
+            end = consumer.get_watermark_offsets(TopicPartition(incoming, 0), timeout=10)[1]
+            sent = consumer.get_watermark_offsets(TopicPartition(outgoing, 0), timeout=10)[1]
+            cursor.execute(f'SELECT COUNT(*), COALESCE(MAX(id), 0) FROM {name}')
+            require(end == sent * 3 and cursor.fetchone() == (sent * 2, end), 'Review incomplete demo output first')
+            consumer.assign([TopicPartition(outgoing, 0, sent)])
+            start = end + 1
+            first = start
             # Check both external sinks for each batch, independently of the node counters.
-            start = 1
             while verified():
                 for index, amount in enumerate((75, 150, 225), start):
                     producer.produce(incoming, json.dumps(dict(id=index, amount=amount)).encode())
@@ -118,7 +131,7 @@ def run(args):
                     return [row[0] for row in cursor.fetchall()] == [start + 1, start + 2]
 
                 PROBE['wait'](matched, 45)
-                if start == 1 or (start - 1) % 30 == 0:
+                if start == first or (start - 1) % 30 == 0:
                     print('Verified input', start + 2, 'MySQL', (start + 2) // 3 * 2, 'Kafka', (start + 2) // 3, flush=True)
                 start += 3
                 time.sleep(args.interval)
@@ -128,7 +141,7 @@ def run(args):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['start', 'cleanup'])
+    parser.add_argument('action', choices=['start', 'resume', 'cleanup'])
     parser.add_argument('lab', type=Path)
     parser.add_argument('--interval', type=int, choices=range(2, 61), default=5, metavar='SECONDS')
     arguments = parser.parse_args()
