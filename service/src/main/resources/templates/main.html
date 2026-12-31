@@ -91,6 +91,7 @@
                             <span id="pipeline-monitor-health-score" class="mn-ring-score">--</span>
                         </div>
                         <div class="mn-module-meta">
+                            <p class="mn-tone-label" data-tone="none" th:text="#{main.health.basis}"></p>
                             <p id="pipeline-monitor-health-label" class="mn-tone-label" data-tone="none" th:text="#{main.health.waiting}">等待数据</p>
                             <p class="mn-kv">
                                 <span th:text="#{main.connectedRuntimeTargets.label}">运行目标:</span>
@@ -162,15 +163,16 @@
                         <div id="pipeline-monitor-realtime-legend" class="mn-legend">
                             <span id="pipeline-monitor-realtime-legend-input" class="mn-legend-item" data-series="in">
                                 <span class="mn-swatch mn-swatch-in"></span>
-                                <span>IN: <span id="pipeline-monitor-total-input" class="mn-legend-value">0</span></span>
+                                <span><span th:text="#{main.records.input}"></span> <span id="pipeline-monitor-total-input" class="mn-legend-value">--</span></span>
                             </span>
                             <span id="pipeline-monitor-realtime-legend-output" class="mn-legend-item" data-series="out">
                                 <span class="mn-swatch mn-swatch-out"></span>
-                                <span>OUT: <span id="pipeline-monitor-total-output" class="mn-legend-value">0</span></span>
+                                <span><span th:text="#{main.records.output}"></span> <span id="pipeline-monitor-total-output" class="mn-legend-value">--</span></span>
                             </span>
                         </div>
                     </header>
 
+                    <p class="mn-tone-label" data-tone="none" th:text="#{main.realtime.scope}"></p>
                     <div id="pipeline-monitor-realtime-plot" class="mn-plot">
                         <div id="pipeline-monitor-realtime-y-axis" class="mn-plot-y">
                             <span th:text="#{main.recordsLabel}">记录数</span>
@@ -1456,6 +1458,9 @@
     let monitorRefreshIntervalId = null;
 
     const monitorStatusMeta = {
+        UNKNOWN: { tone: 'degraded', labelKey: 'main.status.unknown', fallback: 'Unknown', color: 'var(--sc-warning)' },
+        VERIFYING: { tone: 'degraded', labelKey: 'main.status.verifying', fallback: 'In transition', color: 'var(--sc-accent)' },
+        NOT_RUN: { tone: 'stopped', labelKey: 'main.status.notRun', fallback: 'Not submitted', color: 'var(--sc-muted)' },
         FAILED: { tone: 'failed', labelKey: 'main.status.failed', fallback: 'Failed', color: 'var(--sc-danger)' },
         DEGRADED: { tone: 'degraded', labelKey: 'main.status.degraded', fallback: 'Degraded', color: 'var(--sc-warning)' },
         RUNNING: { tone: 'running', labelKey: 'main.status.running', fallback: 'Running', color: 'var(--sc-success)' },
@@ -1488,7 +1493,7 @@
         if (Number.isNaN(date.getTime())) {
             return '--';
         }
-        return date.toLocaleString('zh-CN', { hour12: false });
+        return date.toLocaleString(document.documentElement.lang || undefined, { hour12: false });
     }
 
     function formatCompactCount(value) {
@@ -1555,16 +1560,23 @@
         const safeSummary = summary && typeof summary === 'object' ? summary : {};
         const safeMetadata = metadata && typeof metadata === 'object' ? metadata : {};
 
-        const hasHealthScore = Number.isFinite(safeSummary.healthScore);
-        const clampedHealthScore = hasHealthScore ? Math.max(0, Math.min(100, safeSummary.healthScore)) : 0;
-        const healthTone = !hasHealthScore ? 'none' : (clampedHealthScore >= 80 ? 'good' : clampedHealthScore >= 50 ? 'warn' : 'bad');
-        monitorHealthScore.textContent = hasHealthScore ? `${clampedHealthScore}` : '--';
-        monitorHealthRing.setAttribute('stroke-dasharray', `${clampedHealthScore}, 100`);
-        monitorHealthRing.style.color = healthTone === 'good' ? 'var(--sc-success)' : healthTone === 'warn' ? 'var(--sc-warning)' : 'var(--sc-danger)';
-        monitorHealthLabel.dataset.tone = healthTone;
-        monitorHealthLabel.textContent = hasHealthScore
-            ? (clampedHealthScore >= 80 ? t('main.health.good', 'Overall healthy') : clampedHealthScore >= 50 ? t('main.health.warn', 'Keep watching') : t('main.health.critical', 'Check immediately'))
-            : t('main.notProvided', 'Not provided');
+        const assessed = safeSummary.runningTasks + safeSummary.failedTasks + safeSummary.unknownTasks;
+        const hasScore = assessed > 0 && Number.isFinite(safeSummary.healthScore);
+        const score = hasScore ? Math.max(0, Math.min(100, safeSummary.healthScore)) : 0;
+        const gaps = safeMetadata.skippedLiveMetricsCount || 0;
+        const tone = !hasScore ? 'none' : safeSummary.failedTasks ? 'bad'
+            : safeSummary.unknownTasks || gaps ? 'warn' : 'good';
+        monitorHealthScore.textContent = hasScore ? String(score) : '--';
+        monitorHealthRing.setAttribute('stroke-dasharray', score + ', 100');
+        monitorHealthRing.style.color = tone === 'good' ? 'var(--sc-success)' : tone === 'warn' ? 'var(--sc-warning)' : 'var(--sc-danger)';
+        monitorHealthLabel.dataset.tone = tone;
+        const reasons = [];
+        if (safeSummary.failedTasks) reasons.push(t('main.status.failed', 'Failed') + ' ' + safeSummary.failedTasks);
+        if (safeSummary.unknownTasks) reasons.push(t('main.health.unknown', 'Status unverified') + ' ' + safeSummary.unknownTasks);
+        if (gaps) reasons.push(t('main.health.gap', 'Metrics incomplete') + ' ' + gaps);
+        monitorHealthLabel.textContent = reasons.join(' · ') || (hasScore ? t('main.health.good', 'Overall healthy')
+            : !safeSummary.totalTasks ? t('main.status.noTasks', 'No tasks yet')
+            : safeSummary.verifyingTasks ? t('main.status.verifying', 'In transition') : t('main.health.idle', 'No running jobs'));
 
         const hasConnectedRuntimeTargets = Number.isFinite(safeSummary.connectedRuntimeTargets);
         const hasTotalRuntimeTargets = Number.isFinite(safeSummary.totalRuntimeTargets);
@@ -1636,7 +1648,7 @@
         let offset = 0;
         return statusDistribution.map((bucket) => {
             const safeBucket = bucket && typeof bucket === 'object' ? bucket : {};
-            const meta = monitorStatusMeta[safeBucket.monitorStatus] ?? monitorStatusMeta.STOPPED;
+            const meta = monitorStatusMeta[safeBucket.monitorStatus] ?? monitorStatusMeta.UNKNOWN;
             const count = Number.isFinite(safeBucket.count) ? safeBucket.count : 0;
             if (count <= 0) {
                 return '';
@@ -1674,8 +1686,9 @@
 
         safeStatusDistribution.forEach((bucket) => {
             const safeBucket = bucket && typeof bucket === 'object' ? bucket : {};
-            const meta = monitorStatusMeta[safeBucket.monitorStatus] ?? monitorStatusMeta.STOPPED;
+            const meta = monitorStatusMeta[safeBucket.monitorStatus] ?? monitorStatusMeta.UNKNOWN;
             const count = Number.isFinite(safeBucket.count) ? safeBucket.count : 0;
+            if (!count && safeBucket.monitorStatus !== 'RUNNING') return;
             const ratio = Math.round((count / totalTasks) * 100);
 
             const chip = document.createElement('span');
@@ -1727,6 +1740,12 @@
         }
     }
 
+    function coveredCount(value, measured, expected) {
+        const coverage = Number.isInteger(expected) && expected > 0 && Number.isInteger(measured)
+            ? ' (' + measured + '/' + expected + ')' : '';
+        return formatCompactCount(value) + coverage;
+    }
+
     function renderCards(cards = []) {
         const safeCards = Array.isArray(cards) ? cards : [];
         if (safeCards.length === 0) {
@@ -1740,21 +1759,23 @@
 
         monitorCards.innerHTML = safeCards.map((card, index) => {
             const safeCard = card && typeof card === 'object' ? card : {};
-            const statusKey = (safeCard.monitorStatus || 'STOPPED').toUpperCase();
-            const meta = monitorStatusMeta[statusKey] ?? monitorStatusMeta.STOPPED;
-            const metricsAvailable = !!safeCard.metricsAvailable;
-            const collectionStatus = metricsCollectionStatus(safeCard);
+            const statusKey = (safeCard.monitorStatus || 'UNKNOWN').toUpperCase();
+            const meta = monitorStatusMeta[statusKey] ?? monitorStatusMeta.UNKNOWN;
+            const collectionStatus = safeCard.complete ? 'AVAILABLE' : metricsCollectionStatus(safeCard);
             const collectionTone = metricsStatusTone(collectionStatus);
-            const inputRecords = metricsAvailable ? formatCompactCount(safeCard.totalInputRecords) : t('main.notProvided', 'Not provided');
-            const outputRecords = metricsAvailable ? formatCompactCount(safeCard.totalOutputRecords) : t('main.notProvided', 'Not provided');
-            const duration = metricsAvailable ? formatDuration(safeCard.durationMillis) : t('main.notProvided', 'Not provided');
-            const collectionStatusCopy = metricsStatusCopy(safeCard, collectionStatus);
+            const inputRecords = coveredCount(safeCard.sourceOutputRecords, safeCard.measuredSources, safeCard.sourceCount);
+            const outputRecords = coveredCount(safeCard.sinkInputRecords, safeCard.measuredSinks, safeCard.sinkCount);
+            const duration = formatDuration(safeCard.durationMillis);
+            const collectionStatusCopy = escapeHtml(metricsStatusCopy(safeCard, collectionStatus));
+            const reason = safeCard.runtimeReason;
+            const reasonText = reason && reason !== 'OK' ? t('main.reason.' + reason,
+                t('main.reason.UNAVAILABLE', 'Observation unavailable')) : '';
             const updatedAt = formatMonitorTimestamp(safeCard.updatedAt);
             const safePipelineId = Number.isFinite(safeCard.pipelineId) ? safeCard.pipelineId : null;
             const safeNameRaw = safeCard.pipelineName || (safePipelineId !== null ? `Pipeline-${safePipelineId}` : t('main.notProvided', 'Not provided'));
             const safeRuntimeTargetRaw = safeCard.runtimeTargetLabel || t('main.notProvided', 'Not provided');
             const safeJobIdRaw = safeCard.jobId || t('main.notProvided', 'Not provided');
-            const runStatusRaw = safeCard.runStatus || t('main.notProvided', 'Not provided');
+            const runStatusRaw = safeCard.storedStatus || t('main.notProvided', 'Not provided');
             const safeName = escapeHtml(safeNameRaw);
             const safeRuntimeTarget = escapeHtml(safeRuntimeTargetRaw);
             const safeJobId = escapeHtml(safeJobIdRaw);
@@ -1774,13 +1795,16 @@
                             <i data-lucide="arrow-up-right" class="mn-card-link-icon" aria-hidden="true"></i>
                         </a>
                     </header>
-                    <p class="mn-card-status"><span class="mn-card-status-dot" aria-hidden="true"></span>${monitorStatusMetaLabel(meta)}</p>
+                    <p class="mn-card-status"><span class="mn-card-status-dot" aria-hidden="true"></span>${monitorStatusMetaLabel(meta)}${safeCard.runtimeState && safeCard.runtimeState !== statusKey ? ' · ' + escapeHtml(safeCard.runtimeState) : ''}</p>
                     <div class="mn-card-rows">
                         ${monitorRow(t('main.records.input', 'Input'), inputRecords)}
                         ${monitorRow(t('main.records.output', 'Output'), outputRecords)}
                         ${monitorRow(t('main.records.runtime', 'Runtime'), duration)}
                         ${monitorRow(t('main.records.nodes', 'Nodes'), Number.isFinite(safeCard.nodeCount) ? safeCard.nodeCount : '--')}
                         ${monitorRow(t('main.records.status', 'Metrics status'), collectionStatusCopy, collectionTone)}
+                        ${reasonText ? monitorRow(t('main.records.reason', 'Reason'), escapeHtml(reasonText), 'warn') : ''}
+                        ${monitorRow(t('main.records.observed', 'Status observed'), formatMonitorTimestamp(safeCard.observedAt))}
+                        ${monitorRow(t('main.records.sampled', 'Metrics sampled'), formatMonitorTimestamp(safeCard.sampledAt))}
                         ${monitorRow(t('main.records.updatedAt', 'Updated at'), updatedAt)}
                         ${monitorRow(t('main.records.runtimeTarget', 'Runtime target'), safeRuntimeTarget)}
                         ${monitorRow(t('main.records.jobId', 'Job ID'), safeJobId)}
@@ -1793,16 +1817,24 @@
         window.StreamCraftIcons?.refresh();
     }
 
-    function appendMonitorRealtimeSample(snapshot, sampledAt = Date.now()) {
-        const sampledInput = Number(snapshot?.totalInputRecords);
-        const sampledOutput = Number(snapshot?.totalOutputRecords);
-        if (!Number.isFinite(sampledInput) || !Number.isFinite(sampledOutput)) {
+    function appendMonitorRealtimeSample(snapshot, sampledAt, execution) {
+        const sampledInput = snapshot?.sourceOutputRecords;
+        const sampledOutput = snapshot?.sinkInputRecords;
+        const last = monitorRealtimeSamples.at(-1);
+        if (!Number.isFinite(sampledAt) || !Number.isFinite(sampledInput) || !Number.isFinite(sampledOutput)) {
+            monitorRealtimeSamples = [];
             return false;
         }
 
+        if (last && (last.execution !== execution || sampledAt <= last.timestamp
+            || sampledAt - last.timestamp > 2 * PIPELINE_MONITOR_POLL_INTERVAL_MS
+            || sampledInput < last.totalInputRecords || sampledOutput < last.totalOutputRecords)) {
+            monitorRealtimeSamples = [];
+        }
         const includedPipelineCount = Number(snapshot?.includedPipelineCount);
         const missingPipelineCount = Number(snapshot?.missingPipelineCount);
         monitorRealtimeSamples.push({
+            execution,
             timestamp: sampledAt,
             totalInputRecords: sampledInput,
             totalOutputRecords: sampledOutput,
@@ -1929,7 +1961,7 @@
             empty.classList.remove('hidden');
             yAxis.innerHTML = `
                 <div class="mn-axis-y">
-                    ${Array.from({ length: 5 }, () => '<span>0</span>').join('')}
+                    ${Array.from({ length: 5 }, () => '<span>--</span>').join('')}
                 </div>
             `;
             hideMonitorRealtimePoint();
@@ -1996,8 +2028,8 @@
         crosshair.classList.remove('hidden');
         tooltip.innerHTML = `
             <div class="mn-tooltip-time">${new Date(sample.timestamp).toLocaleTimeString('zh-CN', { hour12: false })}</div>
-            <div class="mn-tooltip-row" data-series="in">${t('main.records.input', 'Input')}: ${Number(sample.totalInputRecords ?? 0).toLocaleString('zh-CN')}</div>
-            <div class="mn-tooltip-row" data-series="out">${t('main.records.output', 'Output')}: ${Number(sample.totalOutputRecords ?? 0).toLocaleString('zh-CN')}</div>
+            <div class="mn-tooltip-row" data-series="in">${t('main.records.input', 'Input')}: ${Number(sample.totalInputRecords ?? 0).toLocaleString(document.documentElement.lang || undefined)}</div>
+            <div class="mn-tooltip-row" data-series="out">${t('main.records.output', 'Output')}: ${Number(sample.totalOutputRecords ?? 0).toLocaleString(document.documentElement.lang || undefined)}</div>
         `;
         tooltip.classList.remove('hidden');
 
@@ -2101,27 +2133,19 @@
         }
 
         try {
-            const response = await fetch(monitorApiUrl, { headers: { 'Accept': 'application/json' } });
+            const response = await fetch(monitorApiUrl, { signal: AbortSignal.timeout(4500), headers: { 'Accept': 'application/json' } });
             if (!response.ok) {
                 throw new Error(`HTTP ${response.status}`);
             }
             const payload = await response.json();
             const safePayload = payload && typeof payload === 'object' ? payload : {};
-            const sampledAt = Date.now();
             const snapshot = safePayload.runtimeSnapshot || {};
-            appendMonitorRealtimeSample(snapshot, sampledAt);
-            if (monitorRealtimeTotalInput) {
-                const totalInputRecords = Number(snapshot?.totalInputRecords);
-                monitorRealtimeTotalInput.textContent = Number.isFinite(totalInputRecords)
-                    ? formatCompactCount(totalInputRecords)
-                    : '0';
-            }
-            if (monitorRealtimeTotalOutput) {
-                const totalOutputRecords = Number(snapshot?.totalOutputRecords);
-                monitorRealtimeTotalOutput.textContent = Number.isFinite(totalOutputRecords)
-                    ? formatCompactCount(totalOutputRecords)
-                    : '0';
-            }
+            const running = (safePayload.cards || []).filter(card => card.runtimeState === 'RUNNING');
+            const execution = JSON.stringify(running.map(card => [card.pipelineId, card.jobId]).sort());
+            const sampledAt = Math.max(...running.map(card => Date.parse(card.sampledAt)));
+            appendMonitorRealtimeSample(snapshot, sampledAt, execution);
+            monitorRealtimeTotalInput.textContent = formatCompactCount(snapshot.sourceOutputRecords);
+            monitorRealtimeTotalOutput.textContent = formatCompactCount(snapshot.sinkInputRecords);
             renderMonitorRealtimeChart();
             bindMonitorRealtimeInteractions();
             const latestSample = monitorRealtimeSamples[monitorRealtimeSamples.length - 1];
@@ -2130,7 +2154,7 @@
                 ? missingPipelineCount
                 : (latestSample?.missingPipelineCount ?? 0);
             if (effectiveMissingPipelineCount > 0) {
-                setMonitorRealtimeStatus(t('main.realtime.warning', 'Some tasks have no realtime metrics yet; trend includes only available tasks.'), 'warning');
+                setMonitorRealtimeStatus(t('main.realtime.warning', 'Some counters are missing. Only complete totals are shown.'), 'warning');
             } else {
                 setMonitorRealtimeStatus('');
             }
@@ -2139,6 +2163,7 @@
             renderCards(safePayload.cards);
             showMonitorState('content');
         } catch (error) {
+            monitorRealtimeSamples = [];
             monitorErrorMessage.textContent = t('main.realtime.error', 'Request {0} failed: {1}', [monitorApiUrl, error.message]);
             showMonitorState('error');
         } finally {
