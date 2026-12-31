@@ -68,6 +68,10 @@ public class PipelineCrudService {
 
     public void delete(Long id) {
         Pipeline pipeline = getStored(id);
+        // A 404 is a legacy display mapping only. It cannot authorize deletion of an unbound job.
+        if (pipeline.getLastRunStatus() == PipelineRunStatus.RUNNING && !snapshots.hasJobBinding(pipeline)) {
+            throw new IllegalArgumentException(messages.get("pipeline.error.jobUnconfirmed"));
+        }
         if (runtimeStateSupport.resolveRuntimeStatus(pipeline) == PipelineRunStatus.RUNNING) {
             throw new IllegalArgumentException(messages.get("pipeline.error.stopBeforeDeletion"));
         }

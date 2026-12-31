@@ -128,6 +128,18 @@ class PipelineExecutionSnapshotsTestCase {
     }
 
     @Test
+    void unboundLegacyRunningJobCannotBeDeletedOnMissingOrUnverifiableEvidence() {
+        first.setLastJobId("0123456789abcdef0123456789abcdef");
+        first.setLastRunStatus(PipelineRunStatus.RUNNING);
+        pipelines.saveAndFlush(first);
+        when(metrics.observeJob(any(), anyString())).thenReturn(
+                new JobObservation("JOB_NOT_FOUND", "UNKNOWN", null, null, null, null));
+        assertThatThrownBy(() -> crud.delete(first.getId())).isInstanceOf(IllegalArgumentException.class);
+        assertThat(pipelines.existsById(first.getId())).isTrue();
+        verify(gateway, never()).stop(any());
+    }
+
+    @Test
     void legacyRunsNeedExplicitTerminationBeforeRetry(@Autowired UiMessageService messages) {
         first.setLastJobId("0123456789abcdef0123456789abcdef");
         first.setLastRunStatus(PipelineRunStatus.RUNNING);
