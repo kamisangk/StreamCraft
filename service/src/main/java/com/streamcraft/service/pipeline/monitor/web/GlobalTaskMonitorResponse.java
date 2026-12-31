@@ -1,5 +1,8 @@
 package com.streamcraft.service.pipeline.monitor.web;
 
+import com.fasterxml.jackson.annotation.JsonUnwrapped;
+import com.streamcraft.service.pipeline.model.PipelineRunStatus;
+import com.streamcraft.service.pipeline.service.BoundaryMetrics;
 import java.time.Instant;
 import java.util.List;
 
@@ -20,7 +23,10 @@ public record GlobalTaskMonitorResponse(
             int totalSlots,
             int usedSlots,
             int availableSlots,
-            int healthScore) {
+            Integer healthScore,
+            int unknownTasks,
+            int notRunTasks,
+            int verifyingTasks) {
     }
 
     public record StatusBucket(
@@ -38,7 +44,6 @@ public record GlobalTaskMonitorResponse(
             Long durationMillis,
             Long totalInputRecords,
             Long totalOutputRecords,
-            int nodeCount,
             boolean metricsAvailable,
             String metricsUnavailableReason,
             Instant updatedAt,
@@ -46,7 +51,15 @@ public record GlobalTaskMonitorResponse(
             String runtimeStatusAvailability,
             boolean runtimeStatusAvailable,
             String runtimeStatusSource,
-            String runtimeStatusUnavailableReason) {
+            String runtimeStatusUnavailableReason,
+            String runtimeState,
+            String runtimeReason,
+            PipelineRunStatus storedStatus,
+            Instant observedAt,
+            Instant sampledAt,
+            @JsonUnwrapped BoundaryMetrics boundary) {
+
+        public Integer nodeCount() { return boundary.nodeCount(); }
 
         public TaskCard(
                 Long pipelineId,
@@ -72,7 +85,6 @@ public record GlobalTaskMonitorResponse(
                     durationMillis,
                     totalInputRecords,
                     totalOutputRecords,
-                    nodeCount,
                     metricsAvailable,
                     metricsUnavailableReason,
                     updatedAt,
@@ -80,15 +92,17 @@ public record GlobalTaskMonitorResponse(
                     "NOT_REQUESTED",
                     false,
                     null,
-                    null);
+                    null,
+                    "UNKNOWN", null, null, null, null, new BoundaryMetrics(null, null, 0, null, 0, null, nodeCount, false));
         }
     }
 
     public record RuntimeSnapshot(
-            long totalInputRecords,
-            long totalOutputRecords,
+            Long totalInputRecords,
+            Long totalOutputRecords,
             int includedPipelineCount,
-            int missingPipelineCount) {
+            int missingPipelineCount,
+            @JsonUnwrapped BoundaryMetrics boundary) {
     }
 
     public record Metadata(

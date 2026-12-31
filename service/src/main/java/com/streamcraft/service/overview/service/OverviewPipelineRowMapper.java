@@ -21,6 +21,8 @@ final class OverviewPipelineRowMapper {
     OverviewResponse.PipelineRow toResponse(PipelineRuntimeView runtimeView) {
         Pipeline pipeline = runtimeView.pipeline();
         Labels labels = parseLabels(pipeline.getDefinitionJson());
+        var resolution = runtimeView.snapshot().statusResolution();
+        var metrics = runtimeView.snapshot().metrics();
         return new OverviewResponse.PipelineRow(
                 pipeline.getId(),
                 pipeline.getName(),
@@ -36,7 +38,9 @@ final class OverviewPipelineRowMapper {
                 runtimeView.runtimeStatusAvailability(),
                 runtimeView.runtimeStatusAvailable(),
                 runtimeView.runtimeStatusSource(),
-                runtimeView.runtimeStatusUnavailableReason());
+                runtimeView.runtimeStatusUnavailableReason(),
+                resolution.runtimeState(), resolution.unavailableReason(), resolution.storedStatus(),
+                resolution.observedAt(), metrics == null ? null : metrics.getSampledAt(), runtimeView.snapshot().boundary());
     }
 
     private String metricsUnavailableReason(PipelineRuntimeView runtimeView) {

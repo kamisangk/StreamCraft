@@ -3,13 +3,18 @@ package com.streamcraft.service.pipeline.service;
 import com.streamcraft.service.pipeline.model.NodeMetrics;
 import com.streamcraft.service.pipeline.model.Pipeline;
 import com.streamcraft.service.pipeline.model.PipelineMetrics;
-import com.streamcraft.service.pipeline.model.PipelineRunStatus;
 import com.streamcraft.service.pipeline.model.RuntimeDataAvailability;
+import java.util.function.Function;
 
 public record PipelineRuntimeSnapshot(
         Pipeline pipeline,
         PipelineMetrics metrics,
-        PipelineRuntimeStatusResolution statusResolution) {
+        PipelineRuntimeStatusResolution statusResolution,
+        BoundaryMetrics boundary) {
+
+    public PipelineRuntimeSnapshot(Pipeline pipeline, PipelineMetrics metrics, PipelineRuntimeStatusResolution resolution) {
+        this(pipeline, metrics, resolution, BoundaryMetrics.read(pipeline.getDefinitionJson(), metrics));
+    }
 
     public PipelineRuntimeSnapshot(Pipeline pipeline, PipelineMetrics metrics) {
         this(
@@ -61,31 +66,29 @@ public record PipelineRuntimeSnapshot(
         return metrics == null ? null : metrics.getDuration();
     }
 
-    public long totalInputRecords() {
-        if (metrics == null || metrics.getNodeMetrics() == null) {
-            return 0L;
-        }
-        long total = 0L;
-        for (NodeMetrics nodeMetrics : metrics.getNodeMetrics()) {
-            total += nodeMetrics.getInputRecords() == null ? 0L : nodeMetrics.getInputRecords();
-        }
-        return total;
+    // Legacy operator subtotals. Business volume uses the separate boundary projection.
+    public Long totalInputRecords() {
+        return subtotal(NodeMetrics::getInputRecords);
     }
 
-    public long totalOutputRecords() {
-        if (metrics == null || metrics.getNodeMetrics() == null) {
-            return 0L;
-        }
-        long total = 0L;
-        for (NodeMetrics nodeMetrics : metrics.getNodeMetrics()) {
-            total += nodeMetrics.getOutputRecords() == null ? 0L : nodeMetrics.getOutputRecords();
-        }
-        return total;
+    public Long totalOutputRecords() {
+        return subtotal(NodeMetrics::getOutputRecords);
     }
 
-    public int nodeCount() {
-        return metrics == null || metrics.getNodeMetrics() == null
-                ? 0
-                : metrics.getNodeMetrics().size();
+    private Long subtotal(Function<NodeMetrics, Long> counter) {
+        if (!metricsAvailable()) return null;
+        Long sum = null;
+        for (NodeMetrics node : metrics.getNodeMetrics()) {
+            Long value = counter.apply(node);
+            if (value != null) {
+                if (value < 0 || sum != null && value > Long.MAX_VALUE - sum) return null;
+                sum = sum == null ? value : sum + value;
+            }
+        }
+        return sum;
+    }
+
+    public Integer nodeCount() {
+        return boundary.nodeCount();
     }
 }

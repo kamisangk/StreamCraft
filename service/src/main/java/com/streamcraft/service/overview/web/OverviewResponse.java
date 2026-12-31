@@ -1,5 +1,8 @@
 package com.streamcraft.service.overview.web;
 
+import com.fasterxml.jackson.annotation.JsonUnwrapped;
+import com.streamcraft.service.pipeline.model.PipelineRunStatus;
+import com.streamcraft.service.pipeline.service.BoundaryMetrics;
 import java.time.Instant;
 import java.util.List;
 
@@ -16,14 +19,19 @@ public record OverviewResponse(
             int runningPipelines,
             int stoppedPipelines,
             int unhealthyPipelines,
-            Instant latestSubmittedAt) {
+            Instant latestSubmittedAt,
+            int unknownPipelines,
+            int failedPipelines,
+            int notRunPipelines,
+            int verifyingPipelines) {
     }
 
     public record RuntimeSnapshot(
-            long totalInputRecords,
-            long totalOutputRecords,
+            Long totalInputRecords,
+            Long totalOutputRecords,
             int includedPipelineCount,
-            int missingPipelineCount) {
+            int missingPipelineCount,
+            @JsonUnwrapped BoundaryMetrics boundary) {
     }
 
     public record RuntimeTargetCapacity(
@@ -52,7 +60,13 @@ public record OverviewResponse(
             String runtimeStatusAvailability,
             boolean runtimeStatusAvailable,
             String runtimeStatusSource,
-            String runtimeStatusUnavailableReason) {
+            String runtimeStatusUnavailableReason,
+            String runtimeState,
+            String runtimeReason,
+            PipelineRunStatus storedStatus,
+            Instant observedAt,
+            Instant sampledAt,
+            @JsonUnwrapped BoundaryMetrics boundary) {
 
         public PipelineRow(
                 Long pipelineId,
@@ -80,7 +94,8 @@ public record OverviewResponse(
                     "NOT_REQUESTED",
                     false,
                     null,
-                    null);
+                    null,
+                    "UNKNOWN", null, null, null, null, null);
         }
     }
 }

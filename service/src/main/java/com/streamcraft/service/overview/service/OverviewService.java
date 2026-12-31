@@ -8,6 +8,8 @@ import com.streamcraft.service.overview.web.OverviewResponse;
 import com.streamcraft.service.pipeline.service.PipelineRuntimeQueryService;
 import com.streamcraft.service.pipeline.service.PipelineRuntimeSnapshot;
 import com.streamcraft.service.pipeline.service.PipelineRuntimeView;
+import com.streamcraft.service.pipeline.service.RuntimeStatistics;
+import com.streamcraft.service.pipeline.service.PipelineRuntimeView.State;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -32,26 +34,20 @@ public class OverviewService {
     public OverviewResponse getOverview() {
         FlinkRuntimeTarget runtimeTarget = runtimeTargetService.findTarget().orElse(null);
         List<PipelineRuntimeSnapshot> pipelineRuntimeSnapshots = pipelineRuntimeQueryService.listRuntimeSnapshots(runtimeTarget);
-        OverviewPipelineStatistics statistics = new OverviewPipelineStatistics();
+        RuntimeStatistics statistics = new RuntimeStatistics();
         List<OverviewResponse.PipelineRow> pipelineRows = buildPipelineRows(
                 pipelineRuntimeSnapshots,
                 runtimeTarget,
                 statistics);
-        OverviewPipelineStatistics.OverviewStatisticsSnapshot statisticsSnapshot = statistics.toSnapshot();
-
-        OverviewResponse.RuntimeSnapshot overviewRuntimeSnapshot = new OverviewResponse.RuntimeSnapshot(
-                statisticsSnapshot.totalInputRecords(),
-                statisticsSnapshot.totalOutputRecords(),
-                statisticsSnapshot.includedPipelineCount(),
-                statisticsSnapshot.missingPipelineCount());
-        OverviewResponse.Summary summary = new OverviewResponse.Summary(
-                totalRuntimeTargets(runtimeTarget),
-                connectedRuntimeTargets(runtimeTarget),
-                statisticsSnapshot.totalPipelineCount(),
-                statisticsSnapshot.runningPipelineCount(),
-                statisticsSnapshot.stoppedPipelineCount(),
-                statisticsSnapshot.unhealthyPipelineCount(),
-                statisticsSnapshot.latestSubmittedAt());
+        var overviewRuntimeSnapshot = new OverviewResponse.RuntimeSnapshot(
+                statistics.totalInputRecords(), statistics.totalOutputRecords(),
+                statistics.included(), statistics.missing(), statistics.boundary());
+        var summary = new OverviewResponse.Summary(
+                totalRuntimeTargets(runtimeTarget), connectedRuntimeTargets(runtimeTarget), pipelineRows.size(),
+                statistics.count(State.RUNNING), statistics.count(State.STOPPED),
+                statistics.count(State.FAILED) + statistics.count(State.UNKNOWN) + statistics.missing(),
+                statistics.latestSubmittedAt(), statistics.count(State.UNKNOWN), statistics.count(State.FAILED),
+                statistics.count(State.NOT_RUN), statistics.count(State.VERIFYING));
 
         return new OverviewResponse(
                 summary,
@@ -63,7 +59,7 @@ public class OverviewService {
     private List<OverviewResponse.PipelineRow> buildPipelineRows(
             List<PipelineRuntimeSnapshot> pipelineRuntimeSnapshots,
             FlinkRuntimeTarget runtimeTarget,
-            OverviewPipelineStatistics statistics) {
+            RuntimeStatistics statistics) {
         List<OverviewResponse.PipelineRow> pipelineRows = new ArrayList<>();
         for (PipelineRuntimeSnapshot pipelineSnapshot : pipelineRuntimeSnapshots) {
             PipelineRuntimeView runtimeView = PipelineRuntimeView.of(pipelineSnapshot, runtimeTarget);

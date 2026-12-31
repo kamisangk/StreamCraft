@@ -3,8 +3,6 @@ package com.streamcraft.service.pipeline.service;
 import com.streamcraft.service.runtime.model.RuntimeTargetStatus;
 import com.streamcraft.service.runtime.model.FlinkRuntimeTarget;
 import com.streamcraft.service.pipeline.model.Pipeline;
-import com.streamcraft.service.pipeline.model.PipelineRunStatus;
-import com.streamcraft.service.pipeline.model.RuntimeDataAvailability;
 
 public record PipelineRuntimeView(
         PipelineRuntimeSnapshot snapshot,
@@ -21,7 +19,20 @@ public record PipelineRuntimeView(
     }
 
     public boolean running() {
-        return pipeline().getLastRunStatus() == PipelineRunStatus.RUNNING;
+        return state() == State.RUNNING;
+    }
+
+    public enum State { RUNNING, FAILED, STOPPED, UNKNOWN, NOT_RUN, VERIFYING }
+
+    public State state() {
+        return switch (snapshot.statusResolution().runtimeState()) {
+            case "RUNNING" -> State.RUNNING;
+            case "FAILED" -> State.FAILED;
+            case "CANCELED", "FINISHED", "STOPPED" -> State.STOPPED;
+            case "NOT_RUN" -> State.NOT_RUN;
+            case "UNKNOWN" -> State.UNKNOWN;
+            default -> State.VERIFYING;
+        };
     }
 
     public boolean runtimeTargetConnected() {
@@ -73,15 +84,15 @@ public record PipelineRuntimeView(
         return snapshot.durationMillis();
     }
 
-    public long totalInputRecords() {
+    public Long totalInputRecords() {
         return snapshot.totalInputRecords();
     }
 
-    public long totalOutputRecords() {
+    public Long totalOutputRecords() {
         return snapshot.totalOutputRecords();
     }
 
-    public int nodeCount() {
+    public Integer nodeCount() {
         return snapshot.nodeCount();
     }
 
