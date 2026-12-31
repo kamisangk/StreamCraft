@@ -69,15 +69,27 @@ public class PipelineCrudService {
     public void delete(Long id) {
         Pipeline pipeline = getStored(id);
         // A 404 is a legacy display mapping only. It cannot authorize deletion of an unbound job.
-        if (pipeline.getLastRunStatus() == PipelineRunStatus.RUNNING && !snapshots.hasJobBinding(pipeline)) {
+        boolean needsEvidence = pipeline.getLastRunStatus() == PipelineRunStatus.RUNNING;
+        var target = needsEvidence ? runtimeStateSupport.requireRuntimeTarget() : null;
+        if (needsEvidence) {
+            if (!snapshots.targetMatches(pipeline, target)) {
+                throw new IllegalArgumentException(messages.get("pipeline.error.targetChanged"));
+            }
+            var observed = runtimeStateSupport.observeJob(target, pipeline.getLastJobId());
+            if (!PipelineExecutionSnapshots.terminal(observed)) {
+                throw new IllegalArgumentException(messages.get("pipeline.error.jobUnconfirmed"));
+            }
+        } else if (pipeline.getLastRunStatus() == null
+                && (pipeline.getLastJobId() != null || pipeline.getLastSubmittedAt() != null)) {
             throw new IllegalArgumentException(messages.get("pipeline.error.jobUnconfirmed"));
-        }
-        if (runtimeStateSupport.resolveRuntimeStatus(pipeline) == PipelineRunStatus.RUNNING) {
-            throw new IllegalArgumentException(messages.get("pipeline.error.stopBeforeDeletion"));
         }
         snapshots.reconcileTerminal(id);
         transactions.executeWithoutResult(status -> {
             revisions.lock(pipeline);
+            if (needsEvidence && !PipelineExecutionSnapshots.targetFingerprint(target).equals(
+                    PipelineExecutionSnapshots.targetFingerprint(runtimeStateSupport.requireRuntimeTarget()))) {
+                throw new IllegalArgumentException(messages.get("pipeline.error.targetChanged"));
+            }
             snapshots.assertDeletable(id);
             if (claims.find(id).filter(claim -> claim.isActive()).isPresent()) {
                 throw new IllegalArgumentException(messages.get("pipeline.error.stopBeforeDeletion"));

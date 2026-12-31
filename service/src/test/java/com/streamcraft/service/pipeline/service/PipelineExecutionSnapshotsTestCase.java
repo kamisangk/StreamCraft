@@ -137,6 +137,10 @@ class PipelineExecutionSnapshotsTestCase {
         assertThatThrownBy(() -> crud.delete(first.getId())).isInstanceOf(IllegalArgumentException.class);
         assertThat(pipelines.existsById(first.getId())).isTrue();
         verify(gateway, never()).stop(any());
+        when(metrics.observeJob(any(), anyString())).thenReturn(
+                new JobObservation("OK", "CANCELED", PipelineRunStatus.STOPPED, null, null, null));
+        crud.delete(first.getId());
+        assertThat(pipelines.existsById(first.getId())).isFalse();
     }
 
     @Test
