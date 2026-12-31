@@ -33,5 +33,5 @@ function runtimeReasonText(reason) {
 function runtimeObservation(item) {
     const time = item?.observedAt && new Date(item.observedAt);
     return [runtimeReasonText(item?.runtimeReason), time && Number.isFinite(time.getTime())
-        ? t("studio.live.observed", "Observed {0}", [time.toLocaleString()]) : ""].filter(Boolean).join(" · ");
+        ? t("studio.live.observed", "Observed {0}", [time.toLocaleString(window.StreamCraftI18n?.locale)]) : ""].filter(Boolean).join(" · ");
 }

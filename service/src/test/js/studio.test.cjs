@@ -137,7 +137,7 @@ test("run stops on a conflicting save and retains the exact legacy base and unsa
     assert.equal(state.nodes[0].id, "unsaved");
     assert.equal(state.hasUnsavedChanges, true);
     assert.equal(state.baseRevision, 0);
-    assert.match(elements.get("studio-versions").textContent, /Editing v0 .* Saved v4 .* Running unverified/);
+    assert.match(elements.get("studio-versions").textContent, /Editing v0 .* Saved v4 .* Not run/);
     assert.equal(elements.get("studio-message").textContent, "Review the latest version");
 });
 

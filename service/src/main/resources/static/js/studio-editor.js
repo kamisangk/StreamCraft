@@ -240,8 +240,10 @@ function renderVersions() {
     }
     if (state.currentPipelineId) {
         parts.push(t("studio.version.accepted", "Last accepted {0}", [label(versions?.acceptedRevision)]));
-        parts.push(t("studio.version.running", "Running {0}", [running === null
-            ? t("studio.version.unverified", "unverified") : label(running)]));
+        if (!["STOPPED", "FAILED", "NOT_RUN"].includes(runtimeCategory(versions))) {
+            parts.push(t("studio.version.running", "Running {0}", [running === null
+                ? t("studio.version.unverified", "unverified") : label(running)]));
+        }
     }
     if (state.currentPipelineId) {
         if (state.hasUnsavedChanges || !versions?.runtimeState) parts.push(runtimeLabel(versions));

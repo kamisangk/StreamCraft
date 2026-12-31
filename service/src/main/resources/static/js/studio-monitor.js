@@ -105,7 +105,7 @@ function bindMonitorActions() {
 
 function monitorTime(value) {
     const date = value && new Date(value);
-    return date && Number.isFinite(date.getTime()) ? date.toLocaleString() : "—";
+    return date && Number.isFinite(date.getTime()) ? date.toLocaleString(window.StreamCraftI18n?.locale) : "—";
 }
 
 function updateMonitorLastRefresh(requestedAt, sampledAt) {
@@ -206,8 +206,8 @@ function applyMonitorSample(graph, metrics, versions, history) {
         state.versions = versions;
         resetMonitorGraph();
         renderStudio();
-        showMessage("info", runtimeReasonText(history?.unavailableReason || graph?.unavailableReason)
-            || t("studio.monitor.graphUnavailable", "The job revision could not be verified. The graph is hidden until the next refresh."));
+        const reason = versions?.runtimeReason || history?.unavailableReason || graph?.unavailableReason;
+        showMessage("info", runtimeReasonText(reason) || t("studio.live.unavailable", "Check the job and the runtime target."));
         return;
     }
     if (projection.jobId !== state.monitorJobId || projection.revision !== state.monitorRevision) {
