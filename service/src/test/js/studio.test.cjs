@@ -318,3 +318,19 @@ test("out of order, reset and widely separated counters produce no rate", () => 
         assert.equal(context.calculateRate(...values), null);
     }
 });
+
+
+test("a reconciled stop retains final counts without implying a current rate", () => {
+    const { context, state } = revisionPage("monitor");
+    const graph = { revision: 1, jobId: "job", nodes: [{ id: "sink", type: "SINK", operator: "KAFKA_SINK" }], edges: [] };
+    const versions = { acceptedRevision: 1, jobId: "job", runtimeState: "STOPPED" };
+    const metrics = { revision: 1, jobId: "job", status: "STOPPED", runtimeState: "CANCELED", sampledAt: 1000,
+        nodeMetrics: [{ nodeId: "sink", inputRecords: 3 }] };
+    for (const time of [1000, 6000]) {
+        context.applyMonitorSample(graph, { ...metrics, sampledAt: time }, versions);
+        assert.equal(state.monitorMetricsByNodeId.get("sink").inputRecords, 3);
+        assert.equal(state.monitorMetricsByNodeId.get("sink").inputRate, null);
+    }
+    context.applyMonitorSample(graph, { ...metrics, runtimeState: "RUNNING" }, versions);
+    assert.equal(state.monitorMetricsByNodeId.get("sink").inputRecords, null);
+});

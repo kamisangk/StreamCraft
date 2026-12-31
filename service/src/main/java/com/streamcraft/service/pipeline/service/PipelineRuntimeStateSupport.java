@@ -139,7 +139,19 @@ public class PipelineRuntimeStateSupport {
         } else if (isRunning(snapshot) && lookup.resolution().availability() == RuntimeDataAvailability.UNAVAILABLE) {
             metrics = PipelineMetrics.unavailable(pipeline.getLastJobId(), lookup.resolution().unavailableReason());
         }
-        return new PipelineRuntimeSnapshot(snapshot, metrics, lookup.resolution());
+        Long duration = metrics == null ? null : metrics.getDuration();
+        if (duration == null && lookup.job() != null) duration = lookup.job().durationMs();
+        if (lookup.job() == null && snapshot.getDefinitionJson() != null
+                && (snapshot.getLastRunStatus() == PipelineRunStatus.STOPPED
+                    || snapshot.getLastRunStatus() == PipelineRunStatus.FAILED)
+                && lookup.resolution().availability() == RuntimeDataAvailability.NOT_REQUESTED) {
+            // Terminal counters need no live poll. Only use a matching, retained Flink job's final duration.
+            var observation = observeJob(runtimeTarget, pipeline.getLastJobId());
+            if (PipelineExecutionSnapshots.terminal(observation) && observation.status() == snapshot.getLastRunStatus()) {
+                duration = observation.durationMs();
+            }
+        }
+        return new PipelineRuntimeSnapshot(snapshot, metrics, lookup.resolution(), duration);
     }
 
     PipelineRuntimeStatusSnapshot buildRuntimeStatusSnapshot(

@@ -10,10 +10,16 @@ public record PipelineRuntimeSnapshot(
         Pipeline pipeline,
         PipelineMetrics metrics,
         PipelineRuntimeStatusResolution statusResolution,
-        BoundaryMetrics boundary) {
+        BoundaryMetrics boundary,
+        Long durationMillis) {
+
+    public PipelineRuntimeSnapshot(Pipeline pipeline, PipelineMetrics metrics, PipelineRuntimeStatusResolution resolution,
+                                   Long durationMillis) {
+        this(pipeline, metrics, resolution, BoundaryMetrics.read(pipeline.getDefinitionJson(), metrics), durationMillis);
+    }
 
     public PipelineRuntimeSnapshot(Pipeline pipeline, PipelineMetrics metrics, PipelineRuntimeStatusResolution resolution) {
-        this(pipeline, metrics, resolution, BoundaryMetrics.read(pipeline.getDefinitionJson(), metrics));
+        this(pipeline, metrics, resolution, metrics == null ? null : metrics.getDuration());
     }
 
     public PipelineRuntimeSnapshot(Pipeline pipeline, PipelineMetrics metrics) {
@@ -60,10 +66,6 @@ public record PipelineRuntimeSnapshot(
 
     public String runtimeStatusUnavailableReason() {
         return statusResolution == null ? null : statusResolution.unavailableReason();
-    }
-
-    public Long durationMillis() {
-        return metrics == null ? null : metrics.getDuration();
     }
 
     // Legacy operator subtotals. Business volume uses the separate boundary projection.

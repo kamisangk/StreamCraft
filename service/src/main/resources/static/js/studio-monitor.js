@@ -220,8 +220,11 @@ function applyMonitorSample(graph, metrics, versions, history) {
     state.historicalGraph = !live;
     byId("studio-message")?.classList.add("hidden");
     if (live) {
+        // A reconciled STOPPED record can correspond to either raw terminal state.
+        const sameState = !metrics?.runtimeState || metrics.runtimeState === versions.runtimeState
+            || (versions.runtimeState === "STOPPED" && ["CANCELED", "FINISHED"].includes(metrics.runtimeState));
         const matches = metrics?.jobId === graph.jobId && (legacy || metrics.revision === graph.revision)
-            && (!metrics.runtimeState || metrics.runtimeState === versions.runtimeState)
+            && sameState
             && (!metrics.status || legacy || metrics.status === category);
         applyMonitorMetrics(matches ? metrics : null);
     } else {

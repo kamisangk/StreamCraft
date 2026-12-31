@@ -93,6 +93,24 @@ class RuntimeSnapshotQueryTest {
         verify(rest, times(2)).exchange(JOB, HttpMethod.GET, HttpEntity.EMPTY, String.class);
     }
 
+    @Test
+    void terminalDurationSurvivesReconciliationWithoutRequestingVertexCounters() {
+        var client = mock(FlinkMetricsClient.class);
+        var snapshots = mock(PipelineExecutionSnapshots.class);
+        var support = new PipelineRuntimeStateSupport(null, targets, client, null, snapshots);
+        var pipeline = runningPipeline();
+        pipeline.setLastRunStatus(PipelineRunStatus.STOPPED);
+        var target = target();
+        when(snapshots.definitionFor(pipeline, target)).thenReturn("{\"nodes\":[]}");
+        when(client.observeJob(target, "job")).thenReturn(new FlinkMetricsClient.JobObservation(
+                "OK", "CANCELED", PipelineRunStatus.STOPPED, 3091L, null, null));
+        var snapshot = support.buildRuntimeSnapshot(pipeline, target);
+        assertThat(snapshot.durationMillis()).isEqualTo(3091L);
+        assertThat(snapshot.metrics()).isNull();
+        verify(client).observeJob(target, "job");
+        org.mockito.Mockito.verifyNoMoreInteractions(client);
+    }
+
     private PipelineRuntimeStateSupport support(RestTemplate rest) {
         var definitions = new PipelineDefinitionService(repository, mapper, null, null);
         var snapshots = mock(PipelineExecutionSnapshots.class);
