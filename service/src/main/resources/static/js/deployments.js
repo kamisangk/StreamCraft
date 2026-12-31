@@ -217,8 +217,8 @@
     }
 
     function follow(data, details, current, count = 0) {
+        if (editor && (!count || !pending.includes(data.phase))) refreshEditorVersions();
         if (!pending.includes(data.phase)) {
-            if (editor) refreshEditorVersions();
             return;
         }
         if (count >= 36) {

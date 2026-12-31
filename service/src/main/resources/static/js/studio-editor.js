@@ -64,8 +64,6 @@ const state = {
     editorSession: 0,
     versions: null,
     versionRequestId: 0,
-    lastRunStatus: null,
-    lastRunMessage: "",
     pipelineMeta: { name: "", description: "" },
     runtimeTarget: null,
     nodes: [],
@@ -221,6 +219,8 @@ function isRevision(value) {
 function verifiedRunningRevision() {
     const versions = state.versions;
     if (versions?.runningVerified !== true || !isRevision(versions.runningRevision)) return null;
+    if (versions.runtimeState && (versions.runtimeState !== "RUNNING" || !versions.jobId
+            || versions.acceptedRevision !== versions.runningRevision)) return null;
     if (isMonitorMode() && versions.runningRevision !== state.monitorRevision) return null;
     return versions.runningRevision;
 }
@@ -243,6 +243,11 @@ function renderVersions() {
         parts.push(t("studio.version.running", "Running {0}", [running === null
             ? t("studio.version.unverified", "unverified") : label(running)]));
     }
+    if (state.currentPipelineId) {
+        if (state.hasUnsavedChanges || !versions?.runtimeState) parts.push(runtimeLabel(versions));
+        const observation = runtimeObservation(versions);
+        if (observation) parts.push(observation);
+    }
     summary.textContent = parts.join(" \u00b7 ");
 }
 
@@ -259,7 +264,7 @@ function renderHeader() {
     const saveButton = byId("save-pipeline-button");
     const runButton = byId("run-pipeline-button");
     const stopButton = byId("stop-pipeline-button");
-    const runStatus = String(state.lastRunStatus || "").toUpperCase();
+    const runStatus = runtimeCategory(state.versions);
 
     if (title) {
         title.textContent = isMonitorMode()
@@ -267,21 +272,15 @@ function renderHeader() {
             : state.pipelineMeta.name || (state.currentPipelineId ? t("studio.title.edit", "Edit pipeline") : t("studio.title.new", "New pipeline"));
     }
 
-    let statusKey = isMonitorMode() ? "UNKNOWN" : state.currentPipelineId ? "SAVED" : "NEW";
-    if (runStatus === "RUNNING") {
-        statusKey = verifiedRunningRevision() === null ? "UNKNOWN" : "RUNNING";
-    } else if (runStatus === "FAILED") {
-        statusKey = "FAILED";
-    } else if (runStatus === "STOPPED") {
-        statusKey = "STOPPED";
-    }
+    let statusKey = !state.currentPipelineId ? "NEW" : state.versions?.runtimeState || isMonitorMode()
+        ? runStatus : "SAVED";
     if (state.hasUnsavedChanges) {
         statusKey = "DIRTY";
     }
 
     const statusMeta = HEADER_STATUS_META[statusKey] || HEADER_STATUS_META.UNKNOWN;
     if (status) {
-        status.textContent = statusMeta.label;
+        status.textContent = statusKey === runStatus ? runtimeLabel(state.versions) : statusMeta.label;
         status.className = statusMeta.className;
     }
 
@@ -293,16 +292,18 @@ function renderHeader() {
         saveButton.classList.toggle("cursor-not-allowed", isBusy);
     }
     if (runButton) {
-        runButton.disabled = isBusy;
+        const disabled = isBusy || !canRunPipeline();
+        runButton.disabled = disabled;
         runButton.classList.toggle("hidden", isRunning);
-        runButton.classList.toggle("opacity-60", isBusy);
-        runButton.classList.toggle("cursor-not-allowed", isBusy);
+        runButton.classList.toggle("opacity-60", disabled);
+        runButton.classList.toggle("cursor-not-allowed", disabled);
     }
     if (stopButton) {
-        stopButton.disabled = isBusy;
+        const disabled = isBusy || !canStopPipeline();
+        stopButton.disabled = disabled;
         stopButton.classList.toggle("hidden", !isRunning);
-        stopButton.classList.toggle("opacity-60", isBusy);
-        stopButton.classList.toggle("cursor-not-allowed", isBusy);
+        stopButton.classList.toggle("opacity-60", disabled);
+        stopButton.classList.toggle("cursor-not-allowed", disabled);
     }
 }
 
@@ -487,6 +488,9 @@ function bootstrapStudioEditor() {
         loadRuntimeTarget();
         state.editorReady = loadExistingPipeline();
         window.addEventListener("focus", refreshEditorVersions);
+        window.setInterval(() => {
+            if (!document.hidden && !versionController && !studioBusy()) refreshEditorVersions();
+        }, MONITOR_REFRESH_INTERVAL_MS);
         return;
     }
 

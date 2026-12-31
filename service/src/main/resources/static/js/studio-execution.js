@@ -155,19 +155,33 @@ async function fetchPipelineVersions(pipelineId, signal) {
     }
 }
 
+let versionController;
+
 async function refreshEditorVersions() {
     const pipelineId = state.currentPipelineId;
     if (!isEditorMode() || !pipelineId) return;
     const requestId = ++state.versionRequestId;
-    const versions = await fetchPipelineVersions(pipelineId);
-    if (requestId !== state.versionRequestId || pipelineId !== state.currentPipelineId) return;
-    state.versions = versions;
-    renderHeader();
+    versionController?.abort();
+    const controller = new AbortController();
+    versionController = controller;
+    const timer = window.setTimeout(() => controller.abort(), MONITOR_REFRESH_TIMEOUT_MS);
+    try {
+        const versions = await fetchPipelineVersions(pipelineId, controller.signal);
+        if (requestId !== state.versionRequestId || pipelineId !== state.currentPipelineId) return;
+        state.versions = versions;
+        renderHeader();
+    } finally {
+        window.clearTimeout(timer);
+        if (versionController === controller) versionController = null;
+    }
 }
 
-function applyRunStatus(payload) {
-    state.lastRunStatus = payload.lastRunStatus || null;
-    state.lastRunMessage = payload.lastRunMessage || "";
+function canRunPipeline() {
+    return !state.currentPipelineId || state.versions?.canRun === true;
+}
+
+function canStopPipeline() {
+    return runtimeCategory(state.versions) === "RUNNING" && state.versions.canStop === true;
 }
 
 function renderRuntimeTargetSummary() {
@@ -239,7 +253,6 @@ async function loadExistingPipeline() {
         if (!detail || String(detail.id) !== state.currentPipelineId) {
             throw new Error(t("studio.pipeline.load.error", "Loading pipeline details failed."));
         }
-        applyRunStatus(detail);
         state.pipelineMeta.name = detail.name || "";
         state.pipelineMeta.description = detail.description || "";
         fillMetaForm();
@@ -301,9 +314,9 @@ async function savePipeline() {
         state.baseRevision = responseRevision(response);
         window.StreamCraftDraft?.invalidate();
         state.versions = null;
-        refreshEditorVersions();
-        applyRunStatus(payload);
-        if (!checkBaseRevision()) return null;
+        const savedDocument = editorRequestGuard();
+        await refreshEditorVersions();
+        if (!savedDocument() || !checkBaseRevision()) return null;
         if (editSequence === state.editSequence) clearDirty();
         if (state.hasUnsavedChanges) {
             showMessage("info", t("studio.save.newEdits", "Newer changes are still unsaved. Save them before running."));
@@ -323,7 +336,7 @@ async function savePipeline() {
 }
 
 async function runPipeline() {
-    if (!isEditorMode() || studioBusy() || state.lastRunStatus === "RUNNING") return;
+    if (!isEditorMode() || studioBusy() || !canRunPipeline()) return;
     const session = state.editorSession;
     const definition = buildDefinition();
     const runCheck = canRunDefinition(definition);
@@ -334,7 +347,7 @@ async function runPipeline() {
 
     const needsSave = state.hasUnsavedChanges || !state.currentPipelineId;
     const saved = needsSave ? await savePipeline() : true;
-    if (!saved || session !== state.editorSession || !state.currentPipelineId || state.hasUnsavedChanges) {
+    if (!saved || session !== state.editorSession || !state.currentPipelineId || state.hasUnsavedChanges || !canRunPipeline()) {
         return;
     }
 
@@ -359,17 +372,17 @@ async function runPipeline() {
             throw new Error(await parseError(response, t("studio.run.error.retry", "Running the pipeline failed. Please try again later.")));
         }
 
-        const payload = await response.json();
         if (!current()) return;
-        applyRunStatus(payload);
-        state.versions = null;
         showMessage("success", t("studio.run.success", "Pipeline {0} submitted.", [state.pipelineMeta.name]));
     } catch (error) {
         if (!current()) return;
         showMessage("error", error.message || t("studio.run.error.retry", "Running the pipeline failed. Please try again later."));
     } finally {
         state.requestState.running = false;
-        if (current()) refreshEditorVersions();
+        if (current()) {
+            state.versions = null;
+            refreshEditorVersions();
+        }
         renderHeader();
     }
 }
@@ -382,7 +395,7 @@ async function stopPipeline() {
         return;
     }
 
-    if (String(state.lastRunStatus || "").toUpperCase() !== "RUNNING") {
+    if (!canStopPipeline()) {
         showMessage("info", t("studio.stop.notRunning", "The current pipeline is not running."));
         return;
     }
@@ -404,15 +417,16 @@ async function stopPipeline() {
 
         const payload = await response.json();
         if (!current()) return;
-        applyRunStatus(payload);
-        state.versions = null;
         showMessage("success", t("studio.stop.success", "Stop request received for pipeline {0}.", [payload.name || state.pipelineMeta.name]));
     } catch (error) {
         if (!current()) return;
         showMessage("error", error.message || t("studio.stop.error.retry", "Stopping the pipeline failed. Please try again later."));
     } finally {
         state.requestState.stopping = false;
-        if (current()) refreshEditorVersions();
+        if (current()) {
+            state.versions = null;
+            refreshEditorVersions();
+        }
         renderHeader();
     }
 }

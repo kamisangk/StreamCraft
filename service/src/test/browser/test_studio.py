@@ -194,6 +194,33 @@ class StudioTest(unittest.TestCase):
             self.assertEqual(nodes[node_id]['config']['topic'], value)
         self.check_graph(3)
 
+    def test_stop_rechecks_live_actions_without_overwriting_local_edits(self):
+        page = self.page
+        page.clock.install(time='2025-01-01T00:00:00Z')
+        page.clock.pause_at('2025-01-01T01:00:00Z')
+        evidence = dict(editableRevision=4, acceptedRevision=3, runningRevision=3, runningVerified=True,
+                        jobId='first', runtimeState='RUNNING', canStop=True, canRun=False)
+        page.route(ORIGIN + PIPELINE + '/versions', lambda route: route.fulfill(json=evidence))
+        page.route(ORIGIN + PIPELINE + '/stop', lambda route: route.fulfill(json={'lastRunStatus': 'RUNNING'}))
+        self.open_page('/studio/42', 'studio.html')
+        stop = page.locator('#stop-pipeline-button')
+        run = page.locator('#run-pipeline-button')
+        expect(stop).to_be_enabled()
+        page.locator('#pipeline-name').fill('Local edits')
+        stop.click()
+        expect(page.locator('#studio-message')).to_contain_text('Stop request received')
+        expect(stop).to_be_enabled()
+        evidence.update(editableRevision=5, runtimeState='CANCELED', runningVerified=False, canStop=False, canRun=True)
+        page.clock.run_for(5000)
+        expect(run).to_be_enabled()
+        expect(stop).to_be_hidden()
+        evidence.update(jobId='second', runtimeState='UNKNOWN', canRun=False)
+        page.evaluate("window.dispatchEvent(new Event('focus'))")
+        expect(run).to_be_disabled()
+        expect(page.locator('#studio-versions')).to_contain_text('Editing v4 · Saved v5')
+        expect(page.locator('#studio-status')).to_have_text('Unsaved changes')
+        expect(page.locator('#pipeline-name')).to_have_value('Local edits')
+
     def test_keyboard_save_uses_loaded_revision(self):
         self.open_page('/studio/42', 'studio.html')
         self.check_graph()

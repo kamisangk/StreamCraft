@@ -122,7 +122,7 @@ test("run stops on a conflicting save and retains the exact legacy base and unsa
     const { context, state, elements } = revisionPage();
     const writes = [];
     context.fetch = async (url, options) => {
-        if (url.endsWith("/versions")) return reply({ editableRevision: 4, runningVerified: false });
+        if (url.endsWith("/versions")) return reply({ editableRevision: 4, runningVerified: false, runtimeState: "NOT_RUN", canRun: true });
         if (url.endsWith("/42")) return reply({ id: 42, definitionJson: "{}" }, 0);
         writes.push([url, JSON.parse(options.body).baseRevision]);
         return reply({ message: "Review the latest version" }, null, 409);
@@ -147,7 +147,7 @@ test("a first save pins the run even if another editor advances the server head"
     state.pipelineMeta.name = "Local";
     const writes = [];
     context.fetch = async (url, options) => {
-        if (url.endsWith("/versions")) return reply({ editableRevision: 2 });
+        if (url.endsWith("/versions")) return reply({ editableRevision: 2, canRun: true });
         writes.push([url, JSON.parse(options.body)]);
         if (url.endsWith("/run")) return reply({ id: 42, name: "Other", lastRunStatus: "RUNNING" });
         return reply({ id: 42 }, 1);
@@ -165,6 +165,7 @@ test("a first save pins the run even if another editor advances the server head"
 test("edits during save remain dirty and cancel the pending run", async () => {
     const { context, state } = revisionPage();
     state.baseRevision = 3;
+    state.versions = { canRun: true };
     context.markDirty();
     let finish;
     const posts = [];
