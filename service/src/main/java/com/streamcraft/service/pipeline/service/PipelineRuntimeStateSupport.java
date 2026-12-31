@@ -134,10 +134,10 @@ public class PipelineRuntimeStateSupport {
         PipelineMetrics metrics = null;
         // Never let a later edit change the labels or node count of a past execution.
         snapshot.setDefinitionJson(runtimeDefinition(pipeline, runtimeTarget));
-        if (isRunning(snapshot)) {
-            if (lookup.resolution().availability() != RuntimeDataAvailability.NOT_REQUESTED) {
-                metrics = snapshotMetrics(snapshot, lookup.job());
-            }
+        if ("RUNNING".equals(lookup.resolution().runtimeState())) {
+            metrics = snapshotMetrics(snapshot, lookup.job());
+        } else if (isRunning(snapshot) && lookup.resolution().availability() == RuntimeDataAvailability.UNAVAILABLE) {
+            metrics = PipelineMetrics.unavailable(pipeline.getLastJobId(), lookup.resolution().unavailableReason());
         }
         return new PipelineRuntimeSnapshot(snapshot, metrics, lookup.resolution());
     }
@@ -190,9 +190,6 @@ public class PipelineRuntimeStateSupport {
         }
         if (!snapshots.targetMatches(pipeline, target)) {
             return PipelineRuntimeStatusResolution.storedFallback(stored, "TARGET_CHANGED");
-        }
-        if (pipeline.getId() != null && !snapshots.hasJobBinding(pipeline)) {
-            return PipelineRuntimeStatusResolution.storedFallback(stored, "UNVERIFIED_REVISION");
         }
         if (stored == null) return PipelineRuntimeStatusResolution.stored(null, "VERIFYING", null);
         return null;

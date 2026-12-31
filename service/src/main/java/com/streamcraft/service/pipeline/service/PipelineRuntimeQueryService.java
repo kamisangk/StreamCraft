@@ -70,9 +70,10 @@ public class PipelineRuntimeQueryService {
 
     public List<Pipeline> listRunningPipelines() {
         FlinkRuntimeTarget runtimeTarget = runtimeStateSupport.findRuntimeTarget();
-        return runtimeStateSupport.resolveRuntimeStatuses(
-                        repository.findByLastRunStatus(PipelineRunStatus.RUNNING), runtimeTarget).stream()
-                .filter(runtimeStateSupport::isRunning)
+        return repository.findByLastRunStatus(PipelineRunStatus.RUNNING).stream()
+                .map(pipeline -> runtimeStateSupport.buildRuntimeStatusSnapshot(pipeline, runtimeTarget))
+                .filter(snapshot -> "RUNNING".equals(snapshot.statusResolution().runtimeState()))
+                .map(PipelineRuntimeStatusSnapshot::pipeline)
                 .toList();
     }
 

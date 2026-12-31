@@ -62,7 +62,7 @@ class RuntimeBudgetTests {
         long start = System.nanoTime();
         var result = query.listRuntimeSnapshots(null);
         long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
-System.out.printf("12 jobs, 24 vertices, one delayed discovery, %d requests in %d ms%n", requests.get(), elapsed);
+        System.out.printf("12 jobs, 24 vertices, one delayed discovery, %d requests in %d ms%n", requests.get(), elapsed);
         assertThat(elapsed).isLessThan(3300);
         assertThat(requests).hasValue(47);
         assertThat(result).extracting(PipelineRuntimeSnapshot::pipeline).containsExactlyElementsOf(jobs);

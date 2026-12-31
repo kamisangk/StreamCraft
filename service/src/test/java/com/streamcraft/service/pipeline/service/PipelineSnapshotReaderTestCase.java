@@ -196,12 +196,16 @@ class PipelineSnapshotReaderTestCase {
         pipeline.setLastJobId(jobId);
         pipeline.setLastRunStatus(PipelineRunStatus.RUNNING);
         Long id = repository.saveAndFlush(pipeline).getId();
+        when(flink.observeJob(target, jobId)).thenReturn(new FlinkMetricsClient.JobObservation(
+                "OK", "RUNNING", PipelineRunStatus.RUNNING, null, null, null));
         var versions = runtime.getVersions(id);
+        assertThat(versions.evidence().runtimeState()).isEqualTo("RUNNING");
         assertThat(versions.acceptedRevision()).isNull();
         assertThat(runtime.getAcceptedGraph(id).nodes()).isEmpty();
         assertThat(versions.runningVerified()).isFalse();
         assertThat(runtime.getMonitorGraph(id).nodes()).isEmpty();
         assertThat(runtime.getMetrics(id).getUnavailableReason()).isEqualTo("UNVERIFIED_REVISION");
-        verifyNoInteractions(flink);
+        org.mockito.Mockito.verify(flink).observeJob(target, jobId);
+        org.mockito.Mockito.verifyNoMoreInteractions(flink);
     }
 }
