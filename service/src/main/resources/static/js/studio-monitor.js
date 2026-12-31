@@ -286,8 +286,7 @@ function applyMonitorSample(graph, metrics, versions) {
         state.monitorRevision = graph.revision;
         state.nodes = graph.nodes.map(node => ({
             ...node,
-            type: toStudioNodeType(node.type),
-            ui: clampCanvasNodePosition(node, node.ui?.x ?? 120, node.ui?.y ?? 120)
+            type: toStudioNodeType(node.type)
         }));
         state.edges = graph.edges.map(normalizeEdge);
     }

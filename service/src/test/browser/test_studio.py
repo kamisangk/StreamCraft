@@ -231,6 +231,41 @@ class StudioTest(unittest.TestCase):
         self.assertEqual(self.saved[0].post_data_json['baseRevision'], 4)
         self.assertEqual(self.saved[0].post_data_json['name'], 'Keyboard edit')
 
+    def test_offline_monitor_layout(self):
+        page = self.page
+        nodes = GRAPH['nodes'] + [dict(id='filter', operator='FILTER', type='TRANSFORM', ui=dict(x=160, y=80)),
+                                  dict(GRAPH['nodes'][1], id='second')]
+        edges = [dict(EDGE, targetNodeId='filter'),
+                 dict(EDGE, id='a', sourceNodeId='filter', sourcePortId='matched'),
+                 dict(EDGE, id='b', sourceNodeId='filter', sourcePortId='rejected', targetNodeId='second')]
+        page.route(ORIGIN + PIPELINE + '/monitor-graph', lambda route: route.fulfill(
+            json=dict(GRAPH, nodes=nodes, edges=edges)))
+        page.route('https://cdn.tailwindcss.com/**', lambda route: route.fulfill(status=204))
+        for language in ('zh_CN', 'en_US'):
+            url = ORIGIN + '/pipelines/42/monitor?lang=' + language
+            messages = dict(line.split('=', 1) for line in (RESOURCES / f'messages_{language}.properties')
+                            .read_bytes().decode('unicode_escape').splitlines() if line.startswith(('studio.', 'monitorDetail.')))
+            html = render_template('pipeline-monitor-detail.html').replace(CSS, '')
+            html = html.replace('/*[[${streamCraftMessages}]]*/ {}', json.dumps(messages))
+            page.route(url, lambda route: route.fulfill(content_type='text/html; charset=utf-8', body=html))
+            page.goto(url)
+            expect(page.locator('[data-edge-id]')).to_have_count(3)
+            for width, height in ((1280, 720), (1440, 960), (1920, 1080)):
+                page.set_viewport_size(dict(width=width, height=height))
+                page.evaluate('() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))')
+                self.assertEqual(page.evaluate('state.nodes.map(n => n.ui)'), [node['ui'] for node in nodes])
+                self.assertTrue(page.evaluate("""() => {
+                    const cards = [...document.querySelectorAll('.draggable-node')].map(e => e.getBoundingClientRect());
+                    return cards.length === 4 && cards.every((a, i) => a.width > 200 && a.height > 100 &&
+                        cards.slice(i+1).every(b => a.right < b.left || a.left > b.right || a.bottom < b.top || a.top > b.bottom));
+                }"""))
+                self.assertTrue(page.evaluate("""() => state.edges.every(edge => {
+                    const path = document.querySelector('[data-edge-id="' + edge.id + '"]');
+                    const near = (point, anchor) => Math.hypot(point.x-anchor.x, point.y-anchor.y) < 1;
+                    return near(path.getPointAtLength(0), resolvePortAnchor(edge.sourceNodeId, 'output', edge.sourcePortId)) &&
+                        near(path.getPointAtLength(path.getTotalLength()), resolvePortAnchor(edge.targetNodeId, 'input', edge.targetPortId));
+                })"""))
+
     def test_read_only_monitor_refreshes(self):
         page = self.page
         # Freeze before navigation so polling cannot race the manual refresh.

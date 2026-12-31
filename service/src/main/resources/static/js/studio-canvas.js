@@ -354,7 +354,7 @@ function resolveEdgeGeometry(edge) {
     const y1 = sourceAnchor.y;
     const x2 = targetAnchor.x;
     const y2 = targetAnchor.y;
-    const curve = Math.max(120, Math.abs(x2 - x1) / 2);
+    const curve = Math.max(isMonitorMode() ? 24 : 120, Math.abs(x2 - x1) / 2);
     const control1 = { x: x1 + curve, y: y1 };
     const control2 = { x: x2 - curve, y: y2 };
 
@@ -388,12 +388,70 @@ function bindEdgeInteractions() {
     });
 }
 
+// The monitor arranges DOM cards independently of saved editor coordinates.
+function layoutMonitorGraph() {
+    const canvas = byId("canvas-drop-zone");
+    const container = byId("canvas-container");
+    const elements = byId("nodes-layer").children;
+    const cards = state.nodes.map((node, index) => {
+        const element = elements[index];
+        const stack = side => element.querySelector(".port-" + side + "-stack");
+        const left = stack("left");
+        const right = stack("right");
+        const height = element.offsetHeight;
+        return { element, node, depth: 0, incoming: 0, children: [], height,
+            extent: Math.max(height, left?.offsetHeight || 0, right?.offsetHeight || 0),
+            left: left?.offsetWidth || 8, right: right?.offsetWidth || 8 };
+    });
+    const byNode = new Map(cards.map(card => [card.node.id, card]));
+    for (const edge of state.edges) {
+        const from = byNode.get(edge.sourceNodeId);
+        const to = byNode.get(edge.targetNodeId);
+        if (from && to) {
+            from.children.push(to);
+            to.incoming++;
+        }
+    }
+    const queue = cards.filter(card => !card.incoming);
+    for (const card of queue) {
+        for (const child of card.children) {
+            child.depth = Math.max(child.depth, card.depth + 1);
+            if (--child.incoming === 0) queue.push(child);
+        }
+    }
+    const columns = [];
+    const gap = 24;
+    for (const card of cards) {
+        const column = columns[card.depth] ??= { items: [], left: 0, right: 0, height: -gap };
+        column.left = Math.max(card.left, column.left);
+        column.right = Math.max(card.right, column.right);
+        column.height += card.extent + gap;
+        column.items.push(card);
+    }
+    const width = columns.reduce((sum, column) => sum + column.left + NODE_WIDTH + column.right + 80, 0);
+    const height = Math.max(container.clientHeight, ...columns.map(column => column.height + gap * 2));
+    canvas.style.width = width + "px";
+    canvas.style.height = height + "px";
+    let x = 40 + Math.max(0, (container.clientWidth - width) / 2);
+    for (const column of columns) {
+        let y = (height - column.height) / 2;
+        column.items.sort((a, b) => (a.node.ui?.y ?? 0) - (b.node.ui?.y ?? 0));
+        for (const card of column.items) {
+            card.element.style.left = (x + column.left) + "px";
+            card.element.style.top = (y + (card.extent - card.height) / 2) + "px";
+            y += card.extent + gap;
+        }
+        x += column.left + NODE_WIDTH + column.right + 80;
+    }
+}
+
 function renderEdges() {
     const layer = byId("edges-layer");
     if (!layer) {
         return;
     }
 
+    if (isMonitorMode()) layoutMonitorGraph();
     layer.classList.toggle("pointer-events-none", !isEditorMode());
     layer.innerHTML = `${state.edges.map(renderEdgePath).join("")}<path id="temp-connection-path" fill="none" stroke="#60a5fa" stroke-width="2.5" class="studio-edge-preview opacity-0"></path>`;
     bindEdgeInteractions();
@@ -586,7 +644,7 @@ function updateTemporaryConnectionPath() {
     const y1 = sourceAnchor.y;
     const x2 = state.connectState.pointerX - rect.left;
     const y2 = state.connectState.pointerY - rect.top;
-    const curve = Math.max(120, Math.abs(x2 - x1) / 2);
+    const curve = Math.max(isMonitorMode() ? 24 : 120, Math.abs(x2 - x1) / 2);
 
     tempPath.setAttribute("d", `M ${x1} ${y1} C ${x1 + curve} ${y1}, ${x2 - curve} ${y2}, ${x2} ${y2}`);
     tempPath.classList.remove("opacity-0");

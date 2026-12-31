@@ -51,12 +51,40 @@
 
 <style>
     .sc-monitor-page {
+        display: flex;
+        flex-direction: column;
+        height: 100dvh;
+        margin: 0;
         --monitor-grid-size: 48px;
         --monitor-grid-color: color-mix(in srgb, var(--sc-border-soft) 72%, transparent);
         --monitor-line-color: color-mix(in srgb, var(--sc-border) 74%, transparent);
     }
 
+    .sc-monitor-page * { box-sizing: border-box; }
+    .sc-monitor-page :is(h1, p) { margin: 0; }
+    .sc-monitor-page .flex { display: flex; align-items: center; gap: 12px; }
+    .sc-monitor-page #studio-versions { max-width: none; overflow-wrap: anywhere; }
+    .sc-monitor-page .monitor-canvas { flex: 1; min-height: 0; overflow: auto; }
+    .sc-monitor-page #canvas-drop-zone { position: relative; min-height: 100%; min-width: 100%; }
+    .sc-monitor-page :is(#edges-layer, #nodes-layer) { position: absolute; inset: 0; width: 100%; height: 100%; }
+    .sc-monitor-page #edges-layer { pointer-events: none; }
+    .sc-monitor-page .studio-node-header { padding: 6px 12px; }
+    .sc-monitor-page .studio-node-title { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+    .sc-monitor-page .studio-node-body { padding: 10px 12px; font-size: 12px; line-height: 1.4; }
+    .sc-monitor-page .studio-node-body .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px; }
+    .sc-monitor-page .studio-node-body .grid > div { padding: 6px; }
+    .sc-monitor-page .studio-node-body .font-semibold { font-weight: 600; }
+    .sc-monitor-page .port-right-stack { right: auto; left: 100%; align-items: flex-start; }
+    .sc-monitor-page .port-left-stack { left: auto; right: 100%; align-items: flex-end; }
+    .sc-monitor-page .port-stack { gap: 14px; }
+    .sc-monitor-page .monitor-refresh-meta { padding: 6px 10px; font-size: 12px; }
+    .sc-monitor-page .monitor-refresh-button { padding: 8px 12px; }
+    .sc-monitor-page .monitor-back-button i:empty::after { content: "←"; }
+
     .sc-monitor-topbar {
+        justify-content: space-between;
+        flex-shrink: 0;
+        padding: 12px 20px;
         position: relative;
         z-index: 50;
         min-height: 78px;
@@ -248,7 +276,7 @@
     .drag-handle:active { cursor: grabbing; }
     .draggable-node { position: absolute; width: 236px; transition: box-shadow .24s ease, border-color .24s ease, transform .24s ease; }
     .sc-monitor-page .draggable-node { overflow: visible; border-radius: 14px; border-color: color-mix(in srgb, var(--sc-border) 78%, var(--sc-accent) 22%); background: color-mix(in srgb, var(--sc-card-strong) 96%, var(--sc-accent) 4%); box-shadow: 0 18px 42px rgba(13, 23, 40, 0.13), 0 0 0 1px color-mix(in srgb, var(--sc-accent) 10%, transparent); }
-    .sc-monitor-page .draggable-node:hover { border-color: color-mix(in srgb, var(--sc-accent) 56%, var(--sc-border) 44%); box-shadow: 0 22px 48px rgba(13, 23, 40, 0.18), 0 0 0 3px var(--sc-accent-soft); transform: translateY(-2px); }
+    .sc-monitor-page .draggable-node:hover { border-color: color-mix(in srgb, var(--sc-accent) 56%, var(--sc-border) 44%); box-shadow: 0 22px 48px rgba(13, 23, 40, 0.18), 0 0 0 3px var(--sc-accent-soft); }
     .studio-node-card { border-color: var(--sc-border); background: var(--sc-card-strong); box-shadow: var(--sc-shadow-soft); }
     .studio-node-header { min-height: 48px; background: var(--sc-surface); border-color: var(--sc-border); border-radius: 13px 13px 0 0; }
     .studio-node-badge { width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; border: 1px solid currentColor; border-radius: 9px; background: color-mix(in srgb, currentColor 12%, transparent); }
