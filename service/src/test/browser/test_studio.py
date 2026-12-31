@@ -266,6 +266,32 @@ class StudioTest(unittest.TestCase):
                         near(path.getPointAtLength(path.getTotalLength()), resolvePortAnchor(edge.targetNodeId, 'input', edge.targetPortId));
                 })"""))
 
+    def test_monitor_history_is_separate_from_live_metrics(self):
+        page = self.page
+        versions = dict(jobId='job-3', runtimeState='RUNNING', editableRevision=4, acceptedRevision=3,
+                        runningRevision=3, runningVerified=True)
+        sample = dict(jobId='job-3', revision=3, status='RUNNING', collectionStatus='PARTIAL',
+                      sampledAt='2026-12-30T03:05:00Z', nodeMetrics=[dict(nodeId='dst', inputRecords=121)])
+        live = dict(GRAPH)
+        history = dict(GRAPH)
+        for path, data in [('monitor-graph', live), ('accepted-graph', history), ('metrics', sample), ('versions', versions)]:
+            page.route(ORIGIN + PIPELINE + '/' + path, lambda route, request, body=data: route.fulfill(json=body))
+        self.open_page('/monitor/42', 'pipeline-monitor-detail.html')
+        expect(self.sink.get_by_text('121', exact=True)).to_have_count(1)
+        expect(page.locator('#monitor-data-time')).to_contain_text('2026')
+        versions.update(runtimeState='UNKNOWN', runningVerified=False, runtimeReason='TARGET_CHANGED')
+        live.clear()
+        page.locator('#refresh-button').click()
+        expect(page.locator('#studio-versions')).to_contain_text('Historical accepted graph')
+        expect(page.locator('#monitor-data-time')).to_contain_text('—')
+        self.check_graph()
+        expect(page.locator('#nodes-layer .grid')).to_have_count(0)
+        history.update(jobId='wrong-job')
+        page.locator('#refresh-button').click()
+        expect(page.locator('#nodes-layer .draggable-node')).to_have_count(0)
+        expect(page.locator('#studio-message')).to_be_visible()
+        self.assertNotIn(PIPELINE, self.reads)
+
     def test_read_only_monitor_refreshes(self):
         page = self.page
         # Freeze before navigation so polling cannot race the manual refresh.

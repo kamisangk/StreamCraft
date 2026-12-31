@@ -88,12 +88,10 @@ function renderNodeHtml(node) {
     const left = Number(node.ui?.x ?? 120);
     const top = Number(node.ui?.y ?? 120);
     const metrics = isMonitorMode() ? monitorMetricsForNode(node.id) : null;
-    const displayedOutputRecords = node.type === "SINK" ? metrics?.inputRecords : metrics?.outputRecords;
-    const displayedOutputRate = node.type === "SINK" ? metrics?.inputRate : metrics?.outputRate;
     const inputCount = formatMetricCount(metrics?.inputRecords);
-    const outputCount = formatMetricCount(displayedOutputRecords);
+    const outputCount = formatMetricCount(metrics?.outputRecords);
     const inputRate = formatMetricRate(metrics?.inputRate);
-    const outputRate = formatMetricRate(displayedOutputRate);
+    const outputRate = formatMetricRate(metrics?.outputRate);
     const displayedMetricStatus = metrics?.collectionStatus || state.monitorCollectionStatus;
     const monitorStatusText = metrics?.statusText || monitorMetricStatusText(displayedMetricStatus, metrics);
     const monitorStatusTone = metrics?.statusTone || monitorMetricStatusTone(displayedMetricStatus);
@@ -103,7 +101,7 @@ function renderNodeHtml(node) {
             ? "text-amber-600 dark:text-amber-300"
             : "text-slate-500 dark:text-slate-400";
     const escapedMonitorStatusText = escapeHtml(monitorStatusText);
-    const monitorBlock = isMonitorMode()
+    const monitorBlock = isMonitorMode() && !state.historicalGraph
         ? `
             <div class="mt-3 pt-3 border-t border-slate-200 dark:border-slate-700">
                 <div class="grid grid-cols-2 gap-2">
@@ -434,7 +432,10 @@ function layoutMonitorGraph() {
     canvas.style.height = height + "px";
     let x = 40 + Math.max(0, (container.clientWidth - width) / 2);
     for (const column of columns) {
-        let y = (height - column.height) / 2;
+        const center = (height - column.height) / 2;
+        // Retain the vertical ordering of staggered single nodes when there is room.
+        const preferred = column.items.length === 1 ? column.items[0].node.ui?.y : null;
+        let y = Number.isFinite(preferred) ? Math.min(height - column.height - gap, Math.max(gap, preferred)) : center;
         column.items.sort((a, b) => (a.node.ui?.y ?? 0) - (b.node.ui?.y ?? 0));
         for (const card of column.items) {
             card.element.style.left = (x + column.left) + "px";

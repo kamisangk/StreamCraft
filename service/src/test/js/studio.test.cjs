@@ -255,3 +255,66 @@ test("the monitor hides mismatched jobs and unverified graphs and resets rates a
     assert.equal(state.nodes.length, 0);
     assert.equal(context.verifiedRunningRevision(), null);
 });
+
+test("modern monitoring isolates failures, clears old counters and rejects same-version job swaps", async () => {
+    const { context, state, elements } = revisionPage("monitor");
+    const versions = { runtimeState: "RUNNING", jobId: "A", runningVerified: true,
+        runningRevision: 3, acceptedRevision: 3, editableRevision: 4 };
+    const graph = { jobId: "A", revision: 3, nodes: [{ id: "sink", type: "SINK", operator: "KAFKA_SINK" }], edges: [] };
+    const metrics = { jobId: "A", revision: 3, status: "RUNNING", sampledAt: 1000, collectionStatus: "PARTIAL",
+        nodeMetrics: [{ nodeId: "sink", inputRecords: 0, collectionStatus: "PARTIAL" }] };
+    const answers = { versions, "monitor-graph": graph, metrics };
+    context.fetch = async url => {
+        const answer = answers[url.split("/").pop()];
+        if (answer === "offline") throw new Error("offline");
+        return typeof answer === "number" ? reply({}, null, answer) : reply(answer);
+    };
+    const sample = () => context.refreshMonitorMetrics();
+    const sink = () => state.monitorMetricsByNodeId.get("sink");
+    await sample();
+    assert.equal(sink().inputRecords, 0);
+    assert.equal(sink().outputRecords, null);
+    metrics.nodeMetrics[0].inputRecords = 5;
+    metrics.sampledAt = 6000;
+    await sample();
+    assert.equal(sink().inputRate, 1);
+    for (const missing of [503, "offline", { ...metrics, collectionStatus: "UNAVAILABLE" }]) {
+        answers.metrics = missing;
+        await sample();
+        assert.equal(state.nodes.length, 1);
+        assert.equal(sink().inputRecords, null);
+        assert.equal(sink().inputRate, null);
+        assert.equal(context.verifiedRunningRevision(), 3);
+    }
+    answers.metrics = metrics;
+    metrics.sampledAt += 5000;
+    await sample();
+    assert.equal(sink().inputRate, null);
+    versions.jobId = "B";
+    await sample();
+    assert.equal(state.nodes.length, 0);
+    assert.equal(state.monitorMetricsByNodeId.size, 0);
+    assert.match(elements.get("studio-versions").textContent, /JobID B/);
+    graph.jobId = "B";
+    metrics.jobId = "B";
+    metrics.revision = 2;
+    await sample();
+    assert.equal(state.nodes.length, 0);
+    answers["monitor-graph"] = 503;
+    answers["accepted-graph"] = graph;
+    await sample();
+    assert.equal(context.verifiedRunningRevision(), 3);
+    assert.equal(state.historicalGraph, true);
+    assert.equal(state.monitorMetricsByNodeId.size, 0);
+    answers.metrics = 403;
+    await sample();
+    assert.equal(state.nodes.length, 0);
+    assert.equal(state.versions, null);
+});
+
+test("out of order, reset and widely separated counters produce no rate", () => {
+    const { context } = revisionPage("monitor");
+    for (const values of [[3, 4, 5], [5, 3, 0], [5, 3, 45], [5, null, 5]]) {
+        assert.equal(context.calculateRate(...values), null);
+    }
+});

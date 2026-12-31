@@ -28,7 +28,7 @@
         <div class="monitor-refresh-meta sc-surface px-3 py-2 text-xs text-[var(--sc-muted)]">
             <i data-lucide="clock-3" class="sc-icon sc-icon-sm monitor-meta-icon" aria-hidden="true"></i>
             <div class="min-w-0">
-                <span class="sc-subtle-label monitor-meta-label text-[10px] tracking-[0.18em]" th:text="#{monitorDetail.refresh.label}">Refresh</span>
+                <div id="monitor-data-time"></div>
                 <div id="monitor-last-refresh" class="mt-1 sc-code text-xs text-[var(--sc-text-body)] truncate" th:text="#{monitorDetail.lastRefresh.placeholder}">Last refresh: --</div>
             </div>
         </div>
@@ -39,6 +39,7 @@
     </div>
 </header>
 
+<p class="monitor-guidance" th:text="#{studio.live.boundary}">Source output and Sink receipt are measured. Receipt does not confirm a successful write.</p>
 <main id="canvas-container" class="flex-1 canvas-bg monitor-canvas relative overflow-hidden">
     <div id="studio-message" class="hidden monitor-message absolute top-4 left-4 right-4 md:right-auto md:w-[420px] sc-card-strong border px-4 py-3 text-sm z-40 shadow-xl"></div>
     <div id="canvas-drop-zone" class="absolute inset-0">
@@ -62,6 +63,7 @@
 
     .sc-monitor-page * { box-sizing: border-box; }
     .sc-monitor-page :is(h1, p) { margin: 0; }
+    .sc-monitor-page .monitor-guidance { font-size: 12px; padding: 6px 20px; color: var(--sc-muted); }
     .sc-monitor-page .flex { display: flex; align-items: center; gap: 12px; }
     .sc-monitor-page #studio-versions { max-width: none; overflow-wrap: anywhere; }
     .sc-monitor-page .monitor-canvas { flex: 1; min-height: 0; overflow: auto; }

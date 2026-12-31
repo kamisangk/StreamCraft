@@ -17,13 +17,13 @@ function parseMetricNumber(value) {
         return null;
     }
     if (typeof value === "number") {
-        return Number.isFinite(value) ? value : null;
+        return Number.isFinite(value) && value >= 0 ? value : null;
     }
     if (typeof value !== "string" || value.trim() === "") {
         return null;
     }
     const numericValue = Number(value);
-    return Number.isFinite(numericValue) ? numericValue : null;
+    return Number.isFinite(numericValue) && numericValue >= 0 ? numericValue : null;
 }
 
 function monitorMetricStatusTone(status) {
@@ -43,34 +43,19 @@ function monitorMetricStatusTone(status) {
 function monitorMetricStatusText(status, metrics) {
     switch (status) {
         case MONITOR_METRIC_STATUS.PARTIAL:
-            return t("studio.monitor.metrics.partial", "Metrics partially available");
+            return t("studio.live.partial", "Metrics partially available");
         case MONITOR_METRIC_STATUS.NO_DATA:
             return t("studio.monitor.metrics.empty", "No realtime metrics");
         case MONITOR_METRIC_STATUS.UNAVAILABLE:
             return t("studio.monitor.metrics.errorPreserved", "Metrics fetch failed. The current DAG view is preserved.");
         case MONITOR_METRIC_STATUS.NOT_REQUESTED:
-            return t("studio.monitor.metrics.notRequested", "Metrics not requested");
+            return t("studio.live.notRequested", "Metrics not requested");
         case MONITOR_METRIC_STATUS.AVAILABLE:
         default:
             return metrics?.status
                 ? t("studio.monitor.runStatus", "Run status: {0}", [metrics.status])
                 : t("studio.monitor.metrics.updated", "Metrics updated");
     }
-}
-
-function preserveUnavailableMonitorMetric(previous, entry, statusText) {
-    const preserved = previous ? { ...previous } : {};
-    return {
-        ...preserved,
-        inputRecords: parseMetricNumber(preserved.inputRecords),
-        outputRecords: parseMetricNumber(preserved.outputRecords),
-        inputRate: parseMetricNumber(preserved.inputRate),
-        outputRate: parseMetricNumber(preserved.outputRate),
-        collectionStatus: MONITOR_METRIC_STATUS.UNAVAILABLE,
-        unavailableReason: entry?.unavailableReason || preserved.unavailableReason || null,
-        statusTone: "error",
-        statusText
-    };
 }
 
 function formatMetricCount(value) {
@@ -101,7 +86,8 @@ function formatMetricRate(value) {
 function calculateRate(currentValue, previousValue, intervalSeconds) {
     const current = parseMetricNumber(currentValue);
     const previous = parseMetricNumber(previousValue);
-    if (current === null || previous === null || !Number.isFinite(intervalSeconds) || current < previous || intervalSeconds <= 0) {
+    if (!Number.isFinite(intervalSeconds) || intervalSeconds <= 0 || intervalSeconds > MONITOR_REFRESH_INTERVAL_MS * 2 / 1000
+            || current === null || previous === null || current < previous) {
         return null;
     }
     return (current - previous) / intervalSeconds;
@@ -113,146 +99,75 @@ function monitorMetricsForNode(nodeId) {
 
 function bindMonitorActions() {
     byId("refresh-button")?.addEventListener("click", refreshMonitorMetrics);
+    window.addEventListener("focus", refreshMonitorMetrics);
     window.addEventListener("beforeunload", stopMonitorRefresh);
 }
 
-function updateMonitorLastRefresh(timestamp) {
+function monitorTime(value) {
+    const date = value && new Date(value);
+    return date && Number.isFinite(date.getTime()) ? date.toLocaleString() : "—";
+}
+
+function updateMonitorLastRefresh(requestedAt, sampledAt) {
     const element = byId("monitor-last-refresh");
-    if (!element) {
-        return;
-    }
-    const displayValue = timestamp ? new Date(timestamp).toLocaleString() : "--";
-    element.textContent = t("monitorDetail.lastRefresh.value", "Last refresh: {0}", [displayValue]);
+    if (element) element.textContent = t("studio.live.request", "Requested {0}", [monitorTime(requestedAt)]);
+    const sample = byId("monitor-data-time");
+    if (sample) sample.textContent = t("studio.live.sample", "Sampled {0}", [monitorTime(sampledAt)]);
+}
+
+function clearMonitorMetrics() {
+    state.monitorMetricsByNodeId.clear();
+    state.previousMonitorTotalsByNodeId.clear();
+    state.monitorLastSampleAt = null;
+    state.monitorCollectionStatus = MONITOR_METRIC_STATUS.NOT_REQUESTED;
 }
 
 function applyMonitorMetrics(metrics) {
-    const sampledAt = Date.now();
-    const previousTotals = state.previousMonitorTotalsByNodeId;
-    const previousMetrics = state.monitorMetricsByNodeId;
-    const nextTotals = new Map();
-    const nextMetrics = new Map();
-    const hasMetricsPayload = metrics !== null && typeof metrics === "object";
-    const pipelineStatus = hasMetricsPayload
-        ? normalizeMetricCollectionStatus(metrics.collectionStatus, MONITOR_METRIC_STATUS.AVAILABLE)
-        : MONITOR_METRIC_STATUS.NOT_REQUESTED;
-    const entries = Array.isArray(metrics?.nodeMetrics) ? metrics.nodeMetrics : [];
-    const entriesByNodeId = new Map();
-    entries.forEach(entry => {
-        const nodeId = entry?.nodeId === null || entry?.nodeId === undefined
-            ? ""
-            : String(entry.nodeId).trim();
-        if (nodeId) {
-            entriesByNodeId.set(nodeId, entry);
-        }
-    });
-    const intervalSeconds = state.monitorLastSampleAt ? (sampledAt - state.monitorLastSampleAt) / 1000 : 0;
-
-    if (pipelineStatus === MONITOR_METRIC_STATUS.UNAVAILABLE) {
-        const unavailableNodeIds = new Set([
-            ...previousMetrics.keys(),
-            ...state.nodes.map(node => String(node?.id || "")).filter(Boolean),
-            ...entriesByNodeId.keys()
-        ]);
-        const statusText = monitorMetricStatusText(pipelineStatus, metrics);
-        unavailableNodeIds.forEach(nodeId => {
-            const entry = entriesByNodeId.get(nodeId);
-            const entryWithReason = metrics?.unavailableReason && !entry?.unavailableReason
-                ? { ...(entry || {}), unavailableReason: metrics.unavailableReason }
-                : entry;
-            nextMetrics.set(
-                nodeId,
-                preserveUnavailableMonitorMetric(previousMetrics.get(nodeId), entryWithReason, statusText)
-            );
-        });
-
-        state.monitorMetricsByNodeId = nextMetrics;
-        state.previousMonitorTotalsByNodeId = new Map();
-        state.monitorCollectionStatus = pipelineStatus;
-        state.lastRunStatus = metrics?.status || state.lastRunStatus;
-        state.lastMonitorRefreshAt = sampledAt;
-        state.monitorLastSampleAt = null;
-        updateMonitorLastRefresh(state.lastMonitorRefreshAt);
-        renderStudio();
-        return;
+    const sampledAt = metrics?.sampledAt && new Date(metrics.sampledAt).getTime();
+    const running = runtimeCategory(state.versions) === "RUNNING";
+    if (running && sampledAt && state.monitorLastSampleAt && sampledAt <= state.monitorLastSampleAt) {
+        // Replayed or out-of-order samples cannot refresh the displayed totals.
+        metrics = null;
     }
-
-    const nodeIds = new Set([
-        ...state.nodes.map(node => String(node?.id || "")).filter(Boolean),
-        ...entriesByNodeId.keys()
-    ]);
-    nodeIds.forEach(nodeId => {
-        const entry = entriesByNodeId.get(nodeId);
-        const hasExplicitNodeStatus = entry
-            && Object.prototype.hasOwnProperty.call(entry, "collectionStatus")
-            && entry.collectionStatus !== null
-            && entry.collectionStatus !== undefined;
-        const fallbackNodeStatus = entry
-            ? pipelineStatus
-            : (pipelineStatus === MONITOR_METRIC_STATUS.AVAILABLE || pipelineStatus === MONITOR_METRIC_STATUS.PARTIAL
-                ? MONITOR_METRIC_STATUS.NO_DATA
-                : pipelineStatus);
-        let nodeStatus = normalizeMetricCollectionStatus(
-            hasExplicitNodeStatus ? entry.collectionStatus : fallbackNodeStatus,
-            fallbackNodeStatus
-        );
-
-        if (nodeStatus === MONITOR_METRIC_STATUS.UNAVAILABLE) {
-            const statusText = monitorMetricStatusText(nodeStatus, metrics);
-            nextMetrics.set(
-                nodeId,
-                preserveUnavailableMonitorMetric(previousMetrics.get(nodeId), entry, statusText)
-            );
-            return;
+    const interval = running && sampledAt && state.monitorLastSampleAt
+        ? (sampledAt - state.monitorLastSampleAt) / 1000 : 0;
+    const entries = new Map();
+    if (Array.isArray(metrics?.nodeMetrics)) {
+        for (const entry of metrics.nodeMetrics) {
+            if (entry?.nodeId) entries.set(entry.nodeId, entry);
         }
-
-        let inputRecords = parseMetricNumber(entry?.inputRecords);
-        let outputRecords = parseMetricNumber(entry?.outputRecords);
-        if (nodeStatus === MONITOR_METRIC_STATUS.AVAILABLE
-                && (inputRecords === null || outputRecords === null)) {
-            nodeStatus = MONITOR_METRIC_STATUS.UNAVAILABLE;
-        }
-        const statusText = monitorMetricStatusText(nodeStatus, metrics);
-        if (nodeStatus === MONITOR_METRIC_STATUS.UNAVAILABLE) {
-            nextMetrics.set(
-                nodeId,
-                preserveUnavailableMonitorMetric(previousMetrics.get(nodeId), entry, statusText)
-            );
-            return;
-        }
-        if (nodeStatus === MONITOR_METRIC_STATUS.NO_DATA
-                || nodeStatus === MONITOR_METRIC_STATUS.NOT_REQUESTED) {
-            inputRecords = null;
-            outputRecords = null;
-        }
-
-        const previous = previousTotals.get(nodeId);
-        const inputRate = calculateRate(inputRecords, previous?.inputRecords, intervalSeconds);
-        const outputRate = calculateRate(outputRecords, previous?.outputRecords, intervalSeconds);
-        const nodeMetric = {
-            inputRecords,
-            outputRecords,
-            inputRate,
-            outputRate,
-            collectionStatus: nodeStatus,
-            unavailableReason: entry?.unavailableReason || null,
-            statusTone: monitorMetricStatusTone(nodeStatus),
-            statusText
-        };
-
-        nextMetrics.set(nodeId, nodeMetric);
-        if (inputRecords !== null || outputRecords !== null) {
-            nextTotals.set(nodeId, { inputRecords, outputRecords });
-        }
-    });
-
-    state.monitorMetricsByNodeId = nextMetrics;
-    state.previousMonitorTotalsByNodeId = nextTotals;
-    state.monitorCollectionStatus = pipelineStatus;
-    state.lastRunStatus = metrics?.status || state.lastRunStatus;
-    state.lastMonitorRefreshAt = sampledAt;
-    state.monitorLastSampleAt = sampledAt;
-    updateMonitorLastRefresh(state.lastMonitorRefreshAt);
-    renderStudio();
+    }
+    const status = metrics ? normalizeMetricCollectionStatus(metrics.collectionStatus,
+        metrics.collectionStatus ? "UNAVAILABLE" : "AVAILABLE") : "UNAVAILABLE";
+    const totals = new Map();
+    state.monitorCollectionStatus = status;
+    state.monitorMetricsByNodeId.clear();
+    for (const node of state.nodes) {
+        const entry = entries.get(node.id);
+        const nodeStatus = ["AVAILABLE", "PARTIAL"].includes(status)
+            ? normalizeMetricCollectionStatus(entry?.collectionStatus, !entry ? "NO_DATA"
+                : entry.collectionStatus ? "UNAVAILABLE" : status) : status;
+        const measured = ["AVAILABLE", "PARTIAL"].includes(nodeStatus);
+        const inputRecords = measured && node.type !== "SOURCE" ? parseMetricNumber(entry?.inputRecords) : null;
+        const outputRecords = measured && node.type !== "SINK" ? parseMetricNumber(entry?.outputRecords) : null;
+        const previous = state.previousMonitorTotalsByNodeId.get(node.id);
+        const reason = entry?.unavailableReason || (!measured && metrics?.unavailableReason);
+        const complete = (node.type === "SOURCE" || inputRecords !== null)
+            && (node.type === "SINK" || outputRecords !== null);
+        const quality = complete ? "AVAILABLE" : measured ? "PARTIAL" : nodeStatus;
+        state.monitorMetricsByNodeId.set(node.id, {
+            inputRecords, outputRecords,
+            inputRate: calculateRate(inputRecords, previous?.inputRecords, interval),
+            outputRate: calculateRate(outputRecords, previous?.outputRecords, interval),
+            collectionStatus: quality,
+            statusText: !complete && reason ? runtimeReasonText(reason) : monitorMetricStatusText(quality),
+            statusTone: monitorMetricStatusTone(quality)
+        });
+        if (inputRecords !== null || outputRecords !== null) totals.set(node.id, { inputRecords, outputRecords });
+    }
+    state.previousMonitorTotalsByNodeId = running ? totals : new Map();
+    state.monitorLastSampleAt = running && totals.size && sampledAt ? sampledAt : null;
+    updateMonitorLastRefresh(state.lastMonitorRefreshAt, totals.size ? sampledAt : null);
 }
 
 function resetMonitorGraph() {
@@ -260,80 +175,111 @@ function resetMonitorGraph() {
     state.edges = [];
     state.monitorRevision = null;
     state.monitorJobId = null;
-    state.monitorMetricsByNodeId.clear();
-    state.previousMonitorTotalsByNodeId.clear();
-    state.monitorLastSampleAt = null;
-    state.lastMonitorRefreshAt = null;
-    state.lastRunStatus = null;
-    updateMonitorLastRefresh(null);
+    state.historicalGraph = false;
+    clearMonitorMetrics();
+    updateMonitorLastRefresh(state.lastMonitorRefreshAt, null);
 }
 
-function applyMonitorSample(graph, metrics, versions) {
+function usableGraph(graph) {
+    return graph?.jobId && isRevision(graph.revision) && Array.isArray(graph.nodes) && graph.nodes.length
+        && Array.isArray(graph.edges);
+}
+
+function matchesAccepted(graph, versions) {
+    return usableGraph(graph) && graph.jobId === versions?.jobId && graph.revision === versions.acceptedRevision;
+}
+
+function applyMonitorSample(graph, metrics, versions, history) {
     state.versions = versions;
-    const matches = graph?.jobId && graph.jobId === metrics?.jobId && isRevision(graph.revision)
-        && Array.isArray(graph.nodes) && graph.nodes.length && Array.isArray(graph.edges)
-        && metrics.unavailableReason !== "UNVERIFIED_REVISION"
-        && (!isRevision(versions?.acceptedRevision) || versions.acceptedRevision === graph.revision);
-    if (!matches) {
+    const category = runtimeCategory(versions);
+    const legacy = !versions?.runtimeState && !versions?.jobId && versions?.runningVerified === true
+        && usableGraph(graph) && graph.jobId === metrics?.jobId && graph.revision === versions.acceptedRevision
+        && graph.revision === versions.runningRevision;
+    if (legacy) state.versions = { ...versions, jobId: graph.jobId, runtimeState: "RUNNING" };
+    const conflict = metrics?.unavailableReason === "UNVERIFIED_REVISION"
+        || (metrics?.jobId && graph?.jobId && metrics.jobId !== graph.jobId)
+        || (isRevision(metrics?.revision) && isRevision(graph?.revision) && metrics.revision !== graph.revision);
+    const live = !conflict && (legacy || (matchesAccepted(graph, versions)
+        && (category === "RUNNING" ? verifiedRunningRevision() !== null : ["STOPPED", "FAILED"].includes(category))));
+    const projection = live ? graph : matchesAccepted(history, versions) ? history : null;
+    if (!projection) {
+        state.versions = versions;
         resetMonitorGraph();
         renderStudio();
-        showMessage("info", t("studio.monitor.graphUnavailable", "The job revision could not be verified. The graph is hidden until the next refresh."));
+        showMessage("info", runtimeReasonText(history?.unavailableReason || graph?.unavailableReason)
+            || t("studio.monitor.graphUnavailable", "The job revision could not be verified. The graph is hidden until the next refresh."));
         return;
     }
-    if (graph.jobId !== state.monitorJobId || graph.revision !== state.monitorRevision) {
+    if (projection.jobId !== state.monitorJobId || projection.revision !== state.monitorRevision) {
         resetMonitorGraph();
-        state.monitorJobId = graph.jobId;
-        state.monitorRevision = graph.revision;
-        state.nodes = graph.nodes.map(node => ({
-            ...node,
-            type: toStudioNodeType(node.type)
-        }));
-        state.edges = graph.edges.map(normalizeEdge);
+        state.monitorJobId = projection.jobId;
+        state.monitorRevision = projection.revision;
+        state.nodes = projection.nodes.map(node => ({ ...node, type: toStudioNodeType(node.type) }));
+        state.edges = projection.edges.map(normalizeEdge);
     }
+    state.historicalGraph = !live;
     byId("studio-message")?.classList.add("hidden");
-    applyMonitorMetrics(metrics);
+    if (live) {
+        const matches = metrics?.jobId === graph.jobId && (legacy || metrics.revision === graph.revision)
+            && (!metrics.runtimeState || metrics.runtimeState === versions.runtimeState)
+            && (!metrics.status || legacy || metrics.status === category);
+        applyMonitorMetrics(matches ? metrics : null);
+    } else {
+        clearMonitorMetrics();
+        updateMonitorLastRefresh(state.lastMonitorRefreshAt, null);
+    }
+    renderStudio();
 }
 
 async function refreshMonitorMetrics() {
     const pipelineId = state.currentPipelineId;
-    if (!isMonitorMode() || !pipelineId) {
-        return;
-    }
-
-    if (state.monitorRefreshInFlight) {
-        return;
-    }
-
+    if (!isMonitorMode() || !pipelineId || state.monitorRefreshInFlight || document.hidden) return;
     state.monitorRefreshInFlight = true;
-    const requestId = state.monitorRefreshRequestId + 1;
-    state.monitorRefreshRequestId = requestId;
+    state.lastMonitorRefreshAt = Date.now();
+    const requestId = ++state.monitorRefreshRequestId;
     const controller = new AbortController();
-    const timeoutId = window.setTimeout(() => {
-        controller.abort();
-    }, MONITOR_REFRESH_TIMEOUT_MS);
-
+    const timeoutId = window.setTimeout(() => controller.abort(), MONITOR_REFRESH_TIMEOUT_MS);
     const current = () => requestId === state.monitorRefreshRequestId && pipelineId === state.currentPipelineId;
+    let denied = false;
     const read = async path => {
-        const response = await fetch(`/api/pipelines/${pipelineId}/${path}`, { signal: controller.signal });
-        return response.ok ? response.json() : null;
+        try {
+            const response = await fetch('/api/pipelines/' + pipelineId + '/' + path, { signal: controller.signal });
+            if ([401, 403].includes(response.status) || response.redirected) denied = true;
+            const data = response.ok && !denied ? await response.json() : null;
+            const changedRevision = isRevision(data?.revision) && data.revision !== state.monitorRevision;
+            if (current() && state.monitorJobId && (denied || changedRevision || (data?.jobId && data.jobId !== state.monitorJobId)
+                    || (path === "versions" && data?.runtimeState && (data.acceptedRevision !== state.monitorRevision
+                        || data.runtimeState !== state.versions?.runtimeState)))) {
+                state.versions = null;
+                resetMonitorGraph();
+                renderStudio();
+            }
+            return data;
+        } catch {
+            return null;
+        }
     };
     try {
-        const [graph, metrics, versions] = await Promise.all([
-            read("monitor-graph"), read("metrics"), fetchPipelineVersions(pipelineId, controller.signal)
-        ]);
+        const graphRequest = read("monitor-graph");
+        const metricsRequest = read("metrics");
+        const versions = await read("versions");
+        const graph = await graphRequest;
         if (!current()) return;
-        applyMonitorSample(graph, metrics, versions);
+        const needsHistory = versions?.jobId && isRevision(versions.acceptedRevision) && !denied
+            && (!matchesAccepted(graph, versions) || !["RUNNING", "STOPPED", "FAILED"].includes(runtimeCategory(versions)));
+        const history = needsHistory ? await read("accepted-graph") : null;
+        const metrics = await metricsRequest;
+        if (!current()) return;
+        if (denied) applyMonitorSample(null, null, null);
+        else applyMonitorSample(graph, metrics, versions, history);
     } catch {
         if (!current()) return;
-        state.versions = null;
         resetMonitorGraph();
         renderStudio();
-        showMessage("error", t("studio.monitor.metrics.error", "Metrics fetch failed"));
+        showMessage("error", t("studio.monitor.graphUnavailable", "Graph unavailable"));
     } finally {
         window.clearTimeout(timeoutId);
-        if (requestId === state.monitorRefreshRequestId) {
-            state.monitorRefreshInFlight = false;
-        }
+        if (requestId === state.monitorRefreshRequestId) state.monitorRefreshInFlight = false;
     }
 }
 

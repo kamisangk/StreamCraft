@@ -221,7 +221,7 @@ function verifiedRunningRevision() {
     if (versions?.runningVerified !== true || !isRevision(versions.runningRevision)) return null;
     if (versions.runtimeState && (versions.runtimeState !== "RUNNING" || !versions.jobId
             || versions.acceptedRevision !== versions.runningRevision)) return null;
-    if (isMonitorMode() && versions.runningRevision !== state.monitorRevision) return null;
+    if (!versions.runtimeState && (isEditorMode() || versions.runningRevision !== state.monitorRevision)) return null;
     return versions.runningRevision;
 }
 
@@ -245,6 +245,12 @@ function renderVersions() {
     }
     if (state.currentPipelineId) {
         if (state.hasUnsavedChanges || !versions?.runtimeState) parts.push(runtimeLabel(versions));
+        if (isMonitorMode() && versions?.jobId) parts.push("JobID " + versions.jobId);
+        if (isMonitorMode() && state.historicalGraph) {
+            parts.push(t("studio.live.history", "Historical accepted graph · no live metrics"));
+        } else if (isMonitorMode() && ["STOPPED", "FAILED"].includes(runtimeCategory(versions))) {
+            parts.push(t("studio.live.final", "Terminal job · historical counts"));
+        }
         const observation = runtimeObservation(versions);
         if (observation) parts.push(observation);
     }

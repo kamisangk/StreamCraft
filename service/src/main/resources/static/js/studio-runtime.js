@@ -26,7 +26,7 @@ function runtimeLabel(item) {
 }
 
 function runtimeReasonText(reason) {
-    if (!reason) return "";
+    if (!reason || reason === "OK") return "";
     return t("studio.live.reason." + reason, t("studio.live.unavailable", "Evidence unavailable. Check the original job and target."));
 }
 
