@@ -86,6 +86,21 @@ class SettingsTemplateContractTest {
                 .doesNotContain("xl:grid-cols-[minmax(0,2fr)_minmax(280px,1fr)]");
     }
 
+    @Test
+    void aiPanelUsesWriteOnlyKeyAndLocalizedMessages() throws Exception {
+        String template = loadTemplate("templates/settings.html");
+        assertThat(template).contains("href=\"#settings-ai-panel\"", "data-settings-ai-form", "/js/settings-ai.js");
+        String key = template.lines().filter(line -> line.contains("id=\"ai-apiKey\"")).findFirst().orElseThrow();
+        assertThat(key).contains("type=\"password\"", "autocomplete=\"new-password\"").doesNotContain("value=");
+        for (String bundle : new String[]{"messages.properties", "messages_en_US.properties", "messages_zh_CN.properties"}) {
+            String messages = loadTemplate(bundle);
+            var keys = java.util.regex.Pattern.compile("#\{(settings[.]ai[.][a-zA-Z]+)}").matcher(template);
+            while (keys.find()) {
+                assertThat(messages).as(bundle).contains(keys.group(1) + "=");
+            }
+        }
+    }
+
     private String loadTemplate(String path) throws IOException {
         ClassPathResource resource = new ClassPathResource(path);
         return new String(resource.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
