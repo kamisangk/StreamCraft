@@ -71,6 +71,11 @@ public class PipelineApiController {
         return pipelineRuntimeQueryService.getVersions(id);
     }
 
+    @GetMapping("/{id}/accepted-graph")
+    public PipelineMonitorGraphResponse acceptedGraph(@PathVariable Long id) {
+        return pipelineRuntimeQueryService.getAcceptedGraph(id);
+    }
+
     @GetMapping("/{id}/monitor-graph")
     public PipelineMonitorGraphResponse monitorGraph(@PathVariable Long id) {
         return pipelineRuntimeQueryService.getMonitorGraph(id);

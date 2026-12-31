@@ -11,7 +11,9 @@ import com.streamcraft.service.pipeline.web.PipelineMonitorGraphResponse;
 import com.streamcraft.service.pipeline.web.PipelineVersionsResponse;
 import com.streamcraft.service.runtime.model.FlinkRuntimeTarget;
 import com.streamcraft.service.runtime.service.FlinkRuntimeTargetService;
+import com.streamcraft.service.pipeline.web.PipelineRuntimeEvidence;
 import java.io.IOException;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -59,18 +61,36 @@ public class PipelineRuntimeStateSupport {
 
     PipelineVersionsResponse versions(Pipeline pipeline) {
         Long accepted = snapshots.acceptedRevisionFor(pipeline);
-        Long running = null;
-        if (accepted != null && hasResolvableRunningJob(pipeline)) {
-            FlinkRuntimeTarget target = findRuntimeTarget();
-            if (target != null && accepted.equals(snapshots.revisionFor(pipeline, target))) {
-                var observation = observeJob(target, pipeline.getLastJobId());
-                // observeJob validates Flink's jid. Mapped RUNNING also covers states such as RESTARTING.
-                if (observation != null && "OK".equals(observation.reason()) && "RUNNING".equals(observation.rawState())) {
-                    running = accepted;
-                }
+        FlinkRuntimeTarget target = findRuntimeTarget();
+        PipelineRuntimeStatusResolution result = localState(pipeline, target);
+        if (result == null) {
+            var observation = observeJob(target, pipeline.getLastJobId());
+            var stored = pipeline.getLastRunStatus();
+            if (observation != null && "OK".equals(observation.reason())) {
+                result = PipelineRuntimeStatusResolution.live(stored, observation.status(), observation.rawState(), Instant.now());
+            } else if (observation != null && "JOB_NOT_FOUND".equals(observation.reason())) {
+                result = PipelineRuntimeStatusResolution.missingJob(stored);
+            } else {
+                result = PipelineRuntimeStatusResolution.storedFallback(stored,
+                        observation == null ? "JOB_STATUS_QUERY_FAILED" : observation.reason());
             }
         }
-        return new PipelineVersionsResponse(pipeline.getEditRevision(), accepted, running);
+        Long running = "RUNNING".equals(result.runtimeState()) && accepted != null
+                && accepted.equals(snapshots.revisionFor(pipeline, target)) ? accepted : null;
+        return new PipelineVersionsResponse(pipeline.getEditRevision(), accepted, running,
+                pipeline.getLastJobId(), PipelineRuntimeEvidence.of(result));
+    }
+
+    PipelineMonitorGraphResponse acceptedGraph(Pipeline pipeline) {
+        Long revision = snapshots.acceptedRevisionFor(pipeline);
+        if (revision == null) return PipelineMonitorGraphResponse.unavailable(pipeline.getLastJobId());
+        try {
+            String definition = snapshots.acceptedDefinition(pipeline);
+            if (definition != null) return definitionService.monitorGraph(pipeline.getLastJobId(), revision, definition);
+        } catch (IllegalStateException unavailable) {
+            // No fallback to the editable document or the Core reader.
+        }
+        return PipelineMonitorGraphResponse.unavailable(pipeline.getLastJobId(), "SNAPSHOT_UNREADABLE");
     }
 
     PipelineMonitorGraphResponse monitorGraph(Pipeline pipeline) {
@@ -112,9 +132,9 @@ public class PipelineRuntimeStateSupport {
         JobLookup lookup = lookupJob(pipeline, runtimeTarget);
         snapshot.setLastRunStatus(lookup.resolution().status());
         PipelineMetrics metrics = null;
+        // Never let a later edit change the labels or node count of a past execution.
+        snapshot.setDefinitionJson(runtimeDefinition(pipeline, runtimeTarget));
         if (isRunning(snapshot)) {
-            // Overview labels and node counters must refer to the same immutable graph.
-            snapshot.setDefinitionJson(runtimeDefinition(pipeline, runtimeTarget));
             if (lookup.resolution().availability() != RuntimeDataAvailability.NOT_REQUESTED) {
                 metrics = snapshotMetrics(snapshot, lookup.job());
             }
@@ -150,24 +170,50 @@ public class PipelineRuntimeStateSupport {
     private record JobLookup(PipelineRuntimeStatusResolution resolution, JobDetails job) {
     }
 
+    private PipelineRuntimeStatusResolution localState(Pipeline pipeline, FlinkRuntimeTarget target) {
+        var stored = pipeline.getLastRunStatus();
+        String job = pipeline.getLastJobId();
+        if (snapshots.pending(pipeline.getId())) {
+            return PipelineRuntimeStatusResolution.stored(stored, "VERIFYING", null);
+        }
+        if (!hasText(job)) {
+            if (stored == null && pipeline.getLastSubmittedAt() == null) {
+                return PipelineRuntimeStatusResolution.stored(null, "NOT_RUN", null);
+            }
+            return PipelineRuntimeStatusResolution.stored(stored, "UNKNOWN", "MISSING_JOB_ID");
+        }
+        if (stored == PipelineRunStatus.STOPPED || stored == PipelineRunStatus.FAILED) {
+            return PipelineRuntimeStatusResolution.stored(stored, stored.name(), null);
+        }
+        if (target == null || !hasText(target.getJobManagerUrl())) {
+            return PipelineRuntimeStatusResolution.stored(stored, "UNKNOWN", "NO_TARGET");
+        }
+        if (!snapshots.targetMatches(pipeline, target)) {
+            return PipelineRuntimeStatusResolution.storedFallback(stored, "TARGET_CHANGED");
+        }
+        if (pipeline.getId() != null && !snapshots.hasJobBinding(pipeline)) {
+            return PipelineRuntimeStatusResolution.storedFallback(stored, "UNVERIFIED_REVISION");
+        }
+        if (stored == null) return PipelineRuntimeStatusResolution.stored(null, "VERIFYING", null);
+        return null;
+    }
+
     private JobLookup lookupJob(Pipeline pipeline, FlinkRuntimeTarget runtimeTarget) {
         PipelineRunStatus stored = pipeline.getLastRunStatus();
-        if (!hasResolvableRunningJob(pipeline) || runtimeTarget == null || !hasText(runtimeTarget.getJobManagerUrl())) {
-            return new JobLookup(PipelineRuntimeStatusResolution.notRequested(stored), null);
-        }
-        if (!snapshots.targetMatches(pipeline, runtimeTarget)) {
-            return new JobLookup(PipelineRuntimeStatusResolution.storedFallback(stored, "TARGET_CHANGED"), null);
-        }
+        var local = localState(pipeline, runtimeTarget);
+        if (local != null) return new JobLookup(local, null);
         try {
             JobDetails job = flinkMetricsClient.getJobDetails(runtimeTarget, pipeline.getLastJobId());
             if (job == null || job.status() == null) {
                 return new JobLookup(PipelineRuntimeStatusResolution.storedFallback(
                         stored, RuntimeDataAvailability.NO_DATA, "JOB_STATUS_EMPTY"), null);
             }
-            return new JobLookup(PipelineRuntimeStatusResolution.fromFlink(job.status()), job);
+            return new JobLookup(PipelineRuntimeStatusResolution.live(stored, job.status(), job.rawState(), job.sampledAt()), job);
+        } catch (FlinkMetricsClient.InvalidJobResponseException invalid) {
+            return new JobLookup(PipelineRuntimeStatusResolution.storedFallback(stored, "INVALID_RESPONSE"), null);
         } catch (RuntimeException exception) {
             if (exception instanceof HttpClientErrorException http && http.getStatusCode() == HttpStatus.NOT_FOUND) {
-                return new JobLookup(PipelineRuntimeStatusResolution.missingJob(), null);
+                return new JobLookup(PipelineRuntimeStatusResolution.missingJob(stored), null);
             }
             return new JobLookup(PipelineRuntimeStatusResolution.storedFallback(stored, "JOB_STATUS_QUERY_FAILED"), null);
         }
@@ -200,8 +246,14 @@ public class PipelineRuntimeStateSupport {
         if (definition == null) {
             return PipelineMetrics.unavailable(pipeline.getLastJobId(), "UNVERIFIED_REVISION");
         }
-        return resolveMetrics(pipeline.getLastJobId(), definition,
-                flinkMetricsClient.getJobDetails(runtimeTarget, pipeline.getLastJobId()));
+        try {
+            var metrics = resolveMetrics(pipeline.getLastJobId(), definition,
+                    flinkMetricsClient.getJobDetails(runtimeTarget, pipeline.getLastJobId()));
+            metrics.setRevision(snapshots.revisionFor(pipeline, runtimeTarget));
+            return metrics;
+        } catch (RuntimeException unavailable) {
+            return PipelineMetrics.unavailable(pipeline.getLastJobId(), "JOB_METRICS_QUERY_FAILED");
+        }
     }
 
     private PipelineMetrics resolveMetrics(String jobId, String definition, JobDetails job) {

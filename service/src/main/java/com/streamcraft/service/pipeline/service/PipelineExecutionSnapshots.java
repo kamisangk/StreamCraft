@@ -256,6 +256,19 @@ public class PipelineExecutionSnapshots {
                 .map(Execution::revision).orElse(null);
     }
 
+    public String acceptedDefinition(Pipeline pipeline) {
+        Long revision = acceptedRevisionFor(pipeline);
+        return revision == null ? null : revisions.read(pipeline.getId(), revision);
+    }
+
+    /** A replacement may own the fence while the pipeline still points at its predecessor. */
+    boolean pending(Long id) {
+        return id != null && !jdbc.queryForList("""
+                select e.deployment_id from pipeline_executions e left join deployments d on d.deployment_id = e.deployment_id
+                where e.active_pipeline_id = ? and (e.submitted_at_ms is null or d.phase <> 'RUNNING')
+                """, String.class, id).isEmpty();
+    }
+
     public Long revisionFor(Pipeline pipeline, FlinkRuntimeTarget target) {
         return forJob(pipeline.getId(), pipeline.getLastJobId()).filter(Execution::submitted)
                 .filter(execution -> execution.matches(target)).map(Execution::revision).orElse(null);

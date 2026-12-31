@@ -5,13 +5,18 @@ import java.util.ArrayList;
 import java.util.List;
 
 /** Display-only projection. Never pass arbitrary DSL objects, configuration or samples to the monitor. */
-public record PipelineMonitorGraphResponse(String jobId, Long revision, List<Node> nodes, List<Edge> edges) {
+public record PipelineMonitorGraphResponse(String jobId, Long revision, List<Node> nodes, List<Edge> edges,
+        String unavailableReason) {
     public record Node(String id, String name, String displayName, String type, String operator, Position ui) {}
     public record Position(double x, double y) {}
     public record Edge(String id, String sourceNodeId, String sourcePortId, String targetNodeId, String targetPortId) {}
 
     public static PipelineMonitorGraphResponse unavailable(String jobId) {
-        return new PipelineMonitorGraphResponse(jobId, null, List.of(), List.of());
+        return unavailable(jobId, "UNVERIFIED_REVISION");
+    }
+
+    public static PipelineMonitorGraphResponse unavailable(String jobId, String reason) {
+        return new PipelineMonitorGraphResponse(jobId, null, List.of(), List.of(), reason);
     }
 
     public static PipelineMonitorGraphResponse from(String jobId, long revision, JsonNode root) {
@@ -28,6 +33,6 @@ public record PipelineMonitorGraphResponse(String jobId, Long revision, List<Nod
                     edge.path("sourcePortId").textValue(), edge.path("targetNodeId").textValue(),
                     edge.path("targetPortId").textValue()));
         }
-        return new PipelineMonitorGraphResponse(jobId, revision, nodes, edges);
+        return new PipelineMonitorGraphResponse(jobId, revision, nodes, edges, null);
     }
 }

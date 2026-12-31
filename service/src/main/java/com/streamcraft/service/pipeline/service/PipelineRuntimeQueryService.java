@@ -54,6 +54,10 @@ public class PipelineRuntimeQueryService {
         return runtimeStateSupport.versions(getStored(id));
     }
 
+    public PipelineMonitorGraphResponse getAcceptedGraph(Long id) {
+        return runtimeStateSupport.acceptedGraph(getStored(id));
+    }
+
     public PipelineMonitorGraphResponse getMonitorGraph(Long id) {
         return runtimeStateSupport.monitorGraph(getStored(id));
     }

@@ -1,5 +1,6 @@
 package com.streamcraft.service.pipeline.web;
 
+import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import com.streamcraft.service.pipeline.model.Pipeline;
 import com.streamcraft.service.pipeline.service.PipelineRuntimeStatusSnapshot;
 import java.time.Instant;
@@ -15,7 +16,8 @@ public record PipelineSummaryResponse(
         Instant updatedAt,
         String runtimeStatusAvailability,
         String runtimeStatusSource,
-        String runtimeStatusUnavailableReason) {
+        String runtimeStatusUnavailableReason,
+        @JsonUnwrapped PipelineRuntimeEvidence evidence) {
 
     public PipelineSummaryResponse(
             Long id,
@@ -37,7 +39,7 @@ public record PipelineSummaryResponse(
                 updatedAt,
                 "NOT_REQUESTED",
                 "STORED",
-                null);
+                null, null);
     }
 
     public static PipelineSummaryResponse from(Pipeline entity) {
@@ -65,6 +67,7 @@ public record PipelineSummaryResponse(
                 entity.getUpdatedAt(),
                 snapshot.runtimeStatusAvailability().name(),
                 snapshot.runtimeStatusSource(),
-                snapshot.runtimeStatusUnavailableReason());
+                snapshot.runtimeStatusUnavailableReason(),
+                PipelineRuntimeEvidence.of(snapshot.statusResolution()));
     }
 }

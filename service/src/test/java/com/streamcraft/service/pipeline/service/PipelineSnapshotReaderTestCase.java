@@ -172,6 +172,17 @@ class PipelineSnapshotReaderTestCase {
                 .andExpect(status().isBadRequest());
         Long id = pipeline.getId();
         assertThat(runtime.getVersions(id).acceptedRevision()).isEqualTo(3L);
+        mvc.perform(get(path + "/versions").with(user("operator")))
+                .andExpect(jsonPath("$.runtimeState").value("UNKNOWN"))
+                .andExpect(jsonPath("$.runtimeReason").value("TARGET_CHANGED"))
+                .andExpect(jsonPath("$.jobId").value(jobId))
+                .andExpect(jsonPath("$.storedStatus").value("RUNNING"))
+                .andExpect(jsonPath("$.canStop").value(false)).andExpect(jsonPath("$.canRun").value(false))
+                .andExpect(jsonPath("$.canDelete").value(false));
+        var archived = mvc.perform(get(path + "/accepted-graph").with(user("operator")))
+                .andExpect(jsonPath("$.jobId").value(jobId)).andExpect(jsonPath("$.revision").value(3))
+                .andExpect(jsonPath("$.nodes[0].id").value("v3")).andReturn().getResponse().getContentAsString();
+        assertThat(archived).doesNotContain("private", "config", "definitionJson");
         assertThat(runtime.getVersions(id).runningVerified()).isFalse();
         assertThat(runtime.getMonitorGraph(id).nodes()).isEmpty();
         assertThat(runtime.getMetrics(id).getUnavailableReason()).isEqualTo("UNVERIFIED_REVISION");
@@ -187,6 +198,7 @@ class PipelineSnapshotReaderTestCase {
         Long id = repository.saveAndFlush(pipeline).getId();
         var versions = runtime.getVersions(id);
         assertThat(versions.acceptedRevision()).isNull();
+        assertThat(runtime.getAcceptedGraph(id).nodes()).isEmpty();
         assertThat(versions.runningVerified()).isFalse();
         assertThat(runtime.getMonitorGraph(id).nodes()).isEmpty();
         assertThat(runtime.getMetrics(id).getUnavailableReason()).isEqualTo("UNVERIFIED_REVISION");
