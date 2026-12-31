@@ -302,3 +302,11 @@ streamcraft-<version>-bin/
 ## License
 
 [Apache License 2.0](LICENSE)
+
+## Sponsor
+
+> <a href="https://menghuan.si/register?aff=PFEBTG69JTLD"><img src="https://menghuan.si/site-logo" alt="梦幻AI" height="48"></a>
+>
+> This project is sponsored by the [梦幻AI](https://menghuan.si/register?aff=PFEBTG69JTLD) Seed Program.
+>
+> <sub>2026.12.31</sub>

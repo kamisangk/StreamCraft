@@ -295,3 +295,11 @@ streamcraft-<version>-bin/
 ## 许可证
 
 [Apache License 2.0](LICENSE)
+
+## 赞助
+
+> <a href="https://menghuan.si/register?aff=PFEBTG69JTLD"><img src="https://menghuan.si/site-logo" alt="梦幻AI" height="48"></a>
+>
+> 本项目的 AI 开发API由 [梦幻AI](https://menghuan.si/register?aff=PFEBTG69JTLD) 种子计划赞助。梦幻AI 提供稳定的主流大模型 API 接入。<br>
+>
+> <sub>2026.12.31</sub>
