@@ -29,7 +29,7 @@
                     <span th:text="#{page.settings.title}">设置</span>
                     <span class="st-caret" aria-hidden="true"></span>
                 </h2>
-                <p class="st-lead st-rise" style="--d:120ms" th:text="#{page.settings.subtitle}">更新全局管理员账号凭据。</p>
+                <p class="st-lead st-rise" style="--d:120ms" th:text="#{page.settings.subtitle}">管理密码和 AI 功能。</p>
             </div>
         </section>
 
@@ -44,6 +44,12 @@
                         <span class="st-section-index" aria-hidden="true">01</span>
                         <i data-lucide="key-round" class="sc-icon sc-icon-sm" aria-hidden="true"></i>
                         <span class="st-section-label" th:text="#{settings.password.title}">密码设置</span>
+                        <i data-lucide="chevron-right" class="st-section-arrow sc-icon sc-icon-sm" aria-hidden="true"></i>
+                    </a>
+                    <a href="#settings-ai-panel" class="st-section-option">
+                        <span class="st-section-index" aria-hidden="true">02</span>
+                        <i data-lucide="sparkles" class="sc-icon sc-icon-sm" aria-hidden="true"></i>
+                        <span class="st-section-label" th:text="#{settings.ai.title}">AI 设置</span>
                         <i data-lucide="chevron-right" class="st-section-arrow sc-icon sc-icon-sm" aria-hidden="true"></i>
                     </a>
                 </nav>
@@ -127,10 +133,101 @@
                 </div>
             </form>
         </div>
+
+        <div id="settings-ai-panel" class="st-panel" hidden>
+            <header class="st-panel-head">
+                <div class="st-panel-head-copy">
+                    <p class="st-eyebrow-sm"><span aria-hidden="true">//</span><span th:text="#{settings.hero.label}">管理</span></p>
+                    <h3 class="st-panel-title" th:text="#{settings.ai.title}">AI 设置</h3>
+                </div>
+                <div class="st-panel-badge">
+                    <i data-lucide="sparkles" class="sc-icon sc-icon-sm" aria-hidden="true"></i>
+                    <span class="st-tag">AI-02</span>
+                </div>
+            </header>
+            <form data-settings-ai-form class="st-form" method="post" autocomplete="off"
+                  th:data-configured="#{settings.ai.configured}"
+                  th:data-empty="#{settings.ai.empty}"
+                  th:data-changed="#{settings.ai.changed}"
+                  th:data-address="#{settings.ai.address}"
+                  th:data-loading="#{settings.ai.loading}"
+                  th:data-saving="#{settings.ai.saving}"
+                  th:data-testing="#{settings.ai.testing}"
+                  th:data-saved="#{settings.ai.saved}"
+                  th:data-tested="#{settings.ai.tested}"
+                  th:data-invalid="#{settings.ai.invalid}"
+                  th:data-failed="#{settings.ai.failed}"
+                  th:data-conflict="#{settings.ai.conflict}"
+                  th:data-forbidden="#{settings.ai.forbidden}"
+                  th:data-unavailable="#{settings.ai.unavailable}">
+                <fieldset disabled hidden>
+                    <div class="st-switches">
+                        <label class="st-switch st-label">
+                            <span th:text="#{settings.ai.enabled}">启用 AI 助手</span>
+                            <input type="checkbox" role="switch" name="enabled">
+                        </label>
+                        <label class="st-switch st-label">
+                            <span th:text="#{settings.ai.draftsEnabled}">流程草稿</span>
+                            <input type="checkbox" role="switch" name="draftsEnabled">
+                        </label>
+                        <label class="st-switch st-label">
+                            <span th:text="#{settings.ai.deploymentsEnabled}">部署</span>
+                            <input type="checkbox" role="switch" name="deploymentsEnabled">
+                        </label>
+                        <label class="st-switch st-label">
+                            <span th:text="#{settings.ai.inspectionsEnabled}">巡检</span>
+                            <input type="checkbox" role="switch" name="inspectionsEnabled">
+                        </label>
+                        <label class="st-switch st-label">
+                            <span th:text="#{settings.ai.modelEnabled}">调用模型</span>
+                            <input type="checkbox" role="switch" name="modelEnabled">
+                        </label>
+                    </div>
+                    <p class="st-help" th:text="#{settings.ai.hint}"></p>
+                    <div class="st-ai-fields">
+                        <div class="st-field">
+                            <label class="st-label" for="ai-baseUrl" th:text="#{settings.ai.baseUrl}">OpenAI 兼容基础地址</label>
+                            <div class="st-input-wrap">
+                                <input id="ai-baseUrl" class="st-input" name="baseUrl" type="url" placeholder="https://api.example.com/v1">
+                            </div>
+                        </div>
+                        <div class="st-field">
+                            <label class="st-label" for="ai-modelName" th:text="#{settings.ai.modelName}">模型名称</label>
+                            <div class="st-input-wrap">
+                                <input id="ai-modelName" class="st-input" name="modelName" type="text">
+                            </div>
+                        </div>
+                        <div class="st-field">
+                            <label class="st-label" for="ai-timeoutMs" th:text="#{settings.ai.timeoutMs}">超时（100–10,000 毫秒）</label>
+                            <div class="st-input-wrap">
+                                <input id="ai-timeoutMs" class="st-input" name="timeoutMs" type="number" required min="100" max="10000">
+                            </div>
+                        </div>
+                        <div class="st-field">
+                            <label class="st-label" for="ai-apiKey" th:text="#{settings.ai.apiKey}">API 密钥</label>
+                            <div class="st-input-wrap">
+                                <input id="ai-apiKey" class="st-input" name="apiKey" type="password" autocomplete="new-password" aria-describedby="ai-key-state">
+                            </div>
+                        </div>
+                    </div>
+                    <div class="st-key-options">
+                        <span id="ai-key-state" class="st-help" aria-live="polite"></span>
+                        <label class="st-label"><input type="checkbox" name="clearApiKey"> <span th:text="#{settings.ai.clear}"></span></label>
+                    </div>
+                    <p class="st-help" th:text="#{settings.ai.note}"></p>
+                    <div class="st-actions">
+                        <button type="button" class="st-btn" id="ai-test" th:text="#{settings.ai.test}"></button>
+                        <button type="submit" class="st-btn st-btn-primary" th:text="#{settings.ai.save}"></button>
+                    </div>
+                </fieldset>
+                <div id="ai-feedback" class="st-message" role="status" hidden></div>
+                <button type="button" class="st-btn" id="ai-reload" th:text="#{settings.ai.reload}" hidden></button>
+            </form>
+        </div>
         </section>
 
         <footer class="st-statusbar">
-            <span class="st-statusbar-left">STREAMCRAFT // <span th:text="#{settings.password.title}">密码设置</span></span>
+            <span class="st-statusbar-left">STREAMCRAFT // <span th:text="#{page.settings.title}">设置</span></span>
             <span class="st-statusbar-right">
                 <span>SECURE</span>
                 <span class="st-live-dot" aria-hidden="true"></span>
@@ -655,6 +752,74 @@
     .st-message-icon[data-tone="success"] { color: var(--sc-success); }
     .st-message-icon[data-tone="error"] { color: var(--sc-danger); }
 
+    .st-workspace [hidden] { display: none; }
+
+    #settings-ai-panel fieldset:not([hidden]) {
+        display: grid;
+        min-width: 0;
+        gap: 14px;
+        padding: 0;
+        border: 0;
+    }
+
+    .st-ai-fields, .st-switches {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+        gap: 14px;
+    }
+
+    .st-switches {
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+        gap: 8px;
+    }
+
+    .st-switch, .st-key-options {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 8px;
+    }
+
+    .st-switch {
+        cursor: pointer;
+        border-radius: 9px;
+        padding: 12px;
+        background: var(--sc-surface);
+    }
+
+    .st-switch:first-child {
+        grid-column: 1 / -1;
+        background: var(--sc-accent-soft);
+        font-size: 14px;
+    }
+
+    .st-switch input {
+        appearance: none;
+        cursor: pointer;
+        width: 34px;
+        height: 20px;
+        border-radius: 12px;
+        background: var(--sc-muted);
+    }
+
+    .st-switch input::before {
+        content: '';
+        display: block;
+        width: 14px;
+        height: 14px;
+        margin: 3px;
+        border-radius: 50%;
+        background: white;
+    }
+
+    .st-switch input:checked { background: var(--sc-accent); }
+    .st-switch input:checked::before { transform: translateX(14px); }
+    .st-key-options input { accent-color: var(--sc-accent); }
+    .st-input:disabled { opacity: 0.5; }
+    .st-help { font-size: 12px; color: var(--sc-muted); }
+    #ai-test, #ai-reload { color: var(--sc-text); background: var(--sc-surface); }
+
     /* ---------- statusbar ---------- */
 
     .st-statusbar {
@@ -706,7 +871,7 @@
 
         .st-section-list {
             display: flex;
-            min-width: max-content;
+            flex-wrap: wrap;
             margin-top: 10px;
             padding-right: 0;
             padding-bottom: 12px;
@@ -715,11 +880,12 @@
         }
 
         .st-section-option {
-            min-width: 180px;
+            flex: 1 1 auto;
+            grid-template-columns: 18px auto;
         }
 
-        .st-section-arrow {
-            transform: rotate(90deg);
+        .st-section-arrow, .st-section-index {
+            display: none;
         }
 
         .st-form {
@@ -842,5 +1008,6 @@
     tickStClock();
     setInterval(tickStClock, 1000);
 </script>
+<script th:src="@{/js/settings-ai.js}"></script>
 </body>
 </html>
