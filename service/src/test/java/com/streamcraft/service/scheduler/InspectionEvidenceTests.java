@@ -55,7 +55,7 @@ class InspectionEvidenceTests {
         for (String source : new String[]{"STORED", "FLINK_NOT_FOUND"}) {
             when(evidence.query(7L, null)).thenReturn(job(source, "UNKNOWN", "UNAVAILABLE"));
             assertThat(inspections.collect(PIPELINE)).isEqualTo(
-                    new InspectionReport(Instant.EPOCH, "UNAVAILABLE", "UNAVAILABLE", 1, 0, null, null));
+                    new InspectionReport(Instant.EPOCH, "UNAVAILABLE", "UNAVAILABLE", 1, 0, null, null, "UNKNOWN", null));
         }
         verifyNoInteractions(model);
     }
@@ -68,7 +68,7 @@ class InspectionEvidenceTests {
                         new ModelGateway.Result("OK", "private-marker", "unexpected"));
         for (int i = 0; i < 3; i++) {
             assertThat(inspections.collect(PIPELINE)).isEqualTo(
-                    new InspectionReport(Instant.EPOCH, "FLINK", "PARTIAL", 1, 1, 1L, null));
+                    new InspectionReport(Instant.EPOCH, "FLINK", "PARTIAL", 1, 1, 1L, null, "FAILED", null));
         }
     }
 
@@ -77,8 +77,28 @@ class InspectionEvidenceTests {
         when(evidence.query(7L, null)).thenReturn(job("FLINK", "FINISHED", "PARTIAL"));
         when(model.explain(any(), any())).thenReturn(new ModelGateway.Result("OK", "private-marker", "METRIC_GAP"));
         assertThat(inspections.collect(PIPELINE)).isEqualTo(
-                new InspectionReport(Instant.EPOCH, "FLINK", "PARTIAL", 1, 1, 0L, "METRIC_GAP"));
+                new InspectionReport(Instant.EPOCH, "FLINK", "PARTIAL", 1, 1, 0L, "METRIC_GAP", "FINISHED", null));
         verify(model).explain(new ModelGateway.Facts("FINISHED", 0, 1), Locale.ROOT);
+    }
+
+    @Test
+    void retainsDriftReasonWithoutInferringFailureAndReadsLegacyReports() throws Exception {
+        when(evidence.query(7L, null)).thenReturn(new StatusEvidence(Instant.EPOCH, "STORED", "UNAVAILABLE",
+                "TARGET_CHANGED", 7L, "RUNNING", "UNKNOWN", "UNKNOWN", Map.of(), Map.of(), "UNKNOWN"));
+        var report = inspections.collect(PIPELINE);
+        assertThat(report.reason()).isEqualTo("TARGET_CHANGED");
+        assertThat(report.rawState()).isEqualTo("UNKNOWN");
+        assertThat(report.failures()).isNull();
+        verifyNoInteractions(model);
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules();
+        assertThat(mapper.readValue(mapper.writeValueAsBytes(report), InspectionReport.class)).isEqualTo(report);
+        var old = mapper.readValue("""
+                {"observedAt":"1970-01-01T00:00:00Z","source":"STORED","coverage":"COMPLETE",
+                 "total":2,"observed":2,"failures":0,"summary":null}
+                """, InspectionReport.class);
+        assertThat(old.reason()).isNull();
+        assertThat(old.rawState()).isNull();
+        assertThat(old.failures()).isZero();
     }
 
     private StatusEvidence job(String source, String state, String coverage) {

@@ -237,11 +237,15 @@
                 facts.append(group);
             }
             fact('source', report.source === 'UNAVAILABLE' ? ai('missing') : ai(report.source));
+            if (report.rawState) fact('state', report.rawState === 'UNKNOWN' ? t('unknown') : report.rawState);
             fact('coverage', report.observed + ' / ' + report.total);
             fact('failures', unavailable || report.failures == null ? t('unknown') : report.failures);
-            const observed = node('p', ai('observed') + ' ');
+            const observed = node('p', ai(report.source === 'STORED' ? 'queried' : 'observed') + ' ');
             observed.append(localTime(report.observedAt, zone));
             view.append(observed, facts);
+            if (report.reason && report.reason !== 'MISSING_METRICS') {
+                view.append(node('p', StreamCraftI18n.t('ai.' + report.reason, t('noData')), 'inspection-reason'));
+            }
             let warning;
             if (unavailable) warning = 'noData';
             else if (report.coverage === 'PARTIAL') warning = report.source === 'FLINK' ? 'METRIC_GAP' : 'partial';

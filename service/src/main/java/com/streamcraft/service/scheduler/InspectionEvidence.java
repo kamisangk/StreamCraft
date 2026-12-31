@@ -26,11 +26,17 @@ public class InspectionEvidence {
                     counts.observed() == 0 ? null : counts.failures(), null);
         }
         StatusEvidence job = evidence.query(plan.pipelineId(), null);
+        // Only persist known evidence codes. A provider error or unexpected label is never report text.
+        String reason = switch (job.reason()) {
+            case "JOB_NOT_FOUND", "NO_TARGET", "TARGET_CHANGED", "TIMEOUT", "INVALID_RESPONSE", "MISSING_JOB_ID",
+                    "INVALID_JOB_ID", "MISSING_METRICS", "UNAVAILABLE", "PIPELINE_NOT_FOUND" -> job.reason();
+            default -> null;
+        };
         if (!"FLINK".equals(job.source()) || "UNKNOWN".equals(job.rawState())) {
-            return new InspectionReport(job.observedAt(), "UNAVAILABLE", "UNAVAILABLE", 1, 0, null, null);
+            return new InspectionReport(job.observedAt(), "UNAVAILABLE", "UNAVAILABLE", 1, 0, null, null, "UNKNOWN", reason);
         }
         return new InspectionReport(job.observedAt(), "FLINK", job.coverage(), 1, 1,
-                "FAILED".equals(job.rawState()) ? 1L : 0L, summary(job));
+                "FAILED".equals(job.rawState()) ? 1L : 0L, summary(job), job.rawState(), reason);
     }
 
     private String summary(StatusEvidence job) {

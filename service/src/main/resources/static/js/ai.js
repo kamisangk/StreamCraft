@@ -65,7 +65,7 @@
             }
         }
         element('source').textContent = [t('source') + ' ' + t(evidence.source), t('target') + ' ' + t(evidence.target),
-            t('observed') + ' ' + new Date(evidence.observedAt).toLocaleString(StreamCraftI18n.locale)].join(' · ');
+            t(evidence.source === 'STORED' ? 'queried' : 'observed') + ' ' + new Date(evidence.observedAt).toLocaleString(StreamCraftI18n.locale)].join(' · ');
         element('gap').textContent = evidence.reason === 'OK' ? '' : t(evidence.reason);
         progress.textContent = t(evidence.coverage === 'UNAVAILABLE' ? 'liveUnavailable' : evidence.coverage);
         element('result').hidden = false;

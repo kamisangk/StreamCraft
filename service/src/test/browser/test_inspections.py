@@ -188,6 +188,19 @@ class InspectionsTest(unittest.TestCase):
             expect(self.detail).not_to_contain_text('Partial coverage')
             expect(self.detail.locator('dd').last).to_have_text('0')
 
+    def test_report_explains_changed_target_instead_of_printing_an_error_code(self):
+        plan = dict(PLAN, scope='PIPELINE', pipelineId=42)
+        self.schedule = dict(id='schedule', plan=plan, revision=1, enabled=True, nextDue=NEXT[0])
+        report = dict(REPORT, source='UNAVAILABLE', coverage='UNAVAILABLE', total=1, observed=0,
+                      failures=None, rawState='UNKNOWN', reason='TARGET_CHANGED')
+        self.history = [dict(RUN, report=report)]
+        self.open('zh_CN')
+        self.page.click('[data-action=history]')
+        self.page.locator('#inspection-history button').first.click()
+        expect(self.detail).to_contain_text('运行目标已变更')
+        expect(self.detail).not_to_contain_text('TARGET_CHANGED')
+        expect(self.detail).to_contain_text('0 / 1')
+
     def test_revoked_access_discards_review(self):
         self.denied = True
         self.open()
