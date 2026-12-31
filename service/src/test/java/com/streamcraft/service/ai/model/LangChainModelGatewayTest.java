@@ -3,6 +3,8 @@ package com.streamcraft.service.ai.model;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.streamcraft.service.ai.draft.DraftCompiler;
+import com.streamcraft.service.ai.settings.AiSettings;
+import com.streamcraft.service.ai.settings.AiSettingsService;
 import com.streamcraft.service.pipeline.service.PipelineDefinitionNormalizer;
 import com.streamcraft.service.pipeline.service.PipelineDefinitionService;
 import com.streamcraft.service.pipeline.service.PipelineDefinitionValidator;
@@ -13,7 +15,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
-import org.springframework.mock.env.MockEnvironment;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -28,6 +29,8 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 @ExtendWith(OutputCaptureExtension.class)
 class LangChainModelGatewayTest {
@@ -37,7 +40,10 @@ class LangChainModelGatewayTest {
     private final CountDownLatch blocked = new CountDownLatch(2);
     private final ExecutorService handlers = Executors.newFixedThreadPool(2);
     private HttpServer server;
-    private MockEnvironment env;
+    private final AiSettingsService settings = mock(AiSettingsService.class);
+    private final CountDownLatch started = new CountDownLatch(1);
+    private String url;
+    private volatile String authorization;
     private LangChainModelGateway gateway;
     private volatile int status = 200;
     private volatile String body = reply("METRIC_GAP");
@@ -48,9 +54,11 @@ class LangChainModelGatewayTest {
         server.setExecutor(handlers);
         server.createContext("/v1/chat/completions", exchange -> {
             try (exchange) {
+                authorization = exchange.getRequestHeaders().getFirst("Authorization");
                 requests.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
                 exchange.sendResponseHeaders(status, 0);
                 if (body == null) {
+                    started.countDown();
                     blocked.countDown();
                     release.await(5, TimeUnit.SECONDS);
                 } else {
@@ -61,11 +69,13 @@ class LangChainModelGatewayTest {
             }
         });
         server.start();
-        env = new MockEnvironment().withProperty("streamcraft.ai.enabled", "true")
-                .withProperty("streamcraft.ai.model.enabled", "true")
-                .withProperty("streamcraft.ai.model.base-url", "http://127.0.0.1:" + server.getAddress().getPort() + "/v1")
-                .withProperty("streamcraft.ai.model.name", "mock")
-                .withProperty("streamcraft.ai.model.api-key", "test-key-marker");
+        url = "http://127.0.0.1:" + server.getAddress().getPort() + "/v1";
+        when(settings.current()).thenReturn(configured(3000));
+        gateway = new LangChainModelGateway(settings);
+    }
+
+    private AiSettings configured(int timeout) {
+        return new AiSettings(1, true, true, true, true, true, url, "mock", "marker", timeout);
     }
 
     @AfterEach
@@ -80,20 +90,53 @@ class LangChainModelGatewayTest {
 
     @Test
     void requiresBothSwitchesAndSafeEndpoint() {
-        assertThat(new LangChainModelGateway(new MockEnvironment()).health()).isEqualTo("DISABLED");
-        for (String flag : new String[]{"streamcraft.ai.enabled", "streamcraft.ai.model.enabled"}) {
-            gateway = new LangChainModelGateway(env.withProperty(flag, "false"));
-            assertThat(gateway.explain(FACTS, Locale.ENGLISH)).isEqualTo(new ModelGateway.Result("DISABLED", null));
-            env.setProperty(flag, "true");
-        }
-        env.setProperty("streamcraft.ai.model.base-url", "https://user:test-key-marker@example.org");
-        assertThat(new LangChainModelGateway(env).health()).isEqualTo("UNCONFIGURED");
+        when(settings.current()).thenReturn(
+                new AiSettings(2, false, false, false, false, true, url, "mock", "marker", 3000),
+                new AiSettings(3, true, false, false, false, false, url, "mock", "marker", 3000));
+        assertThat(gateway.health()).isEqualTo("DISABLED");
+        assertThat(gateway.explain(FACTS, Locale.ENGLISH)).isEqualTo(new ModelGateway.Result("DISABLED", null));
+        url = "https://user:marker@example.org";
+        when(settings.current()).thenReturn(configured(3000));
+        assertThat(gateway.health()).isEqualTo("UNCONFIGURED");
         assertThat(requests).isEmpty();
     }
 
     @Test
+    void testsUnsavedDisabledCandidateWithoutChangingLiveClient(CapturedOutput output) {
+        assertThat(gateway.health()).isEqualTo("READY");
+        var candidate = new AiSettings(1, false, false, false, false, false, url, "mock", "candidate-key", 3000);
+        body = reply("SNAPSHOT");
+        assertThat(gateway.test(candidate)).isTrue();
+        assertThat(authorization).isEqualTo("Bearer candidate-key");
+        assertThat(requests).singleElement().asString().contains("metrics available=0/0").doesNotContain("candidate-key");
+        status = 401;
+        assertThat(gateway.test(candidate)).isFalse();
+        assertThat(gateway.health()).isEqualTo("READY");
+        status = 200;
+        assertThat(gateway.explain(FACTS, Locale.ENGLISH).code()).isEqualTo("OK");
+        assertThat(authorization).isEqualTo("Bearer marker");
+        assertThat(output.getAll()).doesNotContain("candidate-key");
+    }
+
+    @Test
+    void rotatesKeyAndIgnoresLateFailureFromPreviousRevision() throws Exception {
+        body = null;
+        when(settings.current()).thenReturn(configured(10000));
+        var old = CompletableFuture.supplyAsync(() -> gateway.explain(FACTS, Locale.ENGLISH));
+        assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(authorization).isEqualTo("Bearer marker");
+        when(settings.current()).thenReturn(new AiSettings(2, true, true, true, true, true,
+                url, "mock", "rotated-key", 3000));
+        body = reply("SNAPSHOT");
+        assertThat(gateway.explain(FACTS, Locale.ENGLISH).code()).isEqualTo("OK");
+        assertThat(authorization).isEqualTo("Bearer rotated-key");
+        release.countDown();
+        assertThat(old.get(5, TimeUnit.SECONDS).code()).isNotEqualTo("OK");
+        assertThat(gateway.health()).isEqualTo("OK");
+    }
+
+    @Test
     void localizesOnlySupportedObservations(CapturedOutput output) {
-        gateway = new LangChainModelGateway(env);
         assertThat(gateway.health()).isEqualTo("READY");
         assertThat(gateway.explain(new ModelGateway.Facts("private-job token=marker", 1, 2), Locale.ENGLISH).code())
                 .isEqualTo("INVALID_FACTS");
@@ -110,7 +153,6 @@ class LangChainModelGatewayTest {
 
     @Test
     void rejectsMalformedUntrustedAndOversizedResponsesAndRecovers(CapturedOutput output) {
-        gateway = new LangChainModelGateway(env);
         for (String invalid : new String[]{"{marker", reply("UNVERIFIED marker"), reply("UNKNOWN_STATE"),
                 reply("SNAPSHOT") + " ".repeat(16384), reply("SNAPSHOT") + "{}"}) {
             body = invalid;
@@ -129,7 +171,7 @@ class LangChainModelGatewayTest {
     @Test
     void rejectsExcessCallsWithoutQueueing() throws Exception {
         body = null;
-        gateway = new LangChainModelGateway(env.withProperty("streamcraft.ai.model.timeout-ms", "10000"));
+        when(settings.current()).thenReturn(configured(10000));
         var first = CompletableFuture.supplyAsync(() -> gateway.explain(FACTS, Locale.ENGLISH));
         var second = CompletableFuture.supplyAsync(() -> gateway.explain(FACTS, Locale.ENGLISH));
         assertThat(blocked.await(5, TimeUnit.SECONDS)).isTrue();
@@ -142,14 +184,13 @@ class LangChainModelGatewayTest {
     @Test
     void timesOutEvenAfterReceivingHeaders() {
         body = null;
-        gateway = new LangChainModelGateway(env.withProperty("streamcraft.ai.model.timeout-ms", "750"));
+        when(settings.current()).thenReturn(configured(750));
         assertThat(gateway.explain(FACTS, Locale.ENGLISH)).isEqualTo(new ModelGateway.Result("TIMEOUT", null));
         assertThat(requests).hasSize(1);
     }
 
     @Test
     void draftsUseOnlyProjectedTermsAndRequireAnExactTypedResponse(CapturedOutput output) throws Exception {
-        gateway = new LangChainModelGateway(env);
         var json = new ObjectMapper();
         var compiler = new DraftCompiler(new PipelineDefinitionService(null, json,
                 new PipelineDefinitionValidator(json), new PipelineDefinitionNormalizer(json)), gateway);
