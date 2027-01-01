@@ -23,7 +23,14 @@
 
     function updateKey() {
         fields.apiKey.disabled = fields.clearApiKey.checked;
-        if (fields.apiKey.disabled) fields.apiKey.value = '';
+        fields.modelEnabled.disabled = fields.clearApiKey.checked;
+        document.getElementById('ai-test').disabled = fields.clearApiKey.checked;
+        if (fields.clearApiKey.checked) {
+            fields.apiKey.value = '';
+            fields.modelEnabled.checked = false;
+            keyState.textContent = labels.clearing;
+            return;
+        }
         keyState.textContent = addressChanged() ? labels.changed :
             (saved.apiKeyUnreadable ? labels.unreadable : saved.apiKeyConfigured ? labels.configured : labels.empty);
     }
@@ -63,7 +70,9 @@
         const needsModel = testing || fields.modelEnabled.checked;
         fields.baseUrl.setCustomValidity((baseUrl || needsModel) && !validUrl(baseUrl) ? labels.address : '');
         fields.modelName.setCustomValidity(needsModel && !modelName ? labels.invalid : '');
-        fields.apiKey.setCustomValidity(addressChanged() && !clearApiKey && !apiKey.trim() ? labels.changed : '');
+        const missingKey = !apiKey.trim() && (!saved.apiKeyConfigured || saved.apiKeyUnreadable);
+        fields.apiKey.setCustomValidity(addressChanged() && !clearApiKey && !apiKey.trim() ? labels.changed :
+            needsModel && missingKey ? labels.invalid : '');
         if (!form.reportValidity()) return null;
         const result = {revision: saved.revision, baseUrl, modelName, timeoutMs: fields.timeoutMs.valueAsNumber,
             apiKey, clearApiKey};

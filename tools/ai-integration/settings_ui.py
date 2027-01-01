@@ -91,6 +91,8 @@ def check(browser, locale, width):
     save.click()
     assert key.evaluate('e => !e.validity.valid') and state['revision'] == 1
     panel.locator('[name=clearApiKey]').check()
+    expect(panel.locator('[name=modelEnabled]')).not_to_be_checked()
+    expect(page.locator('#ai-test')).to_be_disabled()
     save.click()
     expect(feedback).to_have_text(messages['settings.ai.saved'])
     assert not state['apiKeyConfigured'] and calls[-1].post_data_json['apiKey'] == ''
