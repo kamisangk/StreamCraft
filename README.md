@@ -239,19 +239,21 @@ Common properties (`conf/application.properties`):
 
 ### AI console, Studio drafts, deployments and inspections
 
-The console, draft generation, deployments, inspections and model access are off by default. Set `STREAMCRAFT_AI_ENABLED=true` in the Service environment and restart Service. Sign in as an administrator and open **AI console** (`/ai`).
+All AI capabilities default to off. Sign in as an administrator, open **Settings → AI settings** (`/settings#settings-ai-panel`), enable the assistant and save. Changes apply to new requests immediately. Refresh the page to see **AI console** (`/ai`) in the sidebar.
 
 - **Platform** shows stored pipeline counts by status. For a live check, select **Pipeline ID** or **Exact pipeline name**, enter the value and click **Check status**. Use the ID if several pipelines share a name.
 - Compare the stored state with the timestamped Flink state, task counts and duration. A missing JobID or failed lookup leaves the live state `UNKNOWN`. The console distinguishes missing metrics from measured zeros.
 - Choose **Open Studio**, then **AI console** in Studio to check the same pipeline again. The selection lasts up to 30 minutes in the same login session.
 
-For optional explanations, also set `STREAMCRAFT_AI_MODEL_ENABLED=true`, `STREAMCRAFT_AI_MODEL_BASE_URL` (OpenAI-compatible HTTPS base URL, e.g. `https://model.example.org/v1`) and `STREAMCRAFT_AI_MODEL_NAME`. Supply `STREAMCRAFT_AI_MODEL_API_KEY` as a server-side secret. `STREAMCRAFT_AI_MODEL_TIMEOUT_MS` defaults to `3000` and accepts `100`–`10000` ms.
+Access the admin console over HTTPS. Under **AI settings**, enter the OpenAI-compatible base URL (for example `https://model.example.org/v1`), model name and API key. Timeout defaults to 3000 ms and accepts 100–10000 ms. **Test connection** sends one fixed request using the draft configuration. The provider may charge for this request. It does not save changes or send workflow data. Enable **Use a model** and save.
+
+Service encrypts the key in the database and only reports whether it is configured. Leave the key blank to retain it for the same address. Replace or explicitly clear it when changing addresses. Back up the Service encryption key separately from the database. After upgrading, reconfigure AI in Settings and remove old keys from the deployment. The previous files, environment variables and startup arguments are no longer read for AI settings.
 
 Only status queries with a known live state can request an explanation. The model sees the state and how many metrics are available out of the total. Service excludes questions and pipeline definitions from the prompt. The model selects a predefined note in the UI language. Service allows two concurrent requests, no queue or SDK retries, a 48-token output budget and a 16 KiB response limit. If the model is unavailable, the console still shows the observations.
 
 #### Review a draft
 
-Set `STREAMCRAFT_AI_DRAFTS_ENABLED=true` alongside `STREAMCRAFT_AI_ENABLED=true` and restart Service. The examples below work with model access disabled. Keep credentials out of instructions. Use the Studio inspector for connection details.
+Enable the assistant and **Workflow drafts** in AI settings. The examples below work with model access disabled. Keep credentials out of instructions. Use the Studio inspector for connection details.
 
 1. Start in the console without a selected pipeline or on a blank Studio canvas. Enter “Kafka JSON orders, amount >= 100, matched to MySQL, rejected to Kafka”. Review the filter and both destinations. From the console, open the draft in Studio in the same browser session.
 2. Preview the five synthetic amounts in local Core, then apply the draft to the canvas. Enter “Change threshold from 100 to 200”. If there are multiple filters, select the intended filter in Studio first.
@@ -266,13 +268,13 @@ The draft API accepts instructions at `POST /api/ai/drafts`. Review with `GET /a
 
 #### Deploy a saved pipeline
 
-Set `STREAMCRAFT_AI_ENABLED=true` and `STREAMCRAFT_AI_DEPLOYMENTS_ENABLED=true`, keep pipeline snapshots enabled and restart Service. Administrators can deploy the Kafka orders flow above or a non-paginated HTTP source connected directly to an HTTP sink. Draft generation and model access are optional.
+Enable the assistant and **Deployments** in AI settings and keep pipeline snapshots enabled. Administrators can deploy the Kafka orders flow above or a non-paginated HTTP source connected directly to an HTTP sink. Draft generation and model access are optional.
 
 1. Open **Deployments** for the saved pipeline in Studio or the AI console. Set parallelism and select **Review plan**. A first launch is eligible. For a fresh restart, Flink must report `FINISHED`, `CANCELED` or `FAILED` for the previous JobID on its original target. A stored status alone is insufficient.
 2. Check the saved revision, changes, target, previous job, input position and output policy. **Confirm and deploy** starts a new production job without restoring state. Input may repeat or be skipped, and writes may be duplicated. Stopping cannot undo writes. Review again after changes or expiry (five minutes).
 3. Check **History** in either view. Only Flink reporting `RUNNING` for the expected JobID verifies startup. Verify output separately. After a timeout or lost reply, avoid resubmitting. If **Manual check required** appears, use **Check JobID again** to query the original job without launching another.
 
-To freeze new confirmations, set `STREAMCRAFT_AI_DEPLOYMENTS_ENABLED=false` and restart Service. Keep the console enabled for history and rechecks. Service continues checking uncertain submissions.
+To freeze new confirmations, turn off **Deployments** in AI settings. Keep the console enabled for history and rechecks. Service continues checking uncertain submissions.
 
 #### Replace a running job or restore an earlier configuration
 
@@ -286,13 +288,13 @@ To disable new replacements, set `STREAMCRAFT_REPLACEMENT_ENABLED=false` and res
 
 #### Schedule read-only inspections
 
-Set `STREAMCRAFT_AI_ENABLED=true` and `STREAMCRAFT_AI_INSPECTIONS_ENABLED=true` and restart Service. Use a single Service instance. Inspections cannot submit, restart or stop Flink jobs. Model access is optional.
+Enable the assistant and **Inspections** in AI settings. Use a single Service instance. Inspections cannot submit, restart or stop Flink jobs. Model access is optional.
 
 1. As an administrator, open **Inspections** in the AI console. Choose the platform for stored job statuses or one pipeline for a live Flink check. Set an hourly, daily or Monday–Friday schedule. For example, choose daily at 09:00 in the default `Asia/Shanghai` zone.
 2. Select **Preview schedule**. Check the scope, time zone and next three dates, then select **Confirm schedule** in the same session within five minutes. A new preview replaces the previous one. During daylight saving changes, the scheduler skips nonexistent times and runs once at the earlier offset for repeated times.
 3. Use **Run now** on an enabled schedule or open **Reports** for the latest 100 occurrences. Only the owner can manage the schedule and read its reports. Service rechecks access before collecting and publishing results. Counts cover observed jobs only. With no observations, the failure count is unknown. A model outage leaves the evidence available.
 
-After downtime, Quartz records up to 128 missed times per schedule per pass. It skips earlier checks and runs only the most recent one. If a prolonged database outage leaves a check stuck in RUNNING after writes recover, restart the single Service instance with inspections enabled to release the slot. Checks interrupted by a restart appear as `INTERRUPTED`. **Pause** suspends a schedule. **Resume** starts at the next future occurrence. To disable all new inspections, set `STREAMCRAFT_AI_INSPECTIONS_ENABLED=false` and restart Service. Leave the console enabled for history. Pause schedules first to avoid catch-up when re-enabling inspections.
+After downtime, Quartz records up to 128 missed times per schedule per pass. It skips earlier checks and runs only the most recent one. If a prolonged database outage leaves a check stuck in RUNNING after writes recover, restart the single Service instance with inspections enabled to release the slot. Checks interrupted by a restart appear as `INTERRUPTED`. **Pause** suspends a schedule. **Resume** starts at the next future occurrence. To disable all new inspections, turn off **Inspections** in AI settings. Leave the console enabled for history. Pause schedules first to avoid catch-up when re-enabling inspections.
 
 ### Switching to MySQL
 
@@ -337,7 +339,7 @@ streamcraft-<version>-bin/
 | `/studio` | Create pipeline |
 | `/studio/{id}` | Edit pipeline |
 | `/runtime-target` | Flink runtime target |
-| `/settings` | Account settings |
+| `/settings` | Password and AI settings |
 
 ## Main APIs
 
@@ -362,6 +364,8 @@ streamcraft-<version>-bin/
 | `GET` | `/api/runtime-target` | Read the Flink target |
 | `POST` | `/api/runtime-target/standalone/test` | Test the Flink connection without saving |
 | `PUT` | `/api/runtime-target/standalone` | Save the Flink target |
+| `GET` / `PUT` | `/api/settings/ai` | Read or save administrator settings with a revision and a write-only key |
+| `POST` | `/api/settings/ai/test` | Test candidate settings without saving |
 | `POST` | `/api/settings/password` | Change the admin password |
 
 ### Saving and running a specific revision

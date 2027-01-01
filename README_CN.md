@@ -232,19 +232,21 @@ JDBC URL 中的默认数据库，并填写 `username` 和 `password`。`batchSiz
 
 ### AI 工作台、Studio 草稿、部署与巡检
 
-工作台、草稿生成、部署、巡检和模型访问默认均关闭。在 Service 环境中设置 `STREAMCRAFT_AI_ENABLED=true` 并重启 Service。以管理员身份登录后，打开 **AI 工作台**（`/ai`）。
+工作台、草稿生成、部署、巡检和模型调用默认均关闭。管理员进入 **设置 → AI 设置**（`/settings#settings-ai-panel`），启用 AI 助手并保存。新请求立即生效，刷新页面后从侧栏打开 **AI 工作台**（`/ai`）。
 
 - 选择「整个平台」可按已存储的状态统计流水线数量。要查询实时状态，选择「工作流 ID」或「工作流全名」，输入对应值后点击「查询状态」。重名时请使用 ID。
 - 对照存储状态和带观测时间的 Flink 原始状态，查看任务数和运行时长。缺少 JobID 或查询失败时，实时状态显示为 `UNKNOWN`。指标缺失时会标注为「缺失」，实测值为零时显示 0。
 - 点击「打开 Studio」，再从 Studio 点击「AI 工作台」即可重新查询同一条流水线。选择结果在同一登录会话中最多保留 30 分钟。
 
-如需 AI 解读，还需设置 `STREAMCRAFT_AI_MODEL_ENABLED=true`、`STREAMCRAFT_AI_MODEL_BASE_URL`（兼容 OpenAI 的 HTTPS 基础地址，如 `https://model.example.org/v1`）和 `STREAMCRAFT_AI_MODEL_NAME`。通过服务端密钥管理机制注入 `STREAMCRAFT_AI_MODEL_API_KEY`。`STREAMCRAFT_AI_MODEL_TIMEOUT_MS` 默认为 `3000`，可设为 `100` 至 `10000` 毫秒。
+需要接入模型时，使用 HTTPS 打开管理页面。在「AI 设置」填入 OpenAI 兼容的基础地址（例如 `https://model.example.org/v1`）、模型名称和 API 密钥。超时范围为 100–10000 毫秒，默认 3000 毫秒。点击「测试连接」会使用当前表单发送一条固定请求，可能产生调用费用，不会保存表单或发送工作流。测试通过后勾选「调用模型」并保存。
+
+密钥在数据库中加密保存，读取设置时只显示是否已配置。相同地址留空可保留旧密钥，更换地址需重新输入或显式清除。请单独备份 Service 的加密主密钥和数据库。升级后原文件、环境变量和命令行中的 AI 参数不会导入，请由管理员在页面重新配置并从原部署中移除旧密钥。
 
 只有查到明确的 Flink 实时状态时，状态查询才会请求解读。提示词中仅包含状态、可用指标数和指标总数，不含用户问题和流水线定义。模型只能选择预设的本地化提示。Service 最多同时处理两个模型请求，不排队，SDK 不重试。每次请求的输出上限为 48 个 token，响应大小限制为 16 KiB。模型不可用时，工作台仍会显示观测结果。
 
 #### 审阅草稿
 
-同时设置 `STREAMCRAFT_AI_ENABLED=true` 和 `STREAMCRAFT_AI_DRAFTS_ENABLED=true`，重启 Service。关闭模型访问时也可以使用以下示例。请在 Studio 属性面板中填写连接信息，切勿在指令中输入凭据。
+在「AI 设置」中启用 AI 助手和流程草稿。关闭模型访问时也可以使用以下示例。请在 Studio 属性面板中填写连接信息，切勿在指令中输入凭据。
 
 1. 在未选择流水线的工作台或 Studio 空白画布上输入「Kafka JSON 订单，金额大于等于 100，匹配写入 MySQL，其余写入 Kafka」。检查过滤条件和两个分支的去向。从工作台进入时，请在同一浏览器会话中打开 Studio 草稿。
 2. 使用本地 Core 预览五条模拟数据，再将草稿应用到画布。输入「把阈值从 100 改为 200」。如果有多个过滤节点，请先在 Studio 中选中目标节点。
@@ -259,13 +261,13 @@ JDBC URL 中的默认数据库，并填写 `username` 和 `password`。`batchSiz
 
 #### 部署已保存的流水线
 
-设置 `STREAMCRAFT_AI_ENABLED=true` 和 `STREAMCRAFT_AI_DEPLOYMENTS_ENABLED=true`，保持流水线快照开启并重启 Service。管理员可部署上面的 Kafka 订单流，或将不分页的 HTTP 来源直连 HTTP 输出。无需启用草稿生成或模型访问。
+在「AI 设置」中启用 AI 助手和部署，保持流水线快照开启。管理员可部署上面的 Kafka 订单流，或将不分页的 HTTP 来源直连 HTTP 输出。无需启用草稿生成或模型访问。
 
 1. 在 Studio 或 AI 工作台中打开已保存流水线的「部署」，设置并行度并点击「审核计划」。支持首次启动。从头再次启动前，原目标上的 Flink 必须确认上一个 JobID 已进入 `FINISHED`、`CANCELED` 或 `FAILED` 状态。仅凭存储状态无法判断。
 2. 核对保存版本、变更、运行目标、上次作业、输入起点和输出策略。「确认并部署」会启动新的生产作业，不恢复旧状态。输入可能重复或跳过，输出可能重复写入，停止作业无法撤销写入。计划变更或过期（五分钟）后请重新审核。
 3. 两个入口均可查看「部署历史」。只有 Flink 对预期 JobID 返回 `RUNNING` 才能确认启动成功，请另行核实输出。超时或未收到回复时请勿重复提交。若显示「需人工核查」，点击「重新核对 JobID」仅查询原作业，不会启动新作业。
 
-如需暂停新的部署确认，设置 `STREAMCRAFT_AI_DEPLOYMENTS_ENABLED=false` 并重启 Service。保持工作台开启可查看历史并重新核对 JobID。Service 会继续核查结果未明的提交。
+如需暂停新的部署确认，在「AI 设置」中关闭部署。保持工作台开启可查看历史并重新核对 JobID。Service 会继续核查结果未明的提交。
 
 #### 替换运行中的作业或恢复先前配置
 
@@ -279,13 +281,13 @@ JDBC URL 中的默认数据库，并填写 `username` 和 `password`。`batchSiz
 
 #### 定时只读巡检
 
-设置 `STREAMCRAFT_AI_ENABLED=true` 和 `STREAMCRAFT_AI_INSPECTIONS_ENABLED=true`，重启 Service。仅支持单实例 Service。巡检无需启用模型，也无法提交、重启或停止 Flink 作业。
+在「AI 设置」中启用 AI 助手和巡检。仅支持单实例 Service。巡检无需启用模型，也无法提交、重启或停止 Flink 作业。
 
 1. 管理员在 AI 工作台打开「定时巡检」。选择整个平台可统计已存储的作业状态，选择单条流水线可实时查询 Flink。支持每小时、每天或周一至周五执行。例如，使用默认时区 `Asia/Shanghai`，设为每天 09:00 执行。
 2. 点击「预览计划」，核对范围、时区和接下来三次执行时间，五分钟内在同一会话中点击「确认创建计划」。新预览会替换旧预览。夏令时切换时，跳过不存在的本地时间，重复出现的时间仅在首次出现时执行一次。
 3. 对启用的计划可点击「立即巡检」，或打开「巡检报告」查看最近 100 条记录。仅创建者可管理计划和查看报告。Service 在采集数据和发布结果前都会重新核查权限。失败数仅统计有观测数据的作业，无数据时显示未知。模型不可用时仍保留观测结果。
 
-停机后恢复时，Quartz 对每个计划每轮最多处理 128 个错过的时间点，只补查最近一次，更早的记录标为已跳过。如果数据库长时间不可写，恢复写入后仍有巡检一直显示为运行中，请保持巡检开启并重启单实例 Service，让该计划可以继续执行。重启时尚未完成的巡检标为 `INTERRUPTED`。点击「暂停」可暂停单个计划，点击「恢复」后从下一个计划时间开始。如需关闭所有新巡检，设置 `STREAMCRAFT_AI_INSPECTIONS_ENABLED=false` 并重启 Service。保持工作台开启即可查看历史。如希望重新启用时不补查，请先暂停各个计划。
+停机后恢复时，Quartz 对每个计划每轮最多处理 128 个错过的时间点，只补查最近一次，更早的记录标为已跳过。如果数据库长时间不可写，恢复写入后仍有巡检一直显示为运行中，请保持巡检开启并重启单实例 Service，让该计划可以继续执行。重启时尚未完成的巡检标为 `INTERRUPTED`。点击「暂停」可暂停单个计划，点击「恢复」后从下一个计划时间开始。如需关闭所有新巡检，在「AI 设置」中关闭巡检。保持工作台开启即可查看历史。如希望重新启用时不补查，请先暂停各个计划。
 
 ### 切换 MySQL
 
@@ -330,7 +332,7 @@ streamcraft-<version>-bin/
 | `/studio` | 新建流水线 |
 | `/studio/{id}` | 编辑流水线 |
 | `/runtime-target` | Flink 运行目标 |
-| `/settings` | 账号设置 |
+| `/settings` | 密码和 AI 设置 |
 
 ## 主要 API
 
@@ -355,6 +357,8 @@ streamcraft-<version>-bin/
 | `GET` | `/api/runtime-target` | 查询 Flink 目标 |
 | `POST` | `/api/runtime-target/standalone/test` | 测试 Flink 连接，仅校验当前输入 |
 | `PUT` | `/api/runtime-target/standalone` | 保存 Flink 目标 |
+| `GET` / `PUT` | `/api/settings/ai` | 管理员读取设置或按版本保存，密钥只写 |
+| `POST` | `/api/settings/ai/test` | 测试候选配置，不保存 |
 | `POST` | `/api/settings/password` | 修改管理员密码 |
 
 ### 保存和运行指定版本
