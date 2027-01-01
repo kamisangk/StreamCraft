@@ -8,17 +8,16 @@ import org.springframework.stereotype.Service;
 @Service
 public class ReleaseAccess {
     private final AssistantAccess access;
-    private final boolean enabled;
+    private final boolean snapshots;
 
-    public ReleaseAccess(AssistantAccess access, @Value("${streamcraft.ai.enabled:false}") boolean assistant,
-                         @Value("${streamcraft.ai.deployments.enabled:false}") boolean deployments,
+    public ReleaseAccess(AssistantAccess access,
                          @Value("${streamcraft.pipeline.snapshots.enabled:true}") boolean snapshots) {
         this.access = access;
-        this.enabled = assistant && deployments && snapshots;
+        this.snapshots = snapshots;
     }
 
     public boolean enabled() {
-        return enabled;
+        return snapshots && access.deploymentsEnabled();
     }
 
     public boolean allowed(String owner) {

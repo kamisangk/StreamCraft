@@ -13,6 +13,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.streamcraft.service.ai.service.AssistantAccess;
+import com.streamcraft.service.ai.settings.AiSettings;
+import com.streamcraft.service.ai.settings.AiSettingsService;
 import com.streamcraft.service.config.SecurityConfig;
 import com.streamcraft.service.config.StreamCraftAuthProperties;
 import com.streamcraft.service.security.InternalAccessProperties;
@@ -37,11 +39,17 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 @WebMvcTest(value = InspectionApiController.class, properties = {
-        "streamcraft.ai.enabled=true", "streamcraft.ai.inspections.enabled=true",
         "streamcraft.auth.remember-me-key=test-remember-me-key", "streamcraft.internal.token=test-internal-token"})
 @EnableConfigurationProperties({StreamCraftAuthProperties.class, InternalAccessProperties.class})
 @Import({SecurityConfig.class, InternalTokenFilter.class, AssistantAccess.class, InspectionPreviewSession.class})
 class InspectionApiTests {
+    @MockBean private AiSettingsService settings;
+
+    @org.junit.jupiter.api.BeforeEach
+    void enableAssistant() {
+        when(settings.current()).thenReturn(new AiSettings(1, true, true, true, true, false, "", "", "", 3000));
+    }
+
     private static final String API = "/api/inspections";
     private static final String DAILY = """
             {"scope":"PLATFORM","frequency":"DAILY","hour":9,"minute":0}
@@ -142,7 +150,8 @@ class InspectionApiTests {
 
     @Test
     void disabledSchedulerStillAllowsAssistantHistory() {
-        var controller = new InspectionApiController(access, service, new InspectionPreviewSession(), false);
+        when(settings.current()).thenReturn(new AiSettings(2, true, true, true, false, false, "", "", "", 3000));
+        var controller = new InspectionApiController(access, service, new InspectionPreviewSession());
         var current = users.loadUserByUsername("admin");
         var admin = UsernamePasswordAuthenticationToken.authenticated(current, null, current.getAuthorities());
         assertThat(controller.list(admin).enabled()).isFalse();

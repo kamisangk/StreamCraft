@@ -62,13 +62,15 @@ class InspectionEngineTestCase {
     void setUp() {
         jdbc.update("delete from inspection_runs");
         jdbc.update("delete from inspection_schedules");
+        when(access.enabled()).thenReturn(true);
+        when(access.inspectionsEnabled()).thenReturn(true);
         when(access.currentAdmin(OWNER)).thenReturn(true);
         when(access.currentAdmin("other")).thenReturn(true);
         when(evidence.collect(DAILY)).thenAnswer(invocation -> {
             assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
             return REPORT;
         });
-        service = new InspectionService(store, access, pipelines, evidence, true, true);
+        service = new InspectionService(store, access, pipelines, evidence);
     }
 
     @Test
@@ -135,12 +137,14 @@ class InspectionEngineTestCase {
     @Test
     void disabledWorkerAllowsAuthorizedHistoryButRejectsCommands() {
         store.create(OWNER, id, DAILY, DUE);
-        var disabled = new InspectionService(store, access, pipelines, evidence, true, false);
+        when(access.inspectionsEnabled()).thenReturn(false);
+        var disabled = service;
         disabled.dispatch(DUE);
         assertThat(disabled.history(OWNER, id)).isEmpty();
         assertThatThrownBy(() -> disabled.pause(OWNER, id, 1)).isInstanceOf(AccessDeniedException.class);
         when(access.currentAdmin(OWNER)).thenReturn(false);
         assertThatThrownBy(() -> disabled.history(OWNER, id)).isInstanceOf(AccessDeniedException.class);
+        when(access.inspectionsEnabled()).thenReturn(true);
         service.dispatch(DUE);
         assertThat(store.history(id)).extracting(InspectionRun::status).containsExactly("REVOKED");
         verifyNoInteractions(evidence);
@@ -208,7 +212,7 @@ class InspectionEngineTestCase {
     private InspectionStore failingStore() {
         store.create(OWNER, id, DAILY, DUE);
         var failing = mock(InspectionStore.class, delegatesTo(store));
-        service = new InspectionService(failing, access, pipelines, evidence, true, true);
+        service = new InspectionService(failing, access, pipelines, evidence);
         return failing;
     }
 

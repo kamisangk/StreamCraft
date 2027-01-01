@@ -1,7 +1,7 @@
 package com.streamcraft.service.ai.service;
 
+import com.streamcraft.service.ai.settings.AiSettingsService;
 import java.util.Collection;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.userdetails.UserDetails;
@@ -11,16 +11,39 @@ import org.springframework.stereotype.Service;
 @Service
 public class AssistantAccess {
 
-    private final boolean enabled;
+    private final AiSettingsService settings;
     private final UserDetailsService users;
 
-    public AssistantAccess(@Value("${streamcraft.ai.enabled:false}") boolean enabled, UserDetailsService users) {
-        this.enabled = enabled;
+    public AssistantAccess(AiSettingsService settings, UserDetailsService users) {
+        this.settings = settings;
         this.users = users;
     }
 
+    public boolean enabled() {
+        return settings.current().enabled();
+    }
+
     public boolean allowed(Authentication authentication) {
-        if (!enabled || authentication == null || !authentication.isAuthenticated()
+        return enabled() && administrator(authentication);
+    }
+
+    public boolean draftsEnabled() {
+        var current = settings.current();
+        return current.enabled() && current.draftsEnabled();
+    }
+
+    public boolean deploymentsEnabled() {
+        var current = settings.current();
+        return current.enabled() && current.deploymentsEnabled();
+    }
+
+    public boolean inspectionsEnabled() {
+        var current = settings.current();
+        return current.enabled() && current.inspectionsEnabled();
+    }
+
+    public boolean administrator(Authentication authentication) {
+        if (authentication == null || !authentication.isAuthenticated()
                 || !admin(authentication.getAuthorities())) {
             return false;
         }

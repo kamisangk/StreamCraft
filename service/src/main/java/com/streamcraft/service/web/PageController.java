@@ -72,8 +72,8 @@ public class PageController {
     }
 
     @ModelAttribute("draftsEnabled")
-    public boolean draftsEnabled(@Value("${streamcraft.ai.drafts.enabled:false}") boolean enabled) {
-        return enabled;
+    public boolean draftsEnabled() {
+        return assistant != null && assistant.draftsEnabled();
     }
 
     @ModelAttribute("replacementsEnabled")
@@ -82,14 +82,13 @@ public class PageController {
     }
 
     @ModelAttribute("deploymentsEnabled")
-    public boolean deploymentsEnabled(@Value("${streamcraft.ai.deployments.enabled:false}") boolean enabled,
-                                      @Value("${streamcraft.pipeline.snapshots.enabled:true}") boolean snapshots) {
-        return enabled && snapshots;
+    public boolean deploymentsEnabled(@Value("${streamcraft.pipeline.snapshots.enabled:true}") boolean snapshots) {
+        return snapshots && assistant != null && assistant.deploymentsEnabled();
     }
 
     @ModelAttribute("inspectionsEnabled")
-    public boolean inspectionsEnabled(@Value("${streamcraft.ai.inspections.enabled:false}") boolean enabled) {
-        return enabled;
+    public boolean inspectionsEnabled() {
+        return assistant != null && assistant.inspectionsEnabled();
     }
 
     @GetMapping("/ai")

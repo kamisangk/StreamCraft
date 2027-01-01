@@ -12,7 +12,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.UUID;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.AccessDeniedException;
@@ -38,14 +37,11 @@ public class InspectionApiController {
     private final AssistantAccess access;
     private final InspectionService inspections;
     private final InspectionPreviewSession session;
-    private final boolean enabled;
 
-    public InspectionApiController(AssistantAccess access, InspectionService inspections, InspectionPreviewSession session,
-                                   @Value("${streamcraft.ai.inspections.enabled:false}") boolean enabled) {
+    public InspectionApiController(AssistantAccess access, InspectionService inspections, InspectionPreviewSession session) {
         this.access = access;
         this.inspections = inspections;
         this.session = session;
-        this.enabled = enabled;
     }
 
     record Index(boolean enabled, List<InspectionSchedule> plans) {}
@@ -56,7 +52,7 @@ public class InspectionApiController {
 
     @GetMapping
     public Index list(Authentication user) {
-        return new Index(enabled, inspections.list(owner(user, false)));
+        return new Index(access.inspectionsEnabled(), inspections.list(owner(user, false)));
     }
 
     @PostMapping(value = "/preview", consumes = MediaType.APPLICATION_JSON_VALUE)
@@ -104,7 +100,7 @@ public class InspectionApiController {
     }
 
     private String owner(Authentication user, boolean write) {
-        if ((write && !enabled) || !access.allowed(user)) throw new AccessDeniedException("Inspection access denied");
+        if ((write && !access.inspectionsEnabled()) || !access.allowed(user)) throw new AccessDeniedException("Inspection access denied");
         return user.getName();
     }
 

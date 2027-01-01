@@ -9,7 +9,6 @@ import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataAccessException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
@@ -22,18 +21,13 @@ public class InspectionService {
     private final AssistantAccess access;
     private final PipelineRepository pipelines;
     private final InspectionEvidence evidence;
-    private final boolean assistantEnabled;
-    private final boolean inspectionsEnabled;
 
     InspectionService(InspectionStore store, AssistantAccess access, PipelineRepository pipelines,
-                      InspectionEvidence evidence, @Value("${streamcraft.ai.enabled:false}") boolean assistantEnabled,
-                      @Value("${streamcraft.ai.inspections.enabled:false}") boolean inspectionsEnabled) {
+                      InspectionEvidence evidence) {
         this.store = store;
         this.access = access;
         this.pipelines = pipelines;
         this.evidence = evidence;
-        this.assistantEnabled = assistantEnabled;
-        this.inspectionsEnabled = inspectionsEnabled;
     }
 
     public List<Instant> preview(String owner, InspectionPlan plan) {
@@ -114,9 +108,10 @@ public class InspectionService {
     }
 
     void dispatch(Instant now) {
-        if (!assistantEnabled || !inspectionsEnabled) return;
+        if (!access.inspectionsEnabled()) return;
         for (var row : store.due(now)) {
             try {
+                if (!access.inspectionsEnabled()) return;
                 store.claimDue(row, now).ifPresent(run -> collect(row.owner(), row.schedule().plan(), run));
             } catch (RuntimeException unavailable) {
                 LOG.warn("Inspection dispatch failed for schedule {}", row.schedule().id());
@@ -153,11 +148,11 @@ public class InspectionService {
     }
 
     private boolean eligible(String owner, InspectionPlan plan) {
-        return access.currentAdmin(owner) && exists(plan);
+        return access.inspectionsEnabled() && access.currentAdmin(owner) && exists(plan);
     }
 
     private void verify(String owner, boolean write) {
-        if (!assistantEnabled || (write && !inspectionsEnabled) || !access.currentAdmin(owner)) {
+        if (!access.enabled() || (write && !access.inspectionsEnabled()) || !access.currentAdmin(owner)) {
             throw new AccessDeniedException("Inspection access denied");
         }
     }

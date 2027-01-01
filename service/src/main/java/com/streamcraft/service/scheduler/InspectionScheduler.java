@@ -13,14 +13,12 @@ import org.quartz.SchedulerException;
 import org.quartz.SimpleScheduleBuilder;
 import org.quartz.TriggerBuilder;
 import org.quartz.impl.StdSchedulerFactory;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
 /** One Quartz wake-up for all schedules. Restart and live edits use the same durable due cursor. */
 @Component
-@ConditionalOnProperty(name = {"streamcraft.ai.enabled", "streamcraft.ai.inspections.enabled"}, havingValue = "true")
 class InspectionScheduler implements Job {
     private final InspectionStore store;
     private final InspectionService inspections;

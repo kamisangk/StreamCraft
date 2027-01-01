@@ -16,6 +16,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.streamcraft.service.ai.draft.DraftCompiler;
 import com.streamcraft.service.ai.service.AssistantAccess;
+import com.streamcraft.service.ai.settings.AiSettings;
+import com.streamcraft.service.ai.settings.AiSettingsService;
 import com.streamcraft.service.ai.service.DraftPreview;
 import com.streamcraft.service.config.SecurityConfig;
 import com.streamcraft.service.config.StreamCraftAuthProperties;
@@ -44,11 +46,17 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 @WebMvcTest(value = DraftApiController.class, properties = {
-        "streamcraft.ai.enabled=true", "streamcraft.ai.drafts.enabled=true",
         "streamcraft.auth.remember-me-key=test-remember-me-key", "streamcraft.internal.token=test-internal-token"})
 @EnableConfigurationProperties({StreamCraftAuthProperties.class, InternalAccessProperties.class})
 @Import({SecurityConfig.class, InternalTokenFilter.class, AssistantAccess.class, AssistantSessions.class, DraftPreview.class})
 class DraftApiTests {
+    @MockBean private AiSettingsService settings;
+
+    @org.junit.jupiter.api.BeforeEach
+    void enableAssistant() {
+        when(settings.current()).thenReturn(new AiSettings(1, true, true, true, true, false, "", "", "", 3000));
+    }
+
     private static final String API = "/api/ai/drafts";
     private static final String EDIT = """
             {"pipelineId":7,"baseRevision":0,"clientRevision":3,"instruction":"Change threshold from 100 to 200"}

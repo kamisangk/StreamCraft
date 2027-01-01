@@ -18,6 +18,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.streamcraft.service.ai.service.AssistantAccess;
+import com.streamcraft.service.ai.settings.AiSettings;
+import com.streamcraft.service.ai.settings.AiSettingsService;
 import com.streamcraft.service.config.PipelineDeploymentProperties;
 import com.streamcraft.service.config.SecurityConfig;
 import com.streamcraft.service.config.StreamCraftAuthProperties;
@@ -53,13 +55,19 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 @WebMvcTest(value = ReleaseApiController.class, properties = {
-        "streamcraft.ai.enabled=true", "streamcraft.ai.deployments.enabled=true",
         "streamcraft.auth.remember-me-key=test-key", "streamcraft.internal.token=test-internal-token"})
 @EnableConfigurationProperties({StreamCraftAuthProperties.class, InternalAccessProperties.class, PipelineDeploymentProperties.class})
 @Import({SecurityConfig.class, InternalTokenFilter.class, AssistantAccess.class, ReleaseAccess.class, ReleasePlans.class,
         ReleaseReviews.class, ReleaseSession.class, PipelineDefinitionNormalizer.class, PipelineDefinitionService.class,
         PipelineDefinitionValidator.class, UiMessageService.class})
 class ReleaseApiTests {
+    @MockBean private AiSettingsService settings;
+
+    @org.junit.jupiter.api.BeforeEach
+    void enableAssistant() {
+        when(settings.current()).thenReturn(new AiSettings(1, true, true, true, true, false, "", "", "", 3000));
+    }
+
     private static final String URL = "/api/deployment-plans";
     private static final String PREPARE = """
             {"pipelineId":7,"baseRevision":2,"parallelism":1}

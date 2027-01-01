@@ -11,7 +11,6 @@ import java.time.Instant;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
@@ -25,7 +24,6 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/ai/drafts")
 public class DraftApiController {
-    private final boolean enabled;
     private final AssistantAccess access;
     private final AssistantSessions sessions;
     private final PipelineRepository pipelines;
@@ -33,10 +31,8 @@ public class DraftApiController {
     private final DraftCompiler compiler;
     private final DraftPreview preview;
 
-    public DraftApiController(@Value("${streamcraft.ai.drafts.enabled:false}") boolean enabled,
-                              AssistantAccess access, AssistantSessions sessions, PipelineRepository pipelines,
+    public DraftApiController(AssistantAccess access, AssistantSessions sessions, PipelineRepository pipelines,
                               PipelineDefinitionService definitions, DraftCompiler compiler, DraftPreview preview) {
-        this.enabled = enabled;
         this.access = access;
         this.sessions = sessions;
         this.pipelines = pipelines;
@@ -47,7 +43,7 @@ public class DraftApiController {
 
     @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<?> generate(Authentication user, HttpServletRequest request, Locale locale) {
-        if (!enabled || !access.allowed(user)) return error(403, "FORBIDDEN");
+        if (!access.draftsEnabled() || !access.allowed(user)) return error(403, "FORBIDDEN");
         DraftQuery query = DraftQuery.read(request, DraftQuery.class);
         if (query == null || !query.valid()) return error(400, "INVALID_QUERY");
         String owner = user.getName();
@@ -71,7 +67,7 @@ public class DraftApiController {
         } catch (IllegalArgumentException ambiguous) {
             return error(422, "NEEDS_INPUT");
         }
-        if (!access.allowed(user)) return error(403, "FORBIDDEN");
+        if (!access.draftsEnabled() || !access.allowed(user)) return error(403, "FORBIDDEN");
         if (!current(query.pipelineId(), query.baseRevision())) return conflict();
         if (id == null) id = sessions.open(owner, query.pipelineId(), Instant.now());
         Draft draft = new Draft(id, query.pipelineId(), query.baseRevision(), query.clientRevision(), expected + 1,
@@ -81,7 +77,7 @@ public class DraftApiController {
 
     @GetMapping("/{id}")
     public ResponseEntity<?> get(Authentication user, @PathVariable String id) {
-        if (!access.allowed(user)) return error(403, "FORBIDDEN");
+        if (!access.draftsEnabled() || !access.allowed(user)) return error(403, "FORBIDDEN");
         Draft draft = sessions.draft(user.getName(), id, Instant.now());
         if (draft == null) return error(404, "DRAFT_NOT_FOUND");
         return current(draft.pipelineId(), draft.baseRevision()) ? ResponseEntity.ok(draft) : conflict();
@@ -89,7 +85,7 @@ public class DraftApiController {
 
     @PostMapping(value = "/{id}/preview", consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<?> preview(Authentication user, @PathVariable String id, HttpServletRequest request) {
-        if (!enabled || !access.allowed(user)) return error(403, "FORBIDDEN");
+        if (!access.draftsEnabled() || !access.allowed(user)) return error(403, "FORBIDDEN");
         Draft draft = sessions.draft(user.getName(), id, Instant.now());
         if (draft == null) return error(404, "DRAFT_NOT_FOUND");
         var query = DraftQuery.read(request, DraftQuery.Preview.class);
@@ -99,7 +95,7 @@ public class DraftApiController {
         if (query.draftRevision() != draft.draftRevision() || query.clientRevision() != draft.clientRevision()
                 || !current(draft.pipelineId(), draft.baseRevision())) return conflict();
         var samples = preview.compare(draft.beforeExpression(), draft.expression());
-        if (!access.allowed(user)) return error(403, "FORBIDDEN");
+        if (!access.draftsEnabled() || !access.allowed(user)) return error(403, "FORBIDDEN");
         if (!draft.equals(sessions.draft(user.getName(), id, Instant.now()))
                 || !current(draft.pipelineId(), draft.baseRevision())) return conflict();
         return ResponseEntity.ok(Map.of("samples", samples));

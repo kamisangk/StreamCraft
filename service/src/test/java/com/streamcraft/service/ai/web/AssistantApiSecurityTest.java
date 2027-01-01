@@ -16,6 +16,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.streamcraft.service.ai.model.ModelGateway;
 import com.streamcraft.service.ai.service.AssistantAccess;
+import com.streamcraft.service.ai.settings.AiSettings;
+import com.streamcraft.service.ai.settings.AiSettingsService;
 import com.streamcraft.service.ai.service.StatusEvidence;
 import com.streamcraft.service.ai.service.StatusEvidenceService;
 import com.streamcraft.service.config.SecurityConfig;
@@ -41,12 +43,19 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 @WebMvcTest(value = AssistantApiController.class, properties = {
-        "streamcraft.ai.enabled=true", "streamcraft.auth.remember-me-key=test-remember-me-key",
+        "streamcraft.auth.remember-me-key=test-remember-me-key",
         "streamcraft.internal.token=test-internal-token"})
 @EnableConfigurationProperties({StreamCraftAuthProperties.class, InternalAccessProperties.class})
 @Import({SecurityConfig.class, InternalTokenFilter.class, AssistantAccess.class, AssistantSessions.class})
 @ExtendWith(OutputCaptureExtension.class)
 class AssistantApiSecurityTest {
+    @MockBean private AiSettingsService settings;
+
+    @org.junit.jupiter.api.BeforeEach
+    void enableAssistant() {
+        when(settings.current()).thenReturn(new AiSettings(1, true, true, true, true, false, "", "", "", 3000));
+    }
+
 
     private static final String QUERY = "/api/ai/status-queries";
     private static final String SESSION = "/api/ai/sessions/{id}";
