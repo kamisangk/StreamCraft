@@ -111,7 +111,6 @@ def credentials():
 
 
 def start(disabled):
-    from fixture import MODEL
     from verify import login
 
     if any(running(name) for name in HEALTH):
@@ -136,18 +135,13 @@ def start(disabled):
             'com.streamcraft.service.StreamCraftServiceApplication', '--server.address=127.0.0.1',
             '--server.port=' + port, '--logging.file.name=', '--logging.file.path=',
             '--spring.datasource.url=jdbc:sqlite:' + str(LAB / 'lab.db'),
-            '--streamcraft.ai.enabled=true', '--streamcraft.ai.drafts.enabled=true',
-            '--streamcraft.ai.deployments.enabled=true', '--streamcraft.ai.inspections.enabled=true',
-            '--streamcraft.ai.model.enabled=' + str(not disabled).lower(),
-            '--streamcraft.ai.model.name=' + MODEL,
-            '--streamcraft.ai.model.base-url=' + urls.get('fixture', '') + '/v1',
             '--streamcraft.replacement.enabled=true',
             '--streamcraft.replacement.directory=' + (LAB / 'savepoints').as_uri(),
             '--streamcraft.pipeline.runtime.service-base-url=' + base,
             '--streamcraft.flink.checkpoint-interval-ms=1500',
             '--streamcraft.flink.checkpoint-storage=' + (LAB / 'checkpoints').as_uri(),
             '--streamcraft.flink.core-jar-path=' + str(CORE)], base,
-            STREAMCRAFT_AI_MODEL_API_KEY='fixture-only', STREAMCRAFT_INTERNAL_TOKEN=secrets.token_hex(32))
+            STREAMCRAFT_INTERNAL_TOKEN=secrets.token_hex(32))
         api = login(base, credentials())
         api('runtime-target/standalone', dict(jobManagerUrl=urls['flink'], authType='NONE'), 'PUT')
         URLS.write_text(json.dumps(urls))

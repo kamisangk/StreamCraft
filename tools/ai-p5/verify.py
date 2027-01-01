@@ -43,7 +43,6 @@ def boot(stack, work, dist, core, storage):
     service = stack.enter_context(java(str(work), '-Duser.home=' + str(work), '-cp', str(dist / 'libs/*'),
         'com.streamcraft.service.StreamCraftServiceApplication', '--server.address=127.0.0.1', '--server.port=' + port,
         '--logging.file.name=' + str(log), '--spring.datasource.url=jdbc:sqlite:' + str(work / 'release.db'),
-        '--streamcraft.ai.enabled=true', '--streamcraft.ai.deployments.enabled=true',
         '--streamcraft.replacement.enabled=true', '--streamcraft.replacement.directory=' + storage.as_uri(),
         '--streamcraft.pipeline.runtime.service-base-url=' + base, '--streamcraft.flink.checkpoint-interval-ms=1500',
         '--streamcraft.flink.checkpoint-storage=' + (work / 'checkpoints').as_uri(),
@@ -71,6 +70,11 @@ def boot(stack, work, dist, core, storage):
             headers={'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf})
         with http.open(request, timeout=40) as response:
             return json.load(response)
+    settings = api('settings/ai')
+    if settings['revision'] == 0:
+        api('settings/ai', dict(revision=0, enabled=True, draftsEnabled=False, deploymentsEnabled=True,
+                                inspectionsEnabled=False, modelEnabled=False, timeoutMs=3000,
+                                baseUrl='', modelName='', apiKey='', clearApiKey=False), 'PUT')
     return api
 
 

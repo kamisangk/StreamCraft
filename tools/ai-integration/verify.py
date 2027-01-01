@@ -131,6 +131,19 @@ def run(lab, disabled):
         assert get(urls['fixture'] + '/health')['fixture'] == 'streamcraft-fixture'
     credentials = json.loads((lab / 'credentials.json').read_text())
     api = login(urls['service'], credentials)
+    # Explicit disposable acceptance only. A normal lab restart preserves administrator settings.
+    settings = api('settings/ai')
+    if settings['revision'] and (settings['modelName'] not in ('', 'streamcraft-fixture')
+            or (settings['baseUrl'] and not settings['baseUrl'].startswith('http://127.0.0.1:'))):
+        raise SystemExit('Use a dedicated fixture lab. Existing model settings were preserved.')
+    candidate = dict(revision=settings['revision'], enabled=True, draftsEnabled=True, deploymentsEnabled=True,
+                     inspectionsEnabled=True, modelEnabled=not disabled, timeoutMs=3000,
+                     baseUrl='' if disabled else urls['fixture'] + '/v1',
+                     modelName='' if disabled else 'streamcraft-fixture',
+                     apiKey='' if disabled else 'fixture-only', clearApiKey=disabled)
+    if not disabled:
+        assert api('settings/ai/test', candidate)['status'] == 'OK'
+    assert api('settings/ai', candidate, 'PUT')['apiKeyConfigured'] == (not disabled)
     assert (api('ai/health')['modelStatus'] == 'DISABLED') == disabled
     assert api('runtime-target')['jobManagerUrl'] == urls['flink']
     p5 = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'ai-p5/verify.py'))
