@@ -25,7 +25,7 @@
         fields.apiKey.disabled = fields.clearApiKey.checked;
         if (fields.apiKey.disabled) fields.apiKey.value = '';
         keyState.textContent = addressChanged() ? labels.changed :
-            (saved.apiKeyConfigured ? labels.configured : labels.empty);
+            (saved.apiKeyUnreadable ? labels.unreadable : saved.apiKeyConfigured ? labels.configured : labels.empty);
     }
 
     function populate(data) {
@@ -33,7 +33,7 @@
             typeof data.apiKeyConfigured !== 'boolean' || switches.some(name => typeof data[name] !== 'boolean')) {
             throw new Error();
         }
-        saved = {revision: data.revision, baseUrl: data.baseUrl || '', apiKeyConfigured: data.apiKeyConfigured};
+        saved = {revision: data.revision, baseUrl: data.baseUrl || '', apiKeyConfigured: data.apiKeyConfigured, apiKeyUnreadable: data.apiKeyUnreadable};
         for (const name of switches) fields[name].checked = data[name];
         fields.baseUrl.value = saved.baseUrl;
         fields.modelName.value = data.modelName || '';

@@ -52,6 +52,14 @@ public class FlinkCredentialStore {
         return seal(headerMetadata(target), encode(headers));
     }
 
+    public String encryptModelKey(String baseUrl, long revision, String value) {
+        return seal("assistant-key\n" + revision + "\n" + baseUrl, value);
+    }
+
+    public String decryptModelKey(String baseUrl, long revision, String encrypted) {
+        return open("assistant-key\n" + revision + "\n" + baseUrl, encrypted);
+    }
+
     public String encryptPipelineRevision(long pipelineId, long revision, String definition) {
         return seal(revisionMetadata(pipelineId, revision), definition);
     }
