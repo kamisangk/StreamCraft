@@ -39,6 +39,11 @@ def check(browser, locale, width):
             return route.fulfill(content_type='text/html; charset=utf-8', body=html)
         if req.url == 'https://console.test/js/settings-ai.js':
             return route.fulfill(path=RESOURCES / 'static/js/settings-ai.js')
+        if req.url == 'https://console.test/api/settings/password':
+            assert req.method == 'POST' and req.headers['x-csrf-token'] == 'test-token'
+            if req.post_data_json['newPassword'] != req.post_data_json['confirmPassword']:
+                return route.fulfill(status=400, json={'message': 'New password confirmation does not match.'})
+            return route.fulfill(json={})
         if not req.url.startswith('https://console.test/api/settings/ai'):
             return route.abort()
         if req.method == 'GET':
@@ -59,7 +64,38 @@ def check(browser, locale, width):
     page.route('**/*', intercept)
     page.goto('https://console.test/settings')
     expect(page.locator('#currentPassword')).to_be_visible()
+    password = page.locator('#settings-password-panel')
+    fields = password.locator('input')
+    expect(fields).to_have_count(3)
+    boxes = [field.bounding_box() for field in fields.all()]
+    assert all(a['x'] == b['x'] and a['y'] + a['height'] < b['y'] for a, b in zip(boxes, boxes[1:]))
+    assert password.evaluate('p => p.scrollWidth <= p.clientWidth')
+    expect(password.locator('aside')).to_have_count(0)
+    assert boxes[0]['width'] > password.bounding_box()['width'] * 0.6
+    for field in fields.all():
+        field.fill(field.get_attribute('name'))
+        toggle = password.locator(f'button[aria-controls="{field.get_attribute("id")}"]')
+        toggle.press('Space')
+        expect(field).to_have_attribute('type', 'text')
+        expect(toggle).to_have_attribute('aria-pressed', 'true')
+        expect(password.locator('input[type=password]')).to_have_count(2)
+        toggle.click()
+    submit = page.locator('#settings-password-submit')
+    feedback = page.locator('#settings-password-message')
+    submit.click()
+    expect(feedback).to_have_attribute('data-tone', 'error')
+    page.locator('#newPassword').fill('newPassword2')
+    page.locator('#confirmPassword').fill('newPassword2')
+    expect(feedback).to_be_hidden()
+    page.locator('#newPassword-toggle').click()
+    submit.click()
+    expect(feedback).to_have_attribute('data-tone', 'success')
+    for field in fields.all():
+        expect(field).to_have_value('')
+        expect(field).to_have_attribute('type', 'password')
+    page.locator('#currentPassword-toggle').click()
     page.locator('a[href="#settings-ai-panel"]').click()
+    expect(page.locator('#currentPassword')).to_have_attribute('type', 'password')
     feedback = page.locator('#ai-feedback')
     expect(feedback).to_have_text(messages['settings.ai.unavailable'])
     page.locator('#ai-reload').click()

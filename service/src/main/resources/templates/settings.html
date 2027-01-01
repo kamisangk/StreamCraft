@@ -58,31 +58,15 @@
         <div id="settings-password-panel" class="st-panel">
             <header class="st-panel-head">
                 <div class="st-panel-head-copy">
-                    <p class="st-eyebrow-sm">
-                        <span aria-hidden="true">//</span>
-                        <span th:text="#{settings.hero.label}">管理</span>
-                    </p>
                     <h3 class="st-panel-title" th:text="#{settings.password.title}">密码设置</h3>
                 </div>
-                <div class="st-panel-badge">
-                    <i data-lucide="key-round" class="sc-icon sc-icon-sm" aria-hidden="true"></i>
-                    <span class="st-tag">SEC-01</span>
-                </div>
+                <i data-lucide="key-round" class="sc-icon st-key-symbol" aria-hidden="true"></i>
             </header>
 
-            <form data-settings-password-form class="st-form" aria-busy="false">
-                <div id="settings-password-message"
-                     class="st-message hidden"
-                     role="status"
-                     aria-live="polite">
-                    <i id="settings-password-success-icon" data-lucide="check-circle-2" class="hidden sc-icon sc-icon-sm st-message-icon" data-tone="success" aria-hidden="true"></i>
-                    <i id="settings-password-error-icon" data-lucide="triangle-alert" class="hidden sc-icon sc-icon-sm st-message-icon" data-tone="error" aria-hidden="true"></i>
-                    <span id="settings-password-message-text"></span>
-                </div>
-
-                <div class="st-field-grid">
+            <form data-settings-password-form class="st-form" method="post" aria-busy="false">
+                <div class="st-password-fields">
                     <div class="st-field">
-                        <label for="currentPassword" class="st-label" th:text="#{settings.password.current}">当前密码</label>
+                        <label id="currentPassword-label" for="currentPassword" class="st-label" th:text="#{settings.password.current}">当前密码</label>
                         <div class="st-input-wrap">
                             <i data-lucide="key-round" class="sc-icon sc-icon-sm st-input-icon" aria-hidden="true"></i>
                             <input id="currentPassword"
@@ -91,11 +75,17 @@
                                    autocomplete="current-password"
                                    class="st-input"
                                    required>
+                            <button type="button" class="st-reveal" aria-controls="currentPassword" aria-pressed="false"
+                                    id="currentPassword-toggle" aria-labelledby="currentPassword-label currentPassword-toggle"
+                                    th:aria-label="#{login.password.toggleAria}" aria-label="Show or hide password">
+                                <i data-lucide="eye" class="sc-icon sc-icon-sm" aria-hidden="true"></i>
+                                <i data-lucide="eye-off" class="sc-icon sc-icon-sm" aria-hidden="true"></i>
+                            </button>
                         </div>
                     </div>
 
                     <div class="st-field">
-                        <label for="newPassword" class="st-label" th:text="#{settings.password.new}">新密码</label>
+                        <label id="newPassword-label" for="newPassword" class="st-label" th:text="#{settings.password.new}">新密码</label>
                         <div class="st-input-wrap">
                             <i data-lucide="lock" class="sc-icon sc-icon-sm st-input-icon" aria-hidden="true"></i>
                             <input id="newPassword"
@@ -104,11 +94,17 @@
                                    autocomplete="new-password"
                                    class="st-input"
                                    required>
+                            <button type="button" class="st-reveal" aria-controls="newPassword" aria-pressed="false"
+                                    id="newPassword-toggle" aria-labelledby="newPassword-label newPassword-toggle"
+                                    th:aria-label="#{login.password.toggleAria}" aria-label="Show or hide password">
+                                <i data-lucide="eye" class="sc-icon sc-icon-sm" aria-hidden="true"></i>
+                                <i data-lucide="eye-off" class="sc-icon sc-icon-sm" aria-hidden="true"></i>
+                            </button>
                         </div>
                     </div>
 
                     <div class="st-field">
-                        <label for="confirmPassword" class="st-label" th:text="#{settings.password.confirm}">确认新密码</label>
+                        <label id="confirmPassword-label" for="confirmPassword" class="st-label" th:text="#{settings.password.confirm}">确认新密码</label>
                         <div class="st-input-wrap">
                             <i data-lucide="badge-check" class="sc-icon sc-icon-sm st-input-icon" aria-hidden="true"></i>
                             <input id="confirmPassword"
@@ -117,12 +113,26 @@
                                    autocomplete="new-password"
                                    class="st-input"
                                    required>
+                            <button type="button" class="st-reveal" aria-controls="confirmPassword" aria-pressed="false"
+                                    id="confirmPassword-toggle" aria-labelledby="confirmPassword-label confirmPassword-toggle"
+                                    th:aria-label="#{login.password.toggleAria}" aria-label="Show or hide password">
+                                <i data-lucide="eye" class="sc-icon sc-icon-sm" aria-hidden="true"></i>
+                                <i data-lucide="eye-off" class="sc-icon sc-icon-sm" aria-hidden="true"></i>
+                            </button>
                         </div>
                     </div>
                 </div>
 
+                <div id="settings-password-message"
+                     class="st-message" hidden
+                     role="status"
+                     aria-live="polite">
+                    <i id="settings-password-success-icon" data-lucide="check-circle-2" class="hidden sc-icon sc-icon-sm st-message-icon" data-tone="success" aria-hidden="true"></i>
+                    <i id="settings-password-error-icon" data-lucide="triangle-alert" class="hidden sc-icon sc-icon-sm st-message-icon" data-tone="error" aria-hidden="true"></i>
+                    <span id="settings-password-message-text"></span>
+                </div>
+
                 <div class="st-actions">
-                    <span class="st-actions-note" aria-hidden="true">ENCRYPTED // TLS CHANNEL</span>
                     <button id="settings-password-submit"
                             type="submit"
                             class="st-btn st-btn-primary"
@@ -368,6 +378,15 @@
 
     /* ---------- hero ---------- */
 
+    .st-hero, .st-workspace, .st-statusbar {
+        max-width: 1560px;
+        margin-inline: auto;
+    }
+
+    .st-content:has(#settings-password-panel:not([hidden])) > :is(.st-hero, .st-workspace, .st-statusbar) {
+        max-width: 1200px;
+    }
+
     .st-hero {
         position: relative;
         padding: 36px 0 28px;
@@ -375,12 +394,12 @@
 
     .st-wordmark {
         position: absolute;
-        top: -6px;
-        left: -4px;
+        top: 24px;
+        right: 0;
         z-index: 0;
         color: transparent;
         font-family: var(--st-font-display);
-        font-size: clamp(64px, 9vw, 128px);
+        font-size: clamp(40px, 6vw, 104px);
         font-weight: 800;
         letter-spacing: -0.02em;
         line-height: 0.9;
@@ -602,11 +621,52 @@
         padding: 24px;
     }
 
-    .st-field-grid {
+    #settings-password-panel .st-panel-head {
+        justify-content: flex-start;
+        gap: 12px;
+    }
+
+    #settings-password-panel .st-panel-title { margin: 0; }
+    .st-key-symbol { order: -1; color: var(--sc-accent); }
+
+    .st-password-fields {
         display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+        grid-template-columns: minmax(0, 1fr);
         gap: 18px;
     }
+
+    .st-password-fields .st-field:first-child {
+        padding-bottom: 20px;
+        border-bottom: 1px solid var(--sc-border-soft);
+    }
+
+    .st-password-fields .st-input {
+        min-width: 0;
+        padding-inline: 12px;
+    }
+
+    .st-reveal {
+        display: grid;
+        place-items: center;
+        flex: 0 0 42px;
+        height: 42px;
+        border-radius: 8px;
+        color: var(--sc-muted);
+        transition: color 0.18s ease, background-color 0.18s ease;
+    }
+
+    .st-reveal:hover, .st-reveal[aria-pressed="true"] {
+        color: var(--sc-accent);
+        background: var(--sc-accent-soft);
+    }
+
+    .st-reveal:focus-visible {
+        outline: 2px solid var(--sc-accent);
+        outline-offset: -3px;
+    }
+
+    .st-reveal[aria-pressed="false"] [data-lucide="eye-off"],
+    .st-reveal[aria-pressed="true"] [data-lucide="eye"] { display: none; }
 
     .st-field {
         display: flex;
@@ -671,11 +731,10 @@
         border-top: 1px solid var(--sc-border-soft);
     }
 
-    .st-actions-note {
-        color: var(--sc-muted-soft);
-        font-family: var(--st-font-mono);
-        font-size: 9.5px;
-        letter-spacing: 0.22em;
+    #settings-password-panel .st-actions {
+        justify-content: flex-end;
+        border: 0;
+        padding-top: 2px;
     }
 
     .st-btn {
@@ -856,9 +915,9 @@
 
     /* ---------- responsive ---------- */
 
-    @media (max-width: 767px) {
+    @media (max-width: 1023px) {
         .st-hero {
-            padding-top: 26px;
+            padding: 20px 0;
         }
 
         .st-workspace {
@@ -886,8 +945,20 @@
             grid-template-columns: 18px auto;
         }
 
-        .st-section-arrow, .st-section-index {
+        .st-section-arrow, .st-section-index, .st-section-nav > .st-eyebrow-sm {
             display: none;
+        }
+    }
+
+    @media (max-width: 1023px), (max-height: 800px) {
+        .st-statusbar { position: static; }
+    }
+
+    @media (max-width: 767px) {
+        .st-wordmark { display: none; }
+
+        #settings-password-panel .st-panel-head {
+            padding: 14px 18px;
         }
 
         .st-form {
@@ -898,8 +969,8 @@
             justify-content: stretch;
         }
 
-        .st-actions-note {
-            display: none;
+        .st-password-fields .st-input {
+            font-size: 16px;
         }
 
         .st-btn {
@@ -937,9 +1008,27 @@
     const settingsMismatchFallback = /*[[#{settings.password.confirmMismatch}]]*/ 'New password confirmation does not match.';
     const settingsBlankPasswordFallback = /*[[#{settings.password.blank}]]*/ 'Password fields must not be blank.';
 
+    const passwordToggles = settingsPasswordForm.querySelectorAll('.st-reveal');
+    function setPasswordVisible(button, visible) {
+        document.getElementById(button.getAttribute('aria-controls')).type = visible ? 'text' : 'password';
+        button.setAttribute('aria-pressed', String(visible));
+    }
+
+    function maskPasswords() {
+        passwordToggles.forEach(button => setPasswordVisible(button, false));
+    }
+
+    passwordToggles.forEach(button => button.addEventListener('click', () => {
+        setPasswordVisible(button, button.getAttribute('aria-pressed') !== 'true');
+    }));
+    window.addEventListener('hashchange', maskPasswords);
+    settingsPasswordForm.addEventListener('input', () => {
+        settingsPasswordMessage.hidden = true;
+    });
+
     function showSettingsPasswordMessage(message, tone) {
         settingsPasswordMessageText.textContent = message;
-        settingsPasswordMessage.classList.remove('hidden');
+        settingsPasswordMessage.hidden = false;
         settingsPasswordMessage.dataset.tone = tone;
         settingsPasswordMessage.setAttribute('role', tone === 'success' ? 'status' : 'alert');
         settingsPasswordSuccessIcon?.classList.toggle('hidden', tone !== 'success');
@@ -961,6 +1050,7 @@
 
     settingsPasswordForm?.addEventListener('submit', async event => {
         event.preventDefault();
+        maskPasswords();
         settingsPasswordSubmit.disabled = true;
         settingsPasswordSubmit.setAttribute('aria-busy', 'true');
         settingsPasswordForm.setAttribute('aria-busy', 'true');
@@ -992,6 +1082,7 @@
                 throw new Error(localizeSettingsPasswordError(result.message));
             }
 
+            maskPasswords();
             settingsPasswordForm.reset();
             showSettingsPasswordMessage(settingsSuccessFallback, 'success');
         } catch (error) {
